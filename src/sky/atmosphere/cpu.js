@@ -13,7 +13,8 @@
 import { SKY_LUX_RGB, SUN_LUX_RGB, luminanceOf } from './params.js';
 
 export const TRANSMITTANCE_SIZE = [256, 64];
-export const TRANSMITTANCE_SAMPLES = 40;
+/** 40 in the paper; 64 keeps grazing rays (transmittance near 10^-3) within 0.3 % of the exact integral. */
+export const TRANSMITTANCE_SAMPLES = 64;
 export const MULTISCATTER_SIZE = [32, 32];
 export const MULTISCATTER_DIRECTIONS = 64;
 export const MULTISCATTER_SAMPLES = 20;
@@ -84,7 +85,7 @@ export function sunVisibility(p, r, muS) {
 /**
  * Transmittance along (r, mu) over distance d (to the top of the atmosphere, or the ground, by default), integrated
  * with `steps` midpoint samples on a quadratic spacing that crowds them where the ray starts (the dense end for a ray
- * going up). With steps large it is the reference; with 40 it is what the GPU table holds.
+ * going up). With steps large it is the reference; with TRANSMITTANCE_SAMPLES it is what the GPU table holds.
  */
 export function transmittance(p, r, mu, { d = null, steps = 2000 } = {}) {
   const tMax = d ?? (intersectsGround(p, r, mu) ? distanceToBottom(p, r, mu) : distanceToTop(p, r, mu));
@@ -146,7 +147,7 @@ export function table(w, h, data = new Float32Array(w * h * 3)) {
   };
 }
 
-/** The transmittance table, as the GPU builds it (src/sky/atmosphere/luts.js): 256 x 64, 40 samples. */
+/** The transmittance table, as the GPU builds it (src/sky/atmosphere/luts.js): 256 x 64, 64 samples. */
 export function transmittanceTable(p, { size = TRANSMITTANCE_SIZE, steps = TRANSMITTANCE_SAMPLES } = {}) {
   const [w, h] = size, t = table(w, h);
   for (let j = 0; j < h; j++) {

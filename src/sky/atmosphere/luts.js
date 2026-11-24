@@ -1,6 +1,6 @@
 // The atmosphere's tables on the GPU (plan 01, section 7.4; tasks T3.2 and T3.3): fragment passes into half-float
 // targets, so they run on both backends.
-//   transmittance     256 x 64, (r, mu) in Bruneton's layout, 40 samples          rebuilt when the medium changes
+//   transmittance     256 x 64, (r, mu) in Bruneton's layout, 64 samples          rebuilt when the medium changes
 //   multiple scatter  32 x 32, (sun cosine stretched at the horizon, altitude),     rebuilt when the medium changes
 //                     64 directions x 20 samples
 //   sky view          192 x 108 (Ultra 384 x 216), azimuth from the light x a       rebuilt when the light, the
