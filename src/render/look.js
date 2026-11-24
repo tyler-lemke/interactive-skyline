@@ -55,6 +55,9 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
 
   const atm = app.atmosphere;
   const physicalSky = !!atm && !classicDisplay && !!sky.physical;
+  // the J2000 -> scene rotation (the ecliptic for the zodiacal light), memoised to a minute of simulation time
+  let eqjKey = NaN, eqjValue = null;
+  const eqjAt = (t) => { const k = Math.round(t / 60000); if (k !== eqjKey) { eqjKey = k; eqjValue = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; } return eqjValue; };
   const skyLight = physicalSky ? createSkyLight(atm) : null;
   current.sh = new Array(27).fill(0);
   current.keyRgb = [1, 1, 1];
@@ -139,7 +142,10 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       exposure.update(frame);
       // the interim legacy surfaces follow the exposure's departure from what the prior alone would give
       legacyScale.value = exposureUniform.value / exposure.expectedFor(current.priorEv);
-      if (physicalSky) atm.setLights(env.state, exposureUniform.value, env.ephemeris.at(env.state.timeMs));
+      if (physicalSky) {
+        const t = env.state.timeMs;
+        atm.setLights(env.state, exposureUniform.value, { ...env.ephemeris.at(t), eqjToScene: eqjAt(t) });
+      }
     },
     /** After the frame is drawn: meter it for the next. */
     afterRender() { if (!classicDisplay) exposure.afterRender(); },

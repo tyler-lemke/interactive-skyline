@@ -13,8 +13,11 @@ import {
   atan, acos, cross, length, select, texture, smoothstep, Fn, mix, screenSize, cameraProjectionMatrix,
 } from 'three/tsl';
 import { skyViewUvFromParams } from './luts.js';
+import { exposure } from '../../render/materials/shared.js';
+import { S10_CDM2, AIRGLOW_ZENITH_S10, AIRGLOW_SHELL_KM, STARLIGHT_S10, AIRGLOW_RGB, STARLIGHT_RGB } from '../naturalSky.js';
 
 const u = (v, name) => tslUniform(v).setGroup(renderGroup).setName(name);
+const SUN_RGB_NATURAL = [1.0926, 0.9766, 0.9589]; // SUN_LUX_RGB / its luminance (src/sky/atmosphere/index.js SUN_RGB)
 const DEG = Math.PI / 180;
 /** Hestroffer and Magnan's limb darkening, I(mu) = mu^alpha per channel (section 7.4, T3.3). */
 export const LIMB_ALPHA = [0.43, 0.51, 0.63];
@@ -52,6 +55,8 @@ export function createSkyUniforms() {
     planetFlux: PLANETS.map((p) => u(0, `skyPlanetFlux_${p}`)),
     /** the albedo map's mean luminance (so the map changes the pattern, not the Moon's total light) */
     moonMapMean: u(1, 'skyMoonMapMean'),
+    /** the ecliptic's north pole in world axes (the zodiacal light, T3.7) */
+    eclipticPole: u(new Vector3(0, 1, 0), 'skyEclipticPole'),
   };
 }
 
@@ -128,6 +133,23 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(float(1).sub(pixel.div(max(S.moonRadius, 1e-6))), float(1), x));
     L = L.add(select(inside, lit.mul(edge).mul(T), vec3(0)));
+  }
+
+  // the natural night sky (T3.7, src/sky/naturalSky.js): airglow from its shell, the zodiacal light, starlight
+  {
+    const mu = viewZenithCos;
+    const sea = atm.U.seaRadius;
+    const d = (R) => rc.mul(mu).negate().add(sqrt(max(rc.mul(rc).mul(mu.mul(mu).sub(1)).add(R.mul(R)), 0)));
+    const path = d(sea.add(AIRGLOW_SHELL_KM[1])).sub(d(sea.add(AIRGLOW_SHELL_KM[0])));
+    const airglow = path.mul((AIRGLOW_ZENITH_S10 * S10_CDM2) / (AIRGLOW_SHELL_KM[1] - AIRGLOW_SHELL_KM[0]));
+    const elong = max(acos(clamp(dot(trueDir, S.sunTrue), -1, 1)).mul(180 / Math.PI), 15);
+    const beta = asin(clamp(dot(trueDir, S.eclipticPole), -1, 1)).mul(180 / Math.PI).abs();
+    const ecl = float(140).add(exp(elong.sub(15).div(-12)).mul(7000)).add(exp(elong.sub(30).div(-40)).mul(250))
+      .add(exp(float(180).sub(elong).div(8).pow(2).negate()).mul(40));
+    const zodiacal = float(60).add(ecl.sub(60).mul(exp(beta.div(-25)))).mul(S10_CDM2);
+    const sunlight = vec3(...SUN_RGB_NATURAL); // the zodiacal light is sunlight, luminance 1
+    const natural = vec3(...AIRGLOW_RGB).mul(airglow).add(sunlight.mul(zodiacal)).add(vec3(...STARLIGHT_RGB).mul(STARLIGHT_S10 * S10_CDM2));
+    L = L.add(natural.mul(T).mul(exposure));
   }
 
   // planets: point sources, a Gaussian about a pixel wide that delivers their flux (section 11.5's pointSource)

@@ -20,6 +20,7 @@ import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
 import { createSkyUniforms, moonDiscIntegral, PLANETS } from './skyNode.js';
 import { createFroxels } from './froxels.js';
+import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
 import { keyLightUniforms } from './lightNode.js';
 import { texture } from 'three/tsl';
 
@@ -171,6 +172,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       const earthLit = (1 - Math.cos((phaseDeg * Math.PI) / 180)) / 2;
       S.earthshine.value = 0.5 * EARTHSHINE_AT_NEW * earthLit;
       if (celestial && celestial.moon && celestial.moon.orientation) S.moonToFixed.value.copy(celestial.moon.orientation).transpose();
+      // the ecliptic's pole, for the zodiacal light (T3.7)
+      if (celestial && celestial.eqjToScene) S.eclipticPole.value.copy(ECLIPTIC_POLE_EQJ).applyMatrix3(celestial.eqjToScene).normalize();
       // planets: point sources above the atmosphere
       PLANETS.forEach((name, i) => {
         const p = celestial && celestial.planets ? celestial.planets[name] : null;

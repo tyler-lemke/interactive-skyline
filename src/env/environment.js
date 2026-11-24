@@ -177,7 +177,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     state: null,
     /** In the clock state: whether the Sun is more than 6 degrees down. */
     get night() { return mode === 'clock' ? !!derivedNight : !!settings.night; },
-    ephemeris: { at: ephemeris.at, timeOfSunAltitude: ephemeris.timeOfSunAltitude, events: ephemeris.events },
+    ephemeris: { at: ephemeris.at, timeOfSunAltitude: ephemeris.timeOfSunAltitude, events: ephemeris.events, eqjToScene: ephemeris.eqjToScene },
 
     /** Frame step 40: rebuild the state. */
     update() {

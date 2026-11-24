@@ -14,8 +14,10 @@ test.setTimeout(900_000);
 /** Hold the camera at `pos` (world metres) looking along `dir`, with a vertical field of view of `fov` degrees. */
 const aim = (page, { pos, dir, fov }) => page.evaluate(({ pos, dir, fov }) => {
   const s = window.__skyline, c = s.camera;
+  // the frame loop calls controls.update() on every frame, which would aim the camera back at the orbit target
   s.cameraLimits.enabled = false;
   s.controls.enabled = false;
+  s.controls.update = () => false;
   c.position.set(...pos);
   c.up.set(0, 1, 0);
   c.lookAt(pos[0] + dir[0], pos[1] + dir[1], pos[2] + dir[2]);
@@ -79,8 +81,9 @@ test.describe('T3.3: the sky', () => {
       return null;
     });
     expect(t).not.toBeNull();
-    await page.evaluate((ms) => { const s = window.__skyline; s.env.freeze({ time: ms }); s.atmosphere.loadMoonMap(); }, t);
+    await page.evaluate((ms) => { const s = window.__skyline; s.env.freeze({ time: ms }); s.invalidate(); }, t);
     await page.evaluate(() => window.__skyline.atmosphere.loadMoonMap());
+    await frames(page, 3); // the look hands the frozen instant's Moon to the sky on the next frame
     const m = await page.evaluate(() => {
       const s = window.__skyline, st = s.env.state, c = s.env.ephemeris.at(st.timeMs);
       // the sub-observer point: the disc's centre in moon-fixed coordinates, against the ephemeris's libration
@@ -132,7 +135,8 @@ test.describe('T3.3: the sky', () => {
     });
     expect(r0.alt).toBeGreaterThan(5);
     expect(r0.mag).toBeLessThan(-4);
-    await page.evaluate((t) => window.__skyline.env.freeze({ time: t }), r0.t);
+    await page.evaluate((t) => { window.__skyline.env.freeze({ time: t }); window.__skyline.invalidate(); }, r0.t);
+    await frames(page, 2);
     await aim(page, { pos: [0, 900, 0], dir: r0.venus, fov: 10 });
     await frames(page, 2);
     const r = await page.evaluate(async () => {
