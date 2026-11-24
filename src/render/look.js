@@ -1,13 +1,16 @@
-// The shipped look on the new renderer (plan 01, T2.5 and T2.6): physical light, pre-exposure, automatic exposure.
-// Frame step 44, after env.update and the legacy sky (40) and before the pipeline (60). Each rendered frame it
-//   1. turns what the legacy sky set (its keyframes: key body, sun power, street glow) into lux and cd/m2
-//      (src/render/photometry.js),
-//   2. runs the exposure (src/render/exposure.js) from the prior those lights give,
-//   3. writes the pre-exposed intensities: key light, sky ambient (the hemisphere light), the city's own ambient
-//      light, the ground's street glow, and the uniforms the materials read (exposure, legacyScale, switch-on).
+// The shipped look on the new renderer (plan 01, T2.5, T2.6 and phase 3): physical light, pre-exposure, automatic
+// exposure. Frame step 44, after env.update and the sky (40) and before the pipeline (60). Each rendered frame it
+//   1. takes the light from the atmosphere (src/sky/lighting.js createSkyLight: the key body through the
+//      atmosphere, the sky's light as spherical harmonics) and the interim city light (src/render/photometry.js),
+//   2. runs the exposure (src/render/exposure.js) from the prior those lights give (decision 17),
+//   3. writes the pre-exposed intensities: key light, the sky's light probe, the city's own ambient light, the
+//      ground's street glow, and the uniforms the materials read (exposure, legacyScale, switch-on), and hands the
+//      lights and the exposure to the atmosphere, whose sky is the scene's background and whose aerial perspective
+//      is the scene's fog node.
 //
-// `?display=classic` keeps the classic look instead: the legacy sky's own values, exposure 1, ACES, no bloom. The
-// parity specs use it to compare materials with the classic renderer; nothing here runs on that renderer.
+// `?display=classic` keeps the classic look instead, on the classic sky (src/render/legacy/legacySky.js, decision
+// 16): its own values, exposure 1, ACES, no bloom. The parity specs use it to compare materials with the classic
+// renderer; nothing here runs on that renderer.
 import { AmbientLight, Color } from 'three';
 import { physicalLights, priorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
 import { createExposure } from './exposure.js';
@@ -16,8 +19,11 @@ import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
 import { positionWorldDirection } from 'three/tsl';
 import { skyNode } from '../sky/atmosphere/skyNode.js';
+import { createSkyLight } from '../sky/lighting.js';
 
 const DEG = Math.PI / 180;
+/** The moonless natural night sky at the zenith until T3.7 draws it (21.6 mag/arcsec2). */
+const NATURAL_ZENITH_CDM2 = 10.8e4 * 10 ** (-0.4 * 21.6);
 /** Tone mapping and bloom of the shipped look (section 7.3). */
 /** AgX renders mid-grey about half a stop darker than ACES: the shipped display exposes that much more. */
 export const SHIPPED_OFFSET_EV = 0.5;
@@ -47,8 +53,26 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     pipeline.configure(SHIPPED_DISPLAY);
   }
 
+  const atm = app.atmosphere;
+  const physicalSky = !!atm && !classicDisplay && !!sky.physical;
+  const skyLight = physicalSky ? createSkyLight(atm) : null;
+  current.sh = new Array(27).fill(0);
+  current.keyRgb = [1, 1, 1];
+
   function lights() {
     const s = env.state, c = sky.classic;
+    if (physicalSky) {
+      const L = skyLight.compute(s, env.ephemeris.at(s.timeMs));
+      current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
+      current.ambientLux = L.skyLux; current.sh = L.sh;
+      Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
+      current.priorEv = priorEv100(current);
+      // the environment's sky values from the atmosphere (section 11.4)
+      s.sky.ambientLux = L.skyLux;
+      s.sky.horizontalLux = L.skyLux + L.directLux;
+      s.sky.zenithCdM2 = Math.max(L.zenithCdM2, NATURAL_ZENITH_CDM2);
+      return;
+    }
     const keyDir = s && s.key && s.key.body !== 'none' ? s.key.dir : sky.sun.position.clone().sub(sky.sun.target.position).normalize();
     current.keyAltDeg = c.pinned ? 32 : Math.asin(Math.max(-1, Math.min(1, keyDir.y))) / DEG;
     const ambientLux = c.pinned ? (c.keyBody === 'sun' ? 15000 : s.sky.ambientLux) : s.sky.ambientLux;
@@ -60,20 +84,30 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   // The physical, pre-exposed intensities are put on the lights only while the pipeline draws, and the classic
   // values the legacy sky set are put back after: window.__skyline.sun and the landmark checker read them, and
   // they keep their meaning between frames (the hooks contract).
-  const saved = { sun: 0, hemi: 0, terrain: [] };
+  const saved = { sun: 0, hemi: 0, terrain: [], sunColor: new Color() };
   function applyLight(on) {
     if (classicDisplay) return;
     const terrain = sky.terrain || [];
     if (!on) {
-      sky.sun.intensity = saved.sun; sky.hemi.intensity = saved.hemi; cityLight.intensity = 0;
+      sky.sun.intensity = saved.sun; cityLight.intensity = 0;
+      if (sky.hemi) sky.hemi.intensity = saved.hemi;
+      if (physicalSky) sky.sun.color.copy(saved.sunColor);
       terrain.forEach((t, i) => { t.mesh.material.emissiveIntensity = saved.terrain[i]; });
       return;
     }
-    saved.sun = sky.sun.intensity; saved.hemi = sky.hemi.intensity;
+    saved.sun = sky.sun.intensity; saved.hemi = sky.hemi ? sky.hemi.intensity : 0;
+    saved.sunColor.copy(sky.sun.color);
     saved.terrain = terrain.map((t) => t.mesh.material.emissiveIntensity);
     const k = exposureUniform.value, c = sky.classic;
-    sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
-    sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
+    if (physicalSky) {
+      sky.sun.color.setRGB(...current.keyRgb);
+      sky.sun.intensity = current.keyLux * k;
+      const co = sky.probe.sh.coefficients;
+      for (let i = 0; i < 9; i++) co[i].set(current.sh[i * 3] * k, current.sh[i * 3 + 1] * k, current.sh[i * 3 + 2] * k);
+    } else {
+      sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
+      sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
+    }
     cityLight.intensity = (current.cityLux * k * env.nodes.cityFactor.value) / lumOf(cityLight.color);
     terrain.forEach((t, i) => {
       const m = t.mesh.material;
@@ -83,13 +117,10 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   pipeline.around.push(applyLight);
   if (!classicDisplay) lights();
 
-  // phase 3: the atmosphere's sky behind everything (T3.3) instead of the legacy dome and discs
-  const atm = app.atmosphere;
-  const physicalSky = !!atm && !classicDisplay;
+  // phase 3: the atmosphere's sky behind everything (T3.3) and its aerial perspective on everything lit (T3.4)
   if (physicalSky) {
     scene.backgroundNode = skyNode(atm, atm.sky, positionWorldDirection, { moonMap: atm.moonMap });
-    if (sky.dome) sky.dome.visible = false;
-    if (sky.discs) scene.remove(sky.discs.sun, sky.discs.moon);
+    scene.fogNode = atm.froxels.fogNode;
     atm.loadMoonMap().then(() => app.invalidate());
   }
 

@@ -6,7 +6,6 @@
 // attractions import and call below, which stay in this file.
 import { createApp } from './app/context.js';
 import { installHooks } from './app/hooks.js';
-import { createLegacySky } from './render/legacy/legacySky.js'; // interim: the new sky (src/sky/sky.js) replaces it in T3.4
 import { initSim, applyTimeParams } from './app/sim.js';
 import { loadTerrain } from './city/terrain.js';
 import { createBuildings } from './city/buildings.js';
@@ -29,17 +28,20 @@ import { initTransport } from './ui/transport.js';
 import { initWeather } from './weather/index.js';
 import { initAttractions } from './attractions.js';
 import { createPipeline } from './render/pipeline.js';
-import { createLook } from './render/look.js';
+import { createLook, displayFromSearch } from './render/look.js';
 import { initQuality } from './render/setupQuality.js';
 import { createBench } from './render/bench.js';
 import { warmUp } from './render/warmup.js';
 import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
+import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
 const { cityId, city, pending, settings, scene, camera, renderer, controls, loop, invalidate } = app;
 app.format = createFormat(settings, city);
-app.sky = createLegacySky().init(app);
+// phase 3 (decision 16): the classic sky only for the classic renderer and the classic display, as a chunk of its own
+app.sky = (app.rendererKind === 'legacy' || displayFromSearch(location.search) === 'classic'
+  ? (await import('./render/legacy/legacySky.js')).createLegacySky() : createSky()).init(app);
 initSim(app);
 // plan 01, phase 2: the render pipeline and the shipped look (physical light, automatic exposure) on the new
 // renderer; the classic renderer (?renderer=legacy) draws the scene directly, as before
@@ -48,7 +50,7 @@ app.draw = () => pipeline.render();
 // plan 01, phase 3 (atmosphere and light): the atmosphere on the new renderer. Its tables are rebuilt before a frame
 // when what they depend on changed; its CPU reference is built here, while the city downloads.
 if (!pipeline.legacy) {
-  const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId });
+  const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId, terrainShadow: app.env.nodes.terrainShadow });
   atmosphere.mainCamera = camera;
   pipeline.prepare.push((cam) => atmosphere.prepare(cam));
   // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)

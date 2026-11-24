@@ -11,6 +11,7 @@ page.on('pageerror', (e) => console.log('pageerror', String(e).slice(0, 600)));
 await page.goto(`${base}/?${query}`, { timeout: 180000 });
 await page.waitForFunction(() => window.__skyline && window.__skyline.attractions, null, { timeout: 180000 });
 await page.evaluate(() => window.__skyline.attractions.ready);
+await page.evaluate(() => window.__skyline.attractions.freeze(47));
 if (js) await page.evaluate(`(async () => { const s = window.__skyline; ${js} })()`);
 await page.waitForTimeout(1500);
 await page.waitForFunction(() => { const s = window.__skyline; return s.loop.tier === 'idle' && getComputedStyle(document.getElementById('loading')).opacity === '0'; }, null, { timeout: 120000 });

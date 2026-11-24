@@ -19,6 +19,7 @@ import { createAtmosphereCpu } from './cpu.js';
 import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
 import { createSkyUniforms, moonDiscIntegral, PLANETS } from './skyNode.js';
+import { createFroxels } from './froxels.js';
 import { texture } from 'three/tsl';
 
 /** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
@@ -37,7 +38,7 @@ const SCALE_RANGE = 4;
 /** The CPU tables the app keeps (smaller than the GPU's: a few hundred milliseconds to build, once per medium). */
 export const CPU_TABLES = { msDirections: 36, msSize: [32, 16] };
 
-export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
+export function createAtmosphere({ renderer, city, cityId, profile = {}, terrainShadow = null }) {
   const groundAltitudeM = city.base;
   /** The planet's centre in world metres. */
   const centre = new Vector3(0, -(city.base + EFFECTIVE_RADIUS), 0);
@@ -56,6 +57,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
+  const froxels = createFroxels({ U, A, luts, centre }, { n: profile.froxels || 32, terrainShadow });
   const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
   grey.needsUpdate = true;
   // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader
@@ -109,6 +111,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
     invalidate() { tablesDirty = true; for (const fn of listeners) fn('invalidate'); },
     /** The sky's uniforms (src/sky/atmosphere/skyNode.js). */
     sky: S,
+    /** Aerial perspective (src/sky/atmosphere/froxels.js): its fog node goes on the scene. */
+    froxels,
     /** The Moon's albedo map: grey until loadMoonMap() has it (public/data/sky/moon-1k.jpg, the CGI Moon Kit). */
     moonMap,
     /** Load the Moon's map once; resolves when the texture node holds it (or the load failed). */
@@ -181,6 +185,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
         for (const fn of listeners) fn('tables');
       }
       if (camera && (!atm.mainCamera || camera === atm.mainCamera)) prepareSky(camera);
+      if (camera) prepareFroxels(camera);
     },
     /** The camera the sky-view tables follow (the view tiles and probes draw with others and reuse its tables). */
     mainCamera: null,
@@ -191,9 +196,22 @@ export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
     /** World position (metres) -> altitude above the ground sphere (metres). */
     altitudeOf(pos) { return pos.distanceTo(centre) - (EFFECTIVE_RADIUS + groundAltitudeM); },
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    dispose() { luts.dispose(); listeners.clear(); },
+    dispose() { luts.dispose(); froxels.dispose(); listeners.clear(); },
   };
   /** The sky-view tables for the camera's altitude and the current lights. */
+  /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
+  function prepareFroxels(camera) {
+    const moonOn = lights.moon.active ? lights.moon.weight : 0;
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}`;
+    const drew = froxels.build(renderer, camera, {
+      key, sun: lights.sun.dir, moon: lights.moon.dir,
+      sunWeight: luts.skyLux.map((x) => x * lights.sun.weight),
+      moonWeight: luts.skyLux.map((x, i) => x * moonOn * MOON_TINT[i]),
+      radiusShiftKm: params.bottomRadius - (EFFECTIVE_RADIUS + groundAltitudeM) / 1000,
+    });
+    if (drew) stats.froxels++;
+  }
+
   function prepareSky(camera) {
     camera.getWorldPosition(tmp);
     // the camera's altitude above the ground sphere, on the atmosphere's own planet
