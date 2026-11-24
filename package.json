@@ -29,6 +29,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@pmndrs/sky": "0.6.0",
+    "@takram/three-atmosphere": "0.19.1",
     "vite": "^8.3.6",
     "vitest": "^5.1.1"
   },
