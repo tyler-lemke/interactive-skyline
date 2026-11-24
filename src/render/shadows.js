@@ -45,6 +45,14 @@ const INACTIVE = 1e9;
 /** The far terrain shadow's march: steps along the ray, and how far it looks. */
 const TERRAIN = { steps: 96, softwareSteps: 32, maxDistM: 80000, softwareDownsample: 4 };
 
+/**
+ * The far terrain shadow is multiplied into the key light's shadow here, so every material that receives shadows gets
+ * mountain shadows without other changes. A light node that already multiplies env.nodes.terrainShadow() into the key
+ * light (section 11.5's keyLight(), phase 3's atmosphere light) must set this to false, or the terrain shadow counts
+ * twice. Read when the node is built.
+ */
+export const shadowOptions = { terrainInKeyShadow: true };
+
 /** A cascade's stand-in light: what ShadowNode reads (matrixWorld, target, shadow, castShadow). */
 class CascadeLight extends Object3D {
   constructor(shadow) {
@@ -112,7 +120,7 @@ export class CascadeShadowNode extends ShadowBaseNode {
         });
       }
       for (const l of this.locals) If(l.active.greaterThan(0.5), () => { ret.assign(min(ret, at(l.node))); });
-      return ret.mul(terrainShadowNode(positionWorld));
+      return shadowOptions.terrainInKeyShadow ? ret.mul(terrainShadowNode(positionWorld)) : ret;
     })();
   }
 
