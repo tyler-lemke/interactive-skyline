@@ -93,7 +93,10 @@ export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
   const fogNode = Fn(() => {
     const ap = aerialPerspective(positionWorld);
     const on = U2.on;
-    return vec4(output.rgb.mul(mix(float(1), ap.a, on)).add(ap.rgb.mul(on)), output.a);
+    // the interim city glow as path radiance: what the haze in front of a surface adds (1 - T) of the glow toward it
+    const view = normalize(positionWorld.sub(U2.camWorld));
+    const glow = atm.sky && atm.cityGlowNode ? atm.cityGlowNode(atm.sky, dot(view, atm.sky.up)).mul(float(1).sub(ap.a)) : vec3(0);
+    return vec4(output.rgb.mul(mix(float(1), ap.a, on)).add(ap.rgb.add(glow).mul(on)), output.a);
   })();
 
   const last = { view: new Matrix4(), proj: new Matrix4(), key: '' };

@@ -44,7 +44,8 @@ test.describe('T3.3: the sky', () => {
     await page.evaluate((params) => window.__skyline.atmosphere.setParamsOverride(params, { twilightFactor: 1 }), p);
     const summary = {};
     for (const sunAlt of [60, 30, 10, 2, -3, -9]) {
-      await page.evaluate((alt) => window.__skyline.env.freeze({ sunAzAlt: [180, alt] }), sunAlt);
+      // at the reference night's new Moon: Bruneton's tables have no moonlight in them
+      await page.evaluate((alt) => window.__skyline.env.freeze({ time: Date.UTC(2026, 2, 19, 5), sunAzAlt: [180, alt] }), sunAlt);
       // a wide view toward the Sun's azimuth, from the horizon band up
       await aim(page, { pos: [0, groundY + ALTITUDE_M, 0], dir: dirOf(150, 40), fov: 100 });
       await frames(page, 2);

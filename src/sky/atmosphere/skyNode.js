@@ -57,6 +57,11 @@ export function createSkyUniforms() {
     moonMapMean: u(1, 'skyMoonMapMean'),
     /** the ecliptic's north pole in world axes (the zodiacal light, T3.7) */
     eclipticPole: u(new Vector3(0, 1, 0), 'skyEclipticPole'),
+    /**
+     * Interim city sky glow (cd/m2 at the zenith, pre-exposed; x the street lights, the lights-out factor and the
+     * camera's nearness to the city), until phase 4's sky-glow volume (section 7.8) replaces it.
+     */
+    cityGlow: u(0, 'skyCityGlow'),
   };
 }
 
@@ -152,6 +157,9 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     L = L.add(natural.mul(T).mul(exposure));
   }
 
+  // the interim city glow (phase 4 replaces it): brighter toward the horizon, warm
+  L = L.add(cityGlowNode(S, viewZenithCos));
+
   // planets: point sources, a Gaussian about a pixel wide that delivers their flux (section 11.5's pointSource)
   {
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
@@ -164,6 +172,17 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     }
   }
   return L;
+}
+
+/** The interim city sky glow's colour (luminance 1): sodium and warm LED light. */
+export const CITY_GLOW_RGB = [1.3, 0.95, 0.62];
+/** How much brighter the glow is at the horizon than at the zenith (Garstang's domes: ten to thirty times near a city). */
+export const CITY_GLOW_HORIZON = 20;
+/** The interim city glow toward a view of zenith cosine `mu` (pre-exposed rgb). */
+export function cityGlowNode(S, mu) {
+  const m = clamp(mu, 0, 1);
+  const shape = float(1).add(pow(float(1).sub(m), 6).mul(CITY_GLOW_HORIZON - 1));
+  return vec3(...CITY_GLOW_RGB.map((c) => c / (0.2126 * CITY_GLOW_RGB[0] + 0.7152 * CITY_GLOW_RGB[1] + 0.0722 * CITY_GLOW_RGB[2]))).mul(shape).mul(S.cityGlow);
 }
 
 /**

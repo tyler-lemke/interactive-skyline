@@ -15,11 +15,11 @@ import { Vector3, Matrix3, DataTexture, RGBAFormat, TextureLoader, SRGBColorSpac
 import { skyCubeTarget } from '../../render/materials/shared.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 import { luxFromMagnitude } from '../../core/units.js';
-import { atmosphereParams, defaultMedium, paramsKey, atmosphereLightDir, SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, TWILIGHT_FACTOR } from './params.js';
+import { atmosphereParams, defaultMedium, paramsKey, atmosphereLightDir, SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf } from './params.js';
 import { createAtmosphereCpu } from './cpu.js';
 import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
-import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode } from './skyNode.js';
+import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode, cityGlowNode } from './skyNode.js';
 import { createFroxels } from './froxels.js';
 import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
 import { keyLightUniforms } from './lightNode.js';
@@ -35,6 +35,11 @@ export const oppositionSurge = (phaseAngleDeg) => 1 + 0.35 * Math.max(0, 1 - Mat
 /** Earthshine on the dark limb relative to the sunlit surface at full (Danjon's 1/5000 at new Moon), x Earth's lit fraction. */
 export const EARTHSHINE_AT_NEW = 1 / 5000;
 const SUN_DIST_M = 1.496e11;
+/**
+ * Interim (phase 4's sky-glow volume replaces it): the city's own glow at the zenith, cd/m2, near its centre. Las
+ * Vegas: 16.7 mag/arcsec2, measured a mile from the Strip (section 8.3); Salt Lake City: about 17.6.
+ */
+export const CITY_GLOW_ZENITH = { lv: 0.022, slc: 0.009 };
 /** A table is rebuilt when its stored values would need more than this scale either way. */
 const SCALE_RANGE = 4;
 
@@ -60,7 +65,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
-  const froxels = createFroxels({ U, A, luts, centre }, { n: profile.froxels || 32, terrainShadow });
+  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow });
   const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
   grey.needsUpdate = true;
   // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader
@@ -109,7 +114,11 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       cpu = createAtmosphereCpu(use, CPU_TABLES);
       stats.cpu++;
     },
-    get twilightFactor() { return override ? override.twilightFactor : TWILIGHT_FACTOR; },
+    /**
+     * Section 7.4.1's twilight correction: deleted in T3.8, as that section asks when the uncorrected sky meets the
+     * twilight table (tests/unit/sky/twilight.test.js); 1 is no correction. Tests may set another through the override.
+     */
+    get twilightFactor() { return override ? override.twilightFactor : 1; },
     /**
      * Rebuild every table on the next prepare(): main.js calls it after the warm-up frame (src/render/warmup.js), whose
      * parallel linking skipped the passes. The sky cube waits for it too: drawn inside the warm-up, its programs were
@@ -142,7 +151,10 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * of section 5.4 plus magnitudes), the pre-exposure `exposure`. Sets the sky's uniforms; the tables follow in
      * prepare().
      */
+    /** How near the main camera is to the city (1 at its centre, half at 20 km), for the interim glow. */
+    nearness: 1,
     setLights(state, exposure, celestial = null) {
+      const nearness = atm.nearness;
       const sun = state.sun, moon = state.moon;
       const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
       // the atmosphere's light directions (section 7.4.1); the discs use the true directions
@@ -178,6 +190,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       const earthLit = (1 - Math.cos((phaseDeg * Math.PI) / 180)) / 2;
       S.earthshine.value = 0.5 * EARTHSHINE_AT_NEW * earthLit;
       if (celestial && celestial.moon && celestial.moon.orientation) S.moonToFixed.value.copy(celestial.moon.orientation).transpose();
+      // the interim city glow (phase 4 replaces it): the zenith's luminance near the city, pre-exposed
+      S.cityGlow.value = (CITY_GLOW_ZENITH[cityId] ?? CITY_GLOW_ZENITH.lv) * (state.lights.street || 0) * (state.lights.cityFactor ?? 1) * nearness * exposure;
       // the ecliptic's pole, for the zodiacal light (T3.7)
       if (celestial && celestial.eqjToScene) S.eclipticPole.value.copy(ECLIPTIC_POLE_EQJ).applyMatrix3(celestial.eqjToScene).normalize();
       // planets: point sources above the atmosphere
@@ -253,6 +267,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
 
   function prepareSky(camera) {
     camera.getWorldPosition(tmp);
+    atm.nearness = 1 / (1 + (Math.hypot(tmp.x, tmp.z) / 20000) ** 2);
     // the camera's altitude above the ground sphere, on the atmosphere's own planet
     const rc = params.bottomRadius + Math.max((tmp.distanceTo(centre) - EFFECTIVE_RADIUS - groundAltitudeM) / 1000, 0.0005);
     const up = tmp.sub(centre).normalize();

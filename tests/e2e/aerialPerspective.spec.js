@@ -37,7 +37,7 @@ test.describe('T3.4: aerial perspective', () => {
     const r0 = await page.evaluate((hazy) => {
       const s = window.__skyline, a = s.atmosphere;
       s.env.freeze({ sunAzAlt: [180, 45] });
-      a.setParamsOverride(hazy, { twilightFactor: Math.sqrt(6 / 7) });
+      a.setParamsOverride(hazy);
       s.invalidate();
       return { params: a.params, ground: s.cameraLimits.groundAt(0, 0) };
     }, hazy);
