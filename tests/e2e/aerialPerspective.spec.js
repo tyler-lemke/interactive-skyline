@@ -6,31 +6,41 @@ import { test, expect } from '@playwright/test';
 import { boot, frames } from '../helpers/app.js';
 import * as cpu from '../../src/sky/atmosphere/cpu.js';
 import { EFFECTIVE_RADIUS } from '../../src/core/earth.js';
+import { atmosphereParams, defaultMedium } from '../../src/sky/atmosphere/params.js';
 
 test.use({ viewport: { width: 320, height: 200 } });
 test.setTimeout(900_000);
 
 const DEG = Math.PI / 180;
-const hold = (page, { pos, dir, fov }) => page.evaluate(({ pos, dir, fov }) => {
+const hold = async (page, { pos, dir, fov }) => {
+  // a change of state (entering the clock state, a pinned look) may start a camera flight: let it end first
+  await page.waitForFunction(() => !window.__skyline.flying(), null, { timeout: 120_000 });
+  return page.evaluate(({ pos, dir, fov }) => {
   const s = window.__skyline, c = s.camera;
   // the frame loop calls controls.update() on every frame, which would aim the camera back at the orbit target
   s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
   c.position.set(...pos); c.up.set(0, 1, 0);
   c.lookAt(pos[0] + dir[0], pos[1] + dir[1], pos[2] + dir[2]);
   c.fov = fov; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+  // re-applied right before each probe, in the same task: nothing (a flight, a view change) can move it in between
+  window.__pose = () => { c.position.set(...pos); c.up.set(0, 1, 0); c.lookAt(pos[0] + dir[0], pos[1] + dir[1], pos[2] + dir[2]); c.fov = fov; c.updateProjectionMatrix(); c.updateMatrixWorld(true); };
   s.invalidate();
 }, { pos, dir, fov });
+};
 
 test.describe('T3.4: aerial perspective', () => {
   test('a black target at the Koschmieder distance: contrast 0.02 +- 0.01 against the horizon sky', async ({ page }) => {
     await boot(page, 'lv');
     // a hazy medium, so the distance is well inside the view (visual range about 15 km)
-    const r0 = await page.evaluate(() => {
+    // as parameters, not a medium: entering the clock state loads the weather, whose medium would replace a medium
+    const hazy = atmosphereParams({ medium: { ...defaultMedium('lv'), aerosolExtinctionPerM: 2.4e-4, aerosolScaleHeightM: 3000, aerosolOpticalDepth: 0.74 }, groundAltitudeM: 620 });
+    const r0 = await page.evaluate((hazy) => {
       const s = window.__skyline, a = s.atmosphere;
-      a.setMedium({ ...a.medium, aerosolExtinctionPerM: 2.4e-4, aerosolScaleHeightM: 3000, aerosolOpticalDepth: 0.74 });
       s.env.freeze({ sunAzAlt: [180, 45] });
+      a.setParamsOverride(hazy, { twilightFactor: Math.sqrt(6 / 7) });
+      s.invalidate();
       return { params: a.params, ground: s.cameraLimits.groundAt(0, 0) };
-    });
+    }, hazy);
     const ALT = 300; // above the valley floor, looking south down the valley
     const r = r0.params.bottomRadius + ALT / 1000;
     const beta = cpu.extinctionAt(r0.params, r)[1]; // per km at 550 nm
@@ -51,14 +61,14 @@ test.describe('T3.4: aerial perspective', () => {
     await hold(page, { pos, dir, fov: 6 });
     await frames(page, 3);
     const p = await page.evaluate(async () => {
-      const s = window.__skyline, c = s.camera;
+      window.__pose(); const s = window.__skyline, c = s.camera;
       const t = s.scene.getObjectByName('koschmieder target');
       const at = (v) => { const q = v.clone().project(c); return [q.x, q.y]; };
       const centre = at(t.position);
       // beside it at the same elevation, past its edge
       const side = [centre[0] + 0.5, centre[1]];
-      const [target, sky] = await s.pipeline.probeMany([centre, side]);
-      return { target: target.luminanceCdM2, sky: sky.luminanceCdM2, centre };
+      const [target, sky, ...more] = await s.pipeline.probeMany([centre, side, [centre[0] - 0.5, centre[1]], [centre[0], centre[1] + 0.3]]);
+      return { target: target.luminanceCdM2, sky: sky.luminanceCdM2, centre, more: more.map((x) => x.luminanceCdM2) };
     });
     const contrast = 1 - p.target / p.sky;
     test.info().annotations.push({ type: 'Koschmieder', description: JSON.stringify({ V, beta, ...p, contrast }) });
@@ -77,7 +87,7 @@ test.describe('T3.4: aerial perspective', () => {
     await hold(page, { pos: [0, ground + H - 0, 0], dir: [1, -Math.tan(3.07 * DEG), 0], fov: 2 });
     await frames(page, 3);
     const rows = await page.evaluate(async () => {
-      const s = window.__skyline, c = s.camera, out = [];
+      window.__pose(); const s = window.__skyline, c = s.camera, out = [];
       const pts = [];
       for (let i = 0; i <= 80; i++) pts.push([0.6, -1 + (2 * i) / 80]);
       const p = await s.pipeline.probeMany(pts);

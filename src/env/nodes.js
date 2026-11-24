@@ -6,9 +6,9 @@
 //
 // Each node has a CPU twin under `cpu` with the same arithmetic, for tests and for CPU-side light work.
 import {
-  float, vec2, vec3, vec4, length, max, cameraPosition, positionWorld, cameraProjectionMatrix, screenSize,
+  float, vec2, vec3, vec4, length, max, cameraPosition, positionWorld, cameraProjectionMatrix, screenSize, cubeTexture,
 } from 'three/tsl';
-import { exposure, cityFactor, switchOn } from '../render/materials/shared.js';
+import { exposure, cityFactor, switchOn, skyCubeTarget } from '../render/materials/shared.js';
 
 /**
  * Point source: a lamp of `candela` at `distanceM` lights the eye with E = I / d^2 lux. Drawn as a square sprite of
@@ -52,7 +52,8 @@ export function createEnvNodes(env) {
     /** vec3 illuminance x colour from the key light at that point (no terrain or cloud shadow until phase 3). */
     keyLight: () => vec3(0),
     ambient: () => vec3(0),
-    skyReflection: () => vec3(0),
+    /** vec3 pre-exposed sky luminance toward a world direction, from the atmosphere's sky cube (phase 3, T3.5) */
+    skyReflection: (dirWorld) => cubeTexture(skyCubeTarget.texture, dirWorld).rgb,
     artificialLight: () => vec3(0),
     aerialPerspective: () => vec4(0, 0, 0, 1),
     transmittance: () => vec3(1),

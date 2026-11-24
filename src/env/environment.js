@@ -19,6 +19,8 @@ import { colorTemperatureToLinearSrgb, luxFromMagnitude, cdM2FromMagArcsec2, mag
 import { PINNED_NIGHT } from '../app/settings.js';
 import { parseTimeParam } from '../sim/clock.js';
 import { createEnvNodes } from './nodes.js';
+import { switchOnAt } from './switchOn.js';
+import { zonedParts } from '../core/time.js';
 
 /** 23 March 2026 23:08 UTC: astronomy-engine puts the Sun at azimuth 245.00, altitude 32.05 over Las Vegas. */
 export const CLASSIC_AFTERNOON = Date.UTC(2026, 2, 23, 23, 8);
@@ -139,7 +141,9 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     // natural sky only until phase 4 adds the city's glow
     const zenithCdM2 = Math.max(ambientLux / (2 * Math.PI), cdM2FromMagArcsec2(21.6));
     const mag = magArcsec2FromCdM2(zenithCdM2);
-    const switchOn = smoothstep(2, -6, sAlt); // the night uniform's own ramp (T1.4)
+    // the city's lights by solar altitude and the hour of night (T3.9, src/env/switchOn.js)
+    const local = zonedParts(timeMs, city.tz);
+    const switchOn = switchOnAt(sTrue, local.hour + local.minute / 60);
     let weather = frozen.weather && typeof frozen.weather === 'object' ? frozen.weather : null;
     if (!weather && !pinned) {
       // a preset id from freeze(), else the provider's sample; ask for the provider if it has not loaded yet
@@ -153,7 +157,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       sun, moon, key,
       sky: { ambientLux, horizontalLux, zenithCdM2, magArcsec2: mag, bortle: bortle(mag), limitingMag: limitingMag(mag), phase: phaseOf(sTrue) },
       exposure: { ev100: frozen.ev100 ?? ev100FromIlluminance(Math.max(horizontalLux, 1e-4)), scale: 1 },
-      lights: { cityFactor: frozen.lights ?? 1, windows: switchOn, street: switchOn, signs: switchOn },
+      lights: { cityFactor: frozen.lights ?? 1, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
       weather, wind: new Vector3(Math.sin(toward) * wind.speedMs, 0, -Math.cos(toward) * wind.speedMs), visibilityM: weather.visibilityM,
       medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
       rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },

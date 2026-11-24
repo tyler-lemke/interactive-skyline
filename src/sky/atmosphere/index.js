@@ -11,18 +11,19 @@
 //
 // The world: x east, y up, z south, metres; the planet's centre is (0, -base - R, 0) with R = EFFECTIVE_RADIUS
 // (section 7.4.1). The atmosphere works in kilometres from that centre.
-import { Vector3, Matrix3, DataTexture, RGBAFormat, TextureLoader, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter } from 'three';
+import { Vector3, Matrix3, DataTexture, RGBAFormat, TextureLoader, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter, CubeCamera, Scene } from 'three';
+import { skyCubeTarget } from '../../render/materials/shared.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 import { luxFromMagnitude } from '../../core/units.js';
 import { atmosphereParams, defaultMedium, paramsKey, atmosphereLightDir, SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, TWILIGHT_FACTOR } from './params.js';
 import { createAtmosphereCpu } from './cpu.js';
 import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
-import { createSkyUniforms, moonDiscIntegral, PLANETS } from './skyNode.js';
+import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode } from './skyNode.js';
 import { createFroxels } from './froxels.js';
 import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
 import { keyLightUniforms } from './lightNode.js';
-import { texture } from 'three/tsl';
+import { texture, positionWorldDirection } from 'three/tsl';
 
 /** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
 const LUNAR_REDDENING = [1.08, 1.0, 0.86];
@@ -51,7 +52,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const A = atmosphereNodes(U);
   const luts = createLuts(renderer, U, A, { skyViewSize: profile.skyView || [192, 108] });
   let cpu = createAtmosphereCpu(params, CPU_TABLES);
-  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, cpu: 1, mediumChanges: 0 };
+  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0 };
   let tablesDirty = true, lastAsked, override = null;
   const listeners = new Set();
   const S = createSkyUniforms();
@@ -164,7 +165,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       const ma2 = moon.angularRadiusRad || 0.0045;
       S.moonRadius.value = ma2;
       S.moonTrue.value.copy(trueDir(moon, tmp));
-      tmp2.copy(sun.dir).multiplyScalar(SUN_DIST_M).addScaledVector(moon.dir, -(cm.distanceM || 3.844e8)).normalize();
+      // the Sun seen from the Moon: true (unrefracted) directions; refraction bends only the light that reaches us
+      trueDir(sun, tmp2).multiplyScalar(SUN_DIST_M).addScaledVector(trueDir(moon, tmp), -(cm.distanceM || 3.844e8)).normalize();
       S.moonLight.value.copy(tmp2);
       const mean = moonDiscIntegral((phaseDeg * Math.PI) / 180, 24);
       const radiance = (moonLux * exposure) / (Math.PI * ma2 * ma2) / Math.max(mean, 1e-4);
@@ -191,7 +193,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
         built[0] = built[1] = null;
         for (const fn of listeners) fn('tables');
       }
-      if (camera && (!atm.mainCamera || camera === atm.mainCamera)) prepareSky(camera);
+      if (camera && (!atm.mainCamera || camera === atm.mainCamera)) { prepareSky(camera); prepareCube(camera); }
       if (camera) prepareFroxels(camera);
     },
     /** The camera the sky-view tables follow (the view tiles and probes draw with others and reuse its tables). */
@@ -208,6 +210,27 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     dispose() { luts.dispose(); froxels.dispose(); listeners.clear(); },
   };
   /** The sky-view tables for the camera's altitude and the current lights. */
+  /**
+   * The sky cube that glass reflects (T3.5, T3.9; src/render/materials/shared.js skyCubeTarget): the same sky as the
+   * background, 64 pixels a face, redrawn when the sky's tables or their scales change, or the Moon's map arrives.
+   */
+  let cube = null, cubeKey = '', moonLoaded = 0;
+  listeners.add((what) => { if (what === 'moon') moonLoaded++; });
+  function prepareCube(camera) {
+    const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}`;
+    if (key === cubeKey) return;
+    cubeKey = key;
+    if (!cube) {
+      const scene = new Scene();
+      scene.backgroundNode = skyNode(atm, S, positionWorldDirection, { moonMap });
+      cube = { scene, camera: new CubeCamera(1, 10, skyCubeTarget) };
+    }
+    camera.getWorldPosition(cube.camera.position);
+    cube.camera.updateMatrixWorld();
+    cube.camera.update(renderer, cube.scene);
+    stats.skyCube++;
+  }
+
   /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
   function prepareFroxels(camera) {
     const moonOn = lights.moon.active ? lights.moon.weight : 0;
