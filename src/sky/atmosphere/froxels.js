@@ -26,10 +26,15 @@ export const FROXEL_SAMPLES = 12;
  * Uniforms: the camera that the volume was built for (its position in km from the planet's centre, its view-projection
  * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
  */
-export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
+export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   const { U, A, luts } = atm;
-  const target = lutTarget(n * n, n);
+  let n = n0;
+  let target = lutTarget(n * n, n);
+  // one texture node for the atlas, sampled with .sample(): a new resolution swaps its value, no new shader
+  const atlas = texture(target.texture);
   const U2 = {
+    /** texels per side (the lookup reads it; the pass is rebuilt for a new one) */
+    n: u(n, 'apN'),
     camKm: u(new Vector3(0, U.bottomRadius.value, 0), 'apCamKm'),
     camWorld: u(new Vector3(), 'apCamWorld'),
     invViewProj: u(new Matrix4(), 'apInvViewProj'),
@@ -44,6 +49,7 @@ export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
     radiusShift: u(0, 'apRadiusShift'),
     on: u(1, 'apOn'),
   };
+  const makePass = (n) => {
   const material = new MeshBasicNodeMaterial();
   material.fragmentNode = Fn(() => {
     const p = uv().mul(vec2(n * n, n));
@@ -70,18 +76,22 @@ export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
     return vec4(res.L, T);
   })();
-  const quad = new QuadMesh(material);
+  return new QuadMesh(material);
+  };
+  let quad = makePass(n);
 
   /** The aerial-perspective node at a world position: vec4(rgb pre-exposed light, transmittance). */
   function aerialPerspective(pos) {
+    const N = U2.n;
     const clip = U2.viewProj.mul(vec4(pos, 1));
-    const sxy = clamp(clip.xy.div(max(clip.w, 1e-6)).mul(0.5).add(0.5), 0.5 / n, 1 - 0.5 / n);
+    const half = float(0.5).div(N);
+    const sxy = clamp(clip.xy.div(max(clip.w, 1e-6)).mul(0.5).add(0.5), half, float(1).sub(half));
     const d = length(pos.sub(U2.camWorld));
     // slice k holds the light up to maxDistance ((k + 1) / n)^2
-    const zf = sqrt(min(d.div(U2.maxDistance), 1)).mul(n).sub(1);
-    const k0 = clamp(floor(zf), 0, n - 1), k1 = min(k0.add(1), n - 1);
+    const zf = sqrt(min(d.div(U2.maxDistance), 1)).mul(N).sub(1);
+    const k0 = clamp(floor(zf), 0, N.sub(1)), k1 = min(k0.add(1), N.sub(1));
     const f = clamp(zf.sub(k0), 0, 1);
-    const at = (k) => texture(target.texture, vec2(k.add(sxy.x).div(n), sxy.y)).level(0);
+    const at = (k) => atlas.sample(vec2(k.add(sxy.x).div(N), sxy.y)).level(0);
     const a = at(k0), b = at(k1);
     const v = mix(a, b, f);
     // nearer than the first slice's end: from nothing at the camera to the first slice
@@ -102,7 +112,19 @@ export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
   const last = { view: new Matrix4(), proj: new Matrix4(), key: '' };
   const vp = new Matrix4(), pos = new Vector3();
   return {
-    target, uniforms: U2, aerialPerspective, fogNode, n,
+    get target() { return target; }, uniforms: U2, aerialPerspective, fogNode,
+    get n() { return n; },
+    /** A new resolution (the quality profile's `froxels`: Low 16, High 32, Ultra 64); the next build redraws. */
+    setResolution(n2) {
+      if (!n2 || n2 === n) return;
+      n = n2;
+      target.dispose(); quad.material.dispose();
+      target = lutTarget(n * n, n);
+      quad = makePass(n);
+      atlas.value = target.texture;
+      U2.n.value = n;
+      last.key = '';
+    },
     /**
      * Rebuild for `camera` if it, or anything else (`key`: the lights, the exposure, the tables), changed since the
      * last build. Returns whether it drew.
@@ -128,6 +150,6 @@ export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
       renderer.setRenderTarget(previous);
       return true;
     },
-    dispose() { target.dispose(); material.dispose(); },
+    dispose() { target.dispose(); quad.material.dispose(); },
   };
 }

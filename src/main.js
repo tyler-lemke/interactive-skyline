@@ -62,6 +62,11 @@ if (!pipeline.legacy) {
 }
 if (!pipeline.legacy) loop.add(app.look = createLook(app), 44);
 initQuality(app);
+// phase 3: the aerial-perspective volume follows the quality profile (Low 16, High 32, Ultra 64 texels a side)
+if (app.atmosphere) {
+  app.atmosphere.froxels.setResolution(app.quality.profile.froxels);
+  app.quality.on('change', (q) => app.atmosphere.froxels.setResolution(q.profile.froxels));
+}
 // ------------------------------------------------------------------ load
 const model = await pending.model;
 const terrainData = await pending.terrain;
