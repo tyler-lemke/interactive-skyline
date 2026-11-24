@@ -12,7 +12,7 @@ import {
   uniform as tslUniform, renderGroup, float, vec2, vec3, exp, max, min, abs, clamp, sqrt, smoothstep, dot, pow, sign,
   texture, Loop, int, select,
 } from 'three/tsl';
-import { TRANSMITTANCE_SIZE, MULTISCATTER_SIZE, SUN_ANGULAR_RADIUS } from './cpu.js';
+import { TRANSMITTANCE_SIZE, MULTISCATTER_SIZE, SUN_ANGULAR_RADIUS, MS_STORAGE_SCALE } from './cpu.js';
 
 const u = (v, name) => tslUniform(v).setGroup(renderGroup).setName(name);
 const v3 = (a) => new Vector3(a[0], a[1], a[2]);
@@ -148,7 +148,7 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
       let direct = tl.mul(ray.mul(phases[k].pr).add(mie.mul(phases[k].pm)));
       if (shadow && k === 0) direct = direct.mul(shadow(t, P));
       let term = direct;
-      if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat));
+      if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE));
       S = S.add(term.mul(l.weight));
     });
     const st = exp(ext.mul(dt).negate());

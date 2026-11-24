@@ -1,0 +1,130 @@
+// Aerial perspective (plan 01, section 7.4; task T3.4): a camera-frustum volume of in-scattered light and
+// transmittance, N x N texels across the view by N depth slices spaced quadratically to min(camera.far, 400 km),
+// stored as one 2D atlas (N*N x N; the slices side by side) so it is filled by a fragment pass on both backends. Each
+// texel integrates from the camera to its slice's far end along its view ray; the Sun's term is multiplied by the far
+// terrain shadow (env.nodes.terrainShadow, filled by the shadows of T3.6), so valleys in mountain shade scatter less.
+//
+// Materials read it through aerialPerspective(positionWorld) as the scene's fog node: colour x transmittance + light,
+// with no depth reconstruction, so MSAA edges, the reversed and the logarithmic depth buffers are all the same to it.
+// Values are pre-exposed (cd/m2 x exposure), like everything in the HDR buffer.
+// Hillaire 2020, section 5.4 (MIT, Copyright (c) 2020 Epic Games, Inc.); see LICENSES.md.
+import { Vector3, Matrix4 } from 'three';
+import { QuadMesh, MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  Fn, uv, float, vec2, vec3, vec4, floor, clamp, max, min, sqrt, dot, normalize, texture, uniform, renderGroup, mix, select,
+  positionWorld, cameraPosition, output, length,
+} from 'three/tsl';
+import { lutTarget } from './luts.js';
+import { integrateNode } from './nodes.js';
+
+const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
+export const MAX_DISTANCE_M = 400000;
+export const FROXEL_SAMPLES = 12;
+
+/**
+ * The volume. `terrainShadow(posWorldNode) -> float node` (env.nodes.terrainShadow). `n`: texels per side.
+ * Uniforms: the camera that the volume was built for (its position in km from the planet's centre, its view-projection
+ * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
+ */
+export function createFroxels(atm, { n = 32, terrainShadow = null } = {}) {
+  const { U, A, luts } = atm;
+  const target = lutTarget(n * n, n);
+  const U2 = {
+    camKm: u(new Vector3(0, U.bottomRadius.value, 0), 'apCamKm'),
+    camWorld: u(new Vector3(), 'apCamWorld'),
+    invViewProj: u(new Matrix4(), 'apInvViewProj'),
+    viewProj: u(new Matrix4(), 'apViewProj'),
+    maxDistance: u(150000, 'apMaxDistance'),
+    sunDir: u(new Vector3(0, 1, 0), 'apSunDir'),
+    moonDir: u(new Vector3(0, 1, 0), 'apMoonDir'),
+    sunWeight: u(new Vector3(0, 0, 0), 'apSunWeight'),
+    moonWeight: u(new Vector3(0, 0, 0), 'apMoonWeight'),
+    centre: u(atm.centre.clone(), 'apCentre'),
+    /** the atmosphere planet's radius minus the world's (km): another planet (the oracle's) keeps altitudes */
+    radiusShift: u(0, 'apRadiusShift'),
+    on: u(1, 'apOn'),
+  };
+  const material = new MeshBasicNodeMaterial();
+  material.fragmentNode = Fn(() => {
+    const p = uv().mul(vec2(n * n, n));
+    const slice = floor(p.x.div(n));
+    const sx = p.x.sub(slice.mul(n)).div(n), sy = p.y.div(n);
+    // the view ray through this texel's centre, from the inverse view-projection (section 5.7: never fov and aspect)
+    const ndc = vec4(sx.mul(2).sub(1), sy.mul(2).sub(1), 1, 1);
+    const far = U2.invViewProj.mul(ndc);
+    const dir = normalize(far.xyz.div(far.w).sub(U2.camWorld));
+    const z = slice.add(1).div(n);
+    const dKm = U2.maxDistance.mul(z).mul(z).div(1000);
+    const shadow = terrainShadow ? (t, P) => {
+      // P is km from the planet's centre on the atmosphere's planet; back to world metres on the app's
+      const r = length(P);
+      const world = P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre);
+      void t;
+      return terrainShadow(world);
+    } : null;
+    const res = integrateNode(A, U, {
+      pos: U2.camKm, dir,
+      lights: [{ dir: U2.sunDir, weight: U2.sunWeight }, { dir: U2.moonDir, weight: U2.moonWeight }],
+      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow,
+    });
+    const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
+    return vec4(res.L, T);
+  })();
+  const quad = new QuadMesh(material);
+
+  /** The aerial-perspective node at a world position: vec4(rgb pre-exposed light, transmittance). */
+  function aerialPerspective(pos) {
+    const clip = U2.viewProj.mul(vec4(pos, 1));
+    const sxy = clamp(clip.xy.div(max(clip.w, 1e-6)).mul(0.5).add(0.5), 0.5 / n, 1 - 0.5 / n);
+    const d = length(pos.sub(U2.camWorld));
+    // slice k holds the light up to maxDistance ((k + 1) / n)^2
+    const zf = sqrt(min(d.div(U2.maxDistance), 1)).mul(n).sub(1);
+    const k0 = clamp(floor(zf), 0, n - 1), k1 = min(k0.add(1), n - 1);
+    const f = clamp(zf.sub(k0), 0, 1);
+    const at = (k) => texture(target.texture, vec2(k.add(sxy.x).div(n), sxy.y)).level(0);
+    const a = at(k0), b = at(k1);
+    const v = mix(a, b, f);
+    // nearer than the first slice's end: from nothing at the camera to the first slice
+    const near = clamp(zf.add(1), 0, 1);
+    return select(zf.lessThan(0), mix(vec4(0, 0, 0, 1), a, near), v);
+  }
+
+  /** The scene's fog node: what lies behind every lit surface's colour (materials with fog: true). */
+  const fogNode = Fn(() => {
+    const ap = aerialPerspective(positionWorld);
+    const on = U2.on;
+    return vec4(output.rgb.mul(mix(float(1), ap.a, on)).add(ap.rgb.mul(on)), output.a);
+  })();
+
+  const last = { view: new Matrix4(), proj: new Matrix4(), key: '' };
+  const vp = new Matrix4(), pos = new Vector3();
+  return {
+    target, uniforms: U2, aerialPerspective, fogNode, n,
+    /**
+     * Rebuild for `camera` if it, or anything else (`key`: the lights, the exposure, the tables), changed since the
+     * last build. Returns whether it drew.
+     */
+    build(renderer, camera, { key, sun, moon, sunWeight, moonWeight, radiusShiftKm = 0 }) {
+      camera.updateMatrixWorld();
+      if (last.key === key && last.view.equals(camera.matrixWorld) && last.proj.equals(camera.projectionMatrix)) return false;
+      last.key = key; last.view.copy(camera.matrixWorld); last.proj.copy(camera.projectionMatrix);
+      camera.getWorldPosition(pos);
+      U2.camWorld.value.copy(pos);
+      U2.camKm.value.copy(pos).sub(atm.centre).multiplyScalar(0.001);
+      U2.camKm.value.setLength(U2.camKm.value.length() + radiusShiftKm);
+      U2.radiusShift.value = radiusShiftKm;
+      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      U2.viewProj.value.copy(vp);
+      U2.invViewProj.value.copy(vp).invert();
+      U2.maxDistance.value = Math.min(camera.far, MAX_DISTANCE_M);
+      U2.sunDir.value.copy(sun); U2.moonDir.value.copy(moon);
+      U2.sunWeight.value.set(...sunWeight); U2.moonWeight.value.set(...moonWeight);
+      const previous = renderer.getRenderTarget();
+      renderer.setRenderTarget(target);
+      quad.render(renderer);
+      renderer.setRenderTarget(previous);
+      return true;
+    },
+    dispose() { target.dispose(); material.dispose(); },
+  };
+}

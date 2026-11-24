@@ -1,0 +1,247 @@
+// The atmosphere (plan 01, sections 5.4 and 7.4; tasks T3.2 to T3.5): the medium as uniforms, the tables on the GPU,
+// the CPU reference beside them, and the nodes the rest of the app reads (sky, aerial perspective, the key light's
+// transmittance).
+//
+// What is rebuilt when (section 7.4's last column; counted in `stats` for the tests):
+//   transmittance, multiple scattering   the medium changed (setMedium with a different medium)
+//   sky view (Sun, Moon)                 the light moved, the camera's altitude changed, the medium changed, or the
+//                                        light's strength or the exposure moved the stored values out of range
+//   froxels                              the camera or anything above changed (T3.4)
+// Nothing is rebuilt while nothing it depends on changed: with the clock paused and the camera still, no pass runs.
+//
+// The world: x east, y up, z south, metres; the planet's centre is (0, -base - R, 0) with R = EFFECTIVE_RADIUS
+// (section 7.4.1). The atmosphere works in kilometres from that centre.
+import { Vector3, Matrix3, DataTexture, RGBAFormat, TextureLoader, SRGBColorSpace, LinearFilter, LinearMipmapLinearFilter } from 'three';
+import { EFFECTIVE_RADIUS } from '../../core/earth.js';
+import { luxFromMagnitude } from '../../core/units.js';
+import { atmosphereParams, defaultMedium, paramsKey, atmosphereLightDir, SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, TWILIGHT_FACTOR } from './params.js';
+import { createAtmosphereCpu } from './cpu.js';
+import { createMediumUniforms, atmosphereNodes } from './nodes.js';
+import { createLuts } from './luts.js';
+import { createSkyUniforms, moonDiscIntegral, PLANETS } from './skyNode.js';
+import { texture } from 'three/tsl';
+
+/** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
+const LUNAR_REDDENING = [1.08, 1.0, 0.86];
+export const MOON_RGB = (() => { const c = SUN_LUX_RGB.map((x, i) => x * LUNAR_REDDENING[i]); const y = luminanceOf(c); return c.map((x) => x / y); })();
+export const SUN_RGB = SUN_LUX_RGB.map((x) => x / SUN_TOA_LUX);
+const MOON_TINT = MOON_RGB.map((x, i) => x / SUN_RGB[i]);
+/** Opposition surge: up to 35 % within a few degrees of exactly full (Krisciunas and Schaefer). */
+export const oppositionSurge = (phaseAngleDeg) => 1 + 0.35 * Math.max(0, 1 - Math.abs(phaseAngleDeg) / 4);
+/** Earthshine on the dark limb relative to the sunlit surface at full (Danjon's 1/5000 at new Moon), x Earth's lit fraction. */
+export const EARTHSHINE_AT_NEW = 1 / 5000;
+const SUN_DIST_M = 1.496e11;
+/** A table is rebuilt when its stored values would need more than this scale either way. */
+const SCALE_RANGE = 4;
+
+/** The CPU tables the app keeps (smaller than the GPU's: a few hundred milliseconds to build, once per medium). */
+export const CPU_TABLES = { msDirections: 36, msSize: [32, 16] };
+
+export function createAtmosphere({ renderer, city, cityId, profile = {} }) {
+  const groundAltitudeM = city.base;
+  /** The planet's centre in world metres. */
+  const centre = new Vector3(0, -(city.base + EFFECTIVE_RADIUS), 0);
+  let medium = defaultMedium(cityId);
+  let params = atmosphereParams({ medium, groundAltitudeM });
+  let key = paramsKey(params);
+  const U = createMediumUniforms(params);
+  const A = atmosphereNodes(U);
+  const luts = createLuts(renderer, U, A, { skyViewSize: profile.skyView || [192, 108] });
+  let cpu = createAtmosphereCpu(params, CPU_TABLES);
+  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, cpu: 1, mediumChanges: 0 };
+  let tablesDirty = true, lastAsked, override = null;
+  const listeners = new Set();
+  const S = createSkyUniforms();
+  /** What each sky-view table was built for: { muS, rc, weight, tables } */
+  const built = [null, null];
+  const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
+  const tmp = new Vector3(), tmp2 = new Vector3();
+  const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
+  grey.needsUpdate = true;
+  // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader
+  const moonMap = texture(grey);
+  let moonLoad = null;
+
+  const atm = {
+    U, A, luts, stats, centre, groundAltitudeM,
+    get params() { return params; },
+    get medium() { return medium; },
+    /** The CPU reference for the current medium (src/sky/atmosphere/cpu.js createAtmosphereCpu). */
+    get cpu() { return cpu; },
+    /**
+     * Use this medium (src/weather/medium.js's shape; null: the city's clear air). Returns true when it changed what
+     * the tables hold.
+     */
+    setMedium(m) {
+      if (m === lastAsked && lastAsked !== undefined) return false; // the same object as last time: nothing to compare
+      lastAsked = m;
+      if (override) return false;
+      const next = m || defaultMedium(cityId);
+      const p = atmosphereParams({ medium: next, groundAltitudeM });
+      const k = paramsKey(p);
+      medium = next;
+      if (k === key) return false;
+      params = p; key = k;
+      U.set(p);
+      tablesDirty = true;
+      cpu = createAtmosphereCpu(p, CPU_TABLES);
+      stats.cpu++; stats.mediumChanges++;
+      for (const fn of listeners) fn('medium');
+      return true;
+    },
+    /**
+     * Tests: use these parameters (src/sky/atmosphere/params.js shape) instead of the medium's, and this twilight
+     * factor (section 7.4.1; 1 turns the correction off); null goes back to the medium. Altitudes above the ground
+     * are kept, so another planet (Bruneton's 6,360 km, for the oracle) works from the same camera.
+     */
+    setParamsOverride(p, { twilightFactor = 1 } = {}) {
+      override = p ? { params: p, twilightFactor } : null;
+      lastAsked = undefined;
+      const use = p || atmosphereParams({ medium, groundAltitudeM });
+      params = use; key = paramsKey(use);
+      U.set(use);
+      tablesDirty = true;
+      cpu = createAtmosphereCpu(use, CPU_TABLES);
+      stats.cpu++;
+    },
+    get twilightFactor() { return override ? override.twilightFactor : TWILIGHT_FACTOR; },
+    /** Rebuild every table on the next prepare() (after a warm-up frame that drew nothing, say). */
+    invalidate() { tablesDirty = true; for (const fn of listeners) fn('invalidate'); },
+    /** The sky's uniforms (src/sky/atmosphere/skyNode.js). */
+    sky: S,
+    /** The Moon's albedo map: grey until loadMoonMap() has it (public/data/sky/moon-1k.jpg, the CGI Moon Kit). */
+    moonMap,
+    /** Load the Moon's map once; resolves when the texture node holds it (or the load failed). */
+    loadMoonMap() {
+      if (!moonLoad) moonLoad = new TextureLoader().loadAsync('/data/sky/moon-1k.jpg').then((tex) => {
+        tex.colorSpace = SRGBColorSpace;
+        tex.minFilter = LinearMipmapLinearFilter; tex.magFilter = LinearFilter; tex.generateMipmaps = true;
+        moonMap.value = tex;
+        S.moonMapMean.value = meanLuminance(tex.image);
+        for (const fn of listeners) fn('moon');
+        return true;
+      }, () => false);
+      return moonLoad;
+    },
+    /**
+     * The lights and the exposure for this frame (frame step 44): the Sun and the Moon from env.state (the CelestialState
+     * of section 5.4 plus magnitudes), the pre-exposure `exposure`. Sets the sky's uniforms; the tables follow in
+     * prepare().
+     */
+    setLights(state, exposure, celestial = null) {
+      const sun = state.sun, moon = state.moon;
+      const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
+      // the atmosphere's light directions (section 7.4.1); the discs use the true directions
+      const sa = atmosphereLightDir([sun.dir.x, sun.dir.y, sun.dir.z], atm.twilightFactor);
+      lights.sun.dir.set(sa[0], sa[1], sa[2]);
+      lights.sun.weight = ecl * exposure;
+      const ma = atmosphereLightDir([moon.dir.x, moon.dir.y, moon.dir.z], atm.twilightFactor);
+      lights.moon.dir.set(ma[0], ma[1], ma[2]);
+      const cm = celestial && celestial.moon ? celestial.moon : moon;
+      const phaseDeg = cm.phaseAngleDeg ?? 90;
+      const moonLux = luxFromMagnitude(cm.magnitude ?? -10) * oppositionSurge(phaseDeg);
+      lights.moon.weight = (moonLux / SUN_TOA_LUX) * exposure;
+      // the Moon's sky is worth a table of its own only when the Sun no longer drowns it
+      lights.moon.active = moon.altDeg > -3 && sun.altDeg < 5;
+      S.sunAtm.value.copy(lights.sun.dir);
+      S.moonAtm.value.copy(lights.moon.dir);
+      // the Sun's disc: mean radiance E / (pi alpha^2)
+      const a = sun.angularRadiusRad || 0.004675;
+      S.sunRadius.value = a;
+      const k = (ecl * exposure) / (Math.PI * a * a);
+      S.sunRadiance.value.setRGB(SUN_LUX_RGB[0] * k, SUN_LUX_RGB[1] * k, SUN_LUX_RGB[2] * k);
+      S.sunTrue.value.copy(trueDir(sun, tmp));
+      // the Moon's disc
+      const ma2 = moon.angularRadiusRad || 0.0045;
+      S.moonRadius.value = ma2;
+      S.moonTrue.value.copy(trueDir(moon, tmp));
+      tmp2.copy(sun.dir).multiplyScalar(SUN_DIST_M).addScaledVector(moon.dir, -(cm.distanceM || 3.844e8)).normalize();
+      S.moonLight.value.copy(tmp2);
+      const mean = moonDiscIntegral((phaseDeg * Math.PI) / 180, 24);
+      const radiance = (moonLux * exposure) / (Math.PI * ma2 * ma2) / Math.max(mean, 1e-4);
+      S.moonRadiance.value.setRGB(MOON_RGB[0] * radiance, MOON_RGB[1] * radiance, MOON_RGB[2] * radiance);
+      const earthLit = (1 - Math.cos((phaseDeg * Math.PI) / 180)) / 2;
+      S.earthshine.value = 0.5 * EARTHSHINE_AT_NEW * earthLit;
+      if (celestial && celestial.moon && celestial.moon.orientation) S.moonToFixed.value.copy(celestial.moon.orientation).transpose();
+      // planets: point sources above the atmosphere
+      PLANETS.forEach((name, i) => {
+        const p = celestial && celestial.planets ? celestial.planets[name] : null;
+        if (!p) { S.planetFlux[i].value = 0; return; }
+        S.planetDirs[i].value.copy(trueDir(p, tmp));
+        S.planetFlux[i].value = luxFromMagnitude(p.magnitude) * exposure;
+      });
+    },
+    /** Before the scene is drawn: rebuild what is out of date. `camera`: the camera about to draw. */
+    prepare(camera = null) {
+      if (tablesDirty) {
+        luts.buildTransmittance(); stats.transmittance++;
+        luts.buildMultiScatter(); stats.multiScatter++;
+        tablesDirty = false;
+        built[0] = built[1] = null;
+        for (const fn of listeners) fn('tables');
+      }
+      if (camera && (!atm.mainCamera || camera === atm.mainCamera)) prepareSky(camera);
+    },
+    /** The camera the sky-view tables follow (the view tiles and probes draw with others and reuse its tables). */
+    mainCamera: null,
+    /** Whether a table rebuild is waiting (loop.settle-style checks). */
+    get pending() { return tablesDirty; },
+    /** World position (metres) -> radius from the planet's centre (km). */
+    radiusOf(pos) { return pos.distanceTo(centre) / 1000; },
+    /** World position (metres) -> altitude above the ground sphere (metres). */
+    altitudeOf(pos) { return pos.distanceTo(centre) - (EFFECTIVE_RADIUS + groundAltitudeM); },
+    on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    dispose() { luts.dispose(); listeners.clear(); },
+  };
+  /** The sky-view tables for the camera's altitude and the current lights. */
+  function prepareSky(camera) {
+    camera.getWorldPosition(tmp);
+    // the camera's altitude above the ground sphere, on the atmosphere's own planet
+    const rc = params.bottomRadius + Math.max((tmp.distanceTo(centre) - EFFECTIVE_RADIUS - groundAltitudeM) / 1000, 0.0005);
+    const up = tmp.sub(centre).normalize();
+    S.up.value.copy(up);
+    const altKm = rc - params.bottomRadius;
+    const want = [
+      { muS: up.dot(lights.sun.dir), weight: lights.sun.weight, on: true },
+      { muS: up.dot(lights.moon.dir), weight: lights.moon.weight, on: lights.moon.active },
+    ];
+    for (let k = 0; k < 2; k++) {
+      const w = want[k], b = built[k];
+      if (!w.on) { (k === 0 ? S.scaleSun : S.scaleMoon).value = 0; continue; }
+      const stale = !b || Math.abs(b.muS - w.muS) > 2e-4 || Math.abs(b.rc - rc) > Math.max(0.02, 0.02 * altKm)
+        || !(w.weight / b.weight < SCALE_RANGE && b.weight / w.weight < SCALE_RANGE);
+      if (stale && w.weight > 0) {
+        // the Moon's light is the Sun's, reddened (MOON_RGB / SUN_RGB per channel, luminance kept)
+        const tint = k === 1 ? MOON_TINT : [1, 1, 1];
+        luts.buildSkyView(k, { rcKm: rc, muS: w.muS, weight: luts.skyLux.map((x, i) => x * w.weight * tint[i]) });
+        built[k] = { muS: w.muS, rc, weight: w.weight };
+        stats.skyView[k]++;
+      }
+      const b2 = built[k];
+      (k === 0 ? S.scaleSun : S.scaleMoon).value = b2 && b2.weight > 0 ? w.weight / b2.weight : 0;
+      if (k === 0 && b2) S.rc.value = b2.rc;
+    }
+  }
+
+  return atm;
+}
+
+/** Mean linear luminance of an sRGB image (a 64 x 32 copy), or 1 without a canvas. */
+function meanLuminance(image) {
+  try {
+    const c = new OffscreenCanvas(64, 32).getContext('2d', { willReadFrequently: true });
+    c.drawImage(image, 0, 0, 64, 32);
+    const px = c.getImageData(0, 0, 64, 32).data;
+    const lin = (v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += 0.2126 * lin(px[i]) + 0.7152 * lin(px[i + 1]) + 0.0722 * lin(px[i + 2]);
+    return sum / (px.length / 4) || 1;
+  } catch { return 1; }
+}
+
+/** A body's true (unrefracted) direction from its azimuth and true altitude. */
+function trueDir(body, out) {
+  const az = (body.azDeg * Math.PI) / 180, alt = ((body.trueAltDeg ?? body.altDeg) * Math.PI) / 180;
+  return out.set(Math.sin(az) * Math.cos(alt), Math.sin(alt), -Math.cos(az) * Math.cos(alt));
+}
+void Matrix3;

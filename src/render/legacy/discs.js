@@ -6,8 +6,8 @@
 // The Moon's quad shades a sphere lit from the Sun's direction, so its phase and the tilt of its terminator are
 // right for the instant: the normal of each fragment is rebuilt from the quad's own axes.
 import * as THREE from 'three';
-import { active } from '../render/active.js';
-import { discNodeMaterial, discUniforms } from '../render/materials/skyMaterials.js';
+import { active } from '../active.js';
+import { discNodeMaterial, discUniforms } from '../materials/skyMaterials.js';
 
 const DISTANCE = 110000;
 const HALO = 4; // the Sun's quad reaches four disc radii, for a soft glow

@@ -6,7 +6,7 @@
 // attractions import and call below, which stay in this file.
 import { createApp } from './app/context.js';
 import { installHooks } from './app/hooks.js';
-import { createLegacySky } from './sky/legacySky.js';
+import { createLegacySky } from './render/legacy/legacySky.js'; // interim: the new sky (src/sky/sky.js) replaces it in T3.4
 import { initSim, applyTimeParams } from './app/sim.js';
 import { loadTerrain } from './city/terrain.js';
 import { createBuildings } from './city/buildings.js';
@@ -33,6 +33,7 @@ import { createLook } from './render/look.js';
 import { initQuality } from './render/setupQuality.js';
 import { createBench } from './render/bench.js';
 import { warmUp } from './render/warmup.js';
+import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -44,9 +45,21 @@ initSim(app);
 // renderer; the classic renderer (?renderer=legacy) draws the scene directly, as before
 const pipeline = app.pipeline = createPipeline({ renderer, scene, camera, legacy: app.rendererKind === 'legacy', exposure: app.env.nodes.exposure });
 app.draw = () => pipeline.render();
+// plan 01, phase 3 (atmosphere and light): the atmosphere on the new renderer. Its tables are rebuilt before a frame
+// when what they depend on changed; its CPU reference is built here, while the city downloads.
+if (!pipeline.legacy) {
+  const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId });
+  atmosphere.mainCamera = camera;
+  pipeline.prepare.push((cam) => atmosphere.prepare(cam));
+  // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
+  let fed;
+  loop.add({ update: () => {
+    const m = app.env.mode === 'clock' && app.env.state ? app.env.state.medium : null;
+    if (m !== fed) { fed = m; atmosphere.setMedium(m); }
+  } }, 41);
+}
 if (!pipeline.legacy) loop.add(app.look = createLook(app), 44);
 initQuality(app);
-
 // ------------------------------------------------------------------ load
 const model = await pending.model;
 const terrainData = await pending.terrain;
@@ -82,6 +95,7 @@ app.applySettings();
 applyTimeParams(app);
 // the WebGL2 backend links the first frame's programs in parallel, under the loading cover (src/render/warmup.js)
 await warmUp(app);
+if (app.atmosphere) app.atmosphere.invalidate(); // phase 3: the warm-up frame skipped the table passes it linked
 document.getElementById('loading').classList.add('done');
 performance.mark('skyline-ready');
 const readyAt = performance.now();

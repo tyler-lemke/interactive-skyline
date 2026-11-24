@@ -24,7 +24,8 @@ import { createEnvNodes } from './nodes.js';
 export const CLASSIC_AFTERNOON = Date.UTC(2026, 2, 23, 23, 8);
 /** 19 March 2026 05:00 UTC (10 pm PDT on the 18th): new Moon, the Sun 37 degrees down. */
 export const REFERENCE_NIGHT = Date.UTC(2026, 2, 19, 5, 0);
-/** Today's fixed light: the afternoon Sun by day, and the stand-in moon at night, from the same direction. */
+/** The pinned day's Sun (the afternoon light the app has always drawn). The classic renderer's pinned night still aims
+ * its stand-in moon from here (src/render/legacy/legacySky.js). */
 export const PINNED_SUN = [245, 32];
 /** The Sun this far down (true altitude) or further is night for settings.night, night-only extras and the theme. */
 export const NIGHT_BELOW_DEG = -6;
@@ -160,7 +161,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
   }
 
   const pinnedState = (night) => (night
-    ? build(REFERENCE_NIGHT, { standInMoon: true, pinned: true })
+    ? build(REFERENCE_NIGHT, { pinned: true }) // the reference night itself since phase 3 (decision 3): new Moon, no key light
     : build(CLASSIC_AFTERNOON, { sunAzAlt: PINNED_SUN, pinned: true }));
 
   const frozenTime = () => {

@@ -14,8 +14,9 @@ import { RenderTarget, QuadMesh, MeshBasicNodeMaterial, HalfFloatType, RGBAForma
 import {
   Fn, uv, float, vec2, vec3, vec4, sqrt, max, min, clamp, exp, cos, acos, select, Loop, int, floor, uniform, renderGroup,
 } from 'three/tsl';
-import { TRANSMITTANCE_SIZE, TRANSMITTANCE_SAMPLES, MULTISCATTER_SIZE, MULTISCATTER_DIRECTIONS, MULTISCATTER_SAMPLES } from './cpu.js';
+import { TRANSMITTANCE_SIZE, TRANSMITTANCE_SAMPLES, MULTISCATTER_SIZE, MULTISCATTER_DIRECTIONS, MULTISCATTER_SAMPLES, MS_STORAGE_SCALE } from './cpu.js';
 import { integrateNode } from './nodes.js';
+import { SKY_LUX_RGB } from './params.js';
 
 export const SKY_VIEW_SAMPLES = 30;
 
@@ -73,7 +74,7 @@ function multiScatterPass(U, A, transmittance) {
       L.addAssign(res.L.div(n * n));
       f.addAssign(res.f.div(n * n));
     });
-    return vec4(L.div(float(1).sub(min(f, vec3(0.999)))), 1);
+    return vec4(L.div(float(1).sub(min(f, vec3(0.999)))).mul(MS_STORAGE_SCALE), 1);
   })();
   return new QuadMesh(material);
 }
@@ -152,6 +153,8 @@ export function createLuts(renderer, U, A, { skyViewSize = [192, 108], emission 
   };
   return {
     transmittance, ms, views, viewPasses, skyViewSize,
+    /** Sky radiance per unit solar irradiance -> luminance (cd/m2, linear sRGB) for a Sun of unit strength. */
+    skyLux: SKY_LUX_RGB,
     buildTransmittance() { draw(tPass, transmittance); },
     buildMultiScatter() { draw(msPass, ms); },
     /** Sky view k (0: the Sun, 1: the Moon) for a viewer at radius rcKm, the light at zenith cosine muS. */

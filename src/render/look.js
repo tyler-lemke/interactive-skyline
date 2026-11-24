@@ -14,6 +14,8 @@ import { createExposure } from './exposure.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
+import { positionWorldDirection } from 'three/tsl';
+import { skyNode } from '../sky/atmosphere/skyNode.js';
 
 const DEG = Math.PI / 180;
 /** Tone mapping and bloom of the shipped look (section 7.3). */
@@ -81,6 +83,16 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   pipeline.around.push(applyLight);
   if (!classicDisplay) lights();
 
+  // phase 3: the atmosphere's sky behind everything (T3.3) instead of the legacy dome and discs
+  const atm = app.atmosphere;
+  const physicalSky = !!atm && !classicDisplay;
+  if (physicalSky) {
+    scene.backgroundNode = skyNode(atm, atm.sky, positionWorldDirection, { moonMap: atm.moonMap });
+    if (sky.dome) sky.dome.visible = false;
+    if (sky.discs) scene.remove(sky.discs.sun, sky.discs.moon);
+    atm.loadMoonMap().then(() => app.invalidate());
+  }
+
   const look = {
     display, exposure, current, cityLight,
     update(frame) {
@@ -91,6 +103,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       exposure.update(frame);
       // the interim legacy surfaces follow the exposure's departure from what the prior alone would give
       legacyScale.value = exposureUniform.value / exposure.expectedFor(current.priorEv);
+      if (physicalSky) atm.setLights(env.state, exposureUniform.value, env.ephemeris.at(env.state.timeMs));
     },
     /** After the frame is drawn: meter it for the next. */
     afterRender() { if (!classicDisplay) exposure.afterRender(); },

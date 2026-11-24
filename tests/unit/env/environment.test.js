@@ -101,11 +101,13 @@ describe('pinned and clock states', () => {
     expect(env.state.key.body).toBe('sun');
   });
 
-  it('pinned night is the reference night, keyed by today\'s stand-in moon at the same direction', () => {
+  it('pinned night is the reference night itself (decision 3, from phase 3): new Moon, no key light', () => {
     const { env } = make({ night: true });
     expect(env.state.timeMs).toBe(REFERENCE_NIGHT);
     expect(env.state.sun.altDeg).toBeLessThan(-30);
-    expect(env.state.key.body).toBe('moon');
+    expect(env.state.moon.phaseFraction).toBeLessThan(0.02);
+    expect(env.state.key.body).toBe('none');
+    expect(env.state.key.illuminanceLux).toBe(0);
     expect(env.state.sky.phase).toBe('night');
   });
 

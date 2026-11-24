@@ -39,6 +39,8 @@ export function installHooks(app) {
     backend: app.backend, rendererInfo: { kind: app.rendererKind, backend: app.backend, reason: app.backendReason },
     capture: createCapture({ ...app, draw: app.draw }),
     pipeline: app.pipeline, look: app.look || null, quality: app.quality || null,
+    /** plan 01, phase 3: the atmosphere (src/sky/atmosphere/index.js) on the new renderer; null on the classic one */
+    atmosphere: app.atmosphere || null,
     /** pipeline.probe(): scene-referred light at a point of the screen, before exposure (T2.4) */
     probe: (x, y) => app.pipeline.probe(x, y),
     /** the uniforms every material shares (night, clock, haze, exposure, physical, switchOn, legacyScale, ...) */

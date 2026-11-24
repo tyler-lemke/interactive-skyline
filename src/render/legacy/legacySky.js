@@ -1,15 +1,16 @@
-// Today's sky: a two-colour dome, exponential fog, a hemisphere light and one fixed sun, switched between two
-// hand-tuned looks. Behind three functions (init, apply, dispose) so phase 1 can drive it from the clock and
-// phase 3 can delete it in one commit (plan 01, section 5.6).
+// The classic sky: a two-colour dome, exponential fog, a hemisphere light and one fixed sun, switched between two
+// hand-tuned looks. Since phase 3 (decision 16) only the classic renderer (?renderer=legacy) and the new renderer's
+// classic display (?display=classic, the parity specs) use it, loaded as a chunk of its own; the new renderer's sky is
+// the atmosphere (src/sky/sky.js).
 import * as THREE from 'three';
 import { uniform } from 'three/tsl';
-import { night } from '../night.js';
-import { createKeyLight } from './lighting.js';
+import { night } from '../../night.js';
+import { createKeyLight } from '../../sky/lighting.js';
 import { createDiscs } from './discs.js';
-import { haze } from '../render/materials/shared.js';
-import { active } from '../render/active.js';
-import { domeNodeMaterial, legacyFogNode } from '../render/materials/skyMaterials.js';
-import { onDemandShadow } from '../render/shadowCompat.js';
+import { haze } from '../materials/shared.js';
+import { active } from '../active.js';
+import { domeNodeMaterial, legacyFogNode } from '../materials/skyMaterials.js';
+import { onDemandShadow } from '../shadowCompat.js';
 
 const FOG_DENSITY = 0.000014;
 

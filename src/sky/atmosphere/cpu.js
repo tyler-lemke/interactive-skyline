@@ -18,6 +18,11 @@ export const TRANSMITTANCE_SAMPLES = 64;
 export const MULTISCATTER_SIZE = [32, 32];
 export const MULTISCATTER_DIRECTIONS = 64;
 export const MULTISCATTER_SAMPLES = 20;
+/**
+ * The GPU's multiple-scattering table holds its values times this: they reach 10^-6 per unit irradiance in deep
+ * twilight, where half floats keep only a few per cent of their precision.
+ */
+export const MS_STORAGE_SCALE = 1000;
 /** The Sun's angular radius (rad), for the soft edge of the planet's shadow (Bruneton's GetTransmittanceToSun). */
 export const SUN_ANGULAR_RADIUS = 0.004675;
 
@@ -374,6 +379,51 @@ export function createAtmosphereCpu(p, { msDirections = MULTISCATTER_DIRECTIONS,
     },
   };
   return api;
+}
+
+/** Real spherical harmonics to order 2 at a unit direction, in three.js's order (SphericalHarmonics3). */
+export function shBasis([x, y, z]) {
+  return [0.282095, 0.488603 * y, 0.488603 * z, 0.488603 * x, 1.092548 * x * y, 1.092548 * y * z, 0.315392 * (3 * z * z - 1), 1.092548 * x * z, 0.546274 * (x * x - y * y)];
+}
+
+/**
+ * The light of the whole sky on the scene as second-order spherical harmonics of radiance (cd/m2, rgb; three.js's
+ * LightProbe takes them as they are and turns them into irradiance), for a light from `lightDir` (world axes, y up)
+ * of strength `scale` relative to the Sun, seen from `altitudeM` above the ground. The lower hemisphere is the ground
+ * lit by the Sun (`directLux`, on a horizontal surface) and the sky: albedo x illuminance / pi. Also returns the
+ * sky's horizontal illuminance (lux, rgb). `tint` scales each channel (the Moon's colour).
+ */
+export function skySH(A, altitudeM, lightDir, { scale = 1, directLuxRgb = [0, 0, 0], tint = [1, 1, 1], nTheta = 8, nPhi = 16, samples = 16 } = {}) {
+  const sh = new Array(27).fill(0), sky = [0, 0, 0];
+  for (let j = 0; j < nTheta; j++) {
+    // equal steps in sin(altitude) over the upper hemisphere: equal solid angle per band
+    const s0 = j / nTheta, s1 = (j + 1) / nTheta, sm = (s0 + s1) / 2, cm = Math.sqrt(1 - sm * sm);
+    const dOmega = (2 * PI * (s1 - s0)) / nPhi;
+    for (let k = 0; k < nPhi; k++) {
+      const az = (2 * PI * (k + 0.5)) / nPhi;
+      const d = [cm * Math.cos(az), sm, cm * Math.sin(az)];
+      const L = A.skyLuminance(altitudeM, d, lightDir, { scale, samples }).map((v, c) => v * tint[c]);
+      const Y = shBasis(d);
+      for (let c = 0; c < 3; c++) {
+        sky[c] += L[c] * sm * dOmega;
+        for (let i = 0; i < 9; i++) sh[i * 3 + c] += L[c] * Y[i] * dOmega;
+      }
+    }
+  }
+  // the ground: a uniform radiance below the horizon (its integral against each basis function over the lower
+  // hemisphere, done numerically the same way)
+  const albedo = A.params.groundAlbedo;
+  const groundL = [0, 1, 2].map((c) => (albedo[c] * (sky[c] + directLuxRgb[c])) / PI);
+  for (let j = 0; j < nTheta; j++) {
+    const s0 = j / nTheta, s1 = (j + 1) / nTheta, sm = -(s0 + s1) / 2, cm = Math.sqrt(1 - sm * sm);
+    const dOmega = (2 * PI * (s1 - s0)) / nPhi;
+    for (let k = 0; k < nPhi; k++) {
+      const az = (2 * PI * (k + 0.5)) / nPhi;
+      const Y = shBasis([cm * Math.cos(az), sm, cm * Math.sin(az)]);
+      for (let c = 0; c < 3; c++) for (let i = 0; i < 9; i++) sh[i * 3 + c] += groundL[c] * Y[i] * dOmega;
+    }
+  }
+  return { sh, skyRgb: sky, skyLux: luminanceOf(sky) };
 }
 
 export { SKY_LUX_RGB, SUN_LUX_RGB, luminanceOf };
