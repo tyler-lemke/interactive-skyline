@@ -64,6 +64,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     if (physicalSky) {
       const L = skyLight.compute(s, env.ephemeris.at(s.timeMs));
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
+      current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
+      atm.keyLight.dir.value.copy(L.key.dir);
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
       current.priorEv = priorEv100(current);
@@ -100,8 +102,9 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     saved.terrain = terrain.map((t) => t.mesh.material.emissiveIntensity);
     const k = exposureUniform.value, c = sky.classic;
     if (physicalSky) {
-      sky.sun.color.setRGB(...current.keyRgb);
-      sky.sun.intensity = current.keyLux * k;
+      // above the atmosphere: the key light's node multiplies by the transmittance at each fragment (T3.5)
+      sky.sun.color.setRGB(...current.keyToaRgb);
+      sky.sun.intensity = current.keyToaLux * k;
       const co = sky.probe.sh.coefficients;
       for (let i = 0; i < 9; i++) co[i].set(current.sh[i * 3] * k, current.sh[i * 3 + 1] * k, current.sh[i * 3 + 2] * k);
     } else {
@@ -119,6 +122,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
 
   // phase 3: the atmosphere's sky behind everything (T3.3) and its aerial perspective on everything lit (T3.4)
   if (physicalSky) {
+    sky.sun.atmosphere = atm;
+    atm.keyLight.on.value = 1;
     scene.backgroundNode = skyNode(atm, atm.sky, positionWorldDirection, { moonMap: atm.moonMap });
     scene.fogNode = atm.froxels.fogNode;
     atm.loadMoonMap().then(() => app.invalidate());

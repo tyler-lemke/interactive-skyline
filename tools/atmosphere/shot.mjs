@@ -4,7 +4,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(process.cwd() + '/');
 const { chromium } = require('@playwright/test');
 const [base, out, query = 'city=lv', js = ''] = process.argv.slice(2);
-const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu'] });
+// no weather service is reached (as playwright.config.js): the hosts do not resolve
+const NO_WEATHER = '--host-resolver-rules=MAP *.open-meteo.com ~NOTFOUND, MAP aviationweather.gov ~NOTFOUND, MAP api.weather.gov ~NOTFOUND, MAP mesonet.agron.iastate.edu ~NOTFOUND';
+const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', NO_WEATHER] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(m.type(), m.text().slice(0, 400)); });
 page.on('pageerror', (e) => console.log('pageerror', String(e).slice(0, 600)));

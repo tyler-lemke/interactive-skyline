@@ -20,6 +20,7 @@ import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
 import { createSkyUniforms, moonDiscIntegral, PLANETS } from './skyNode.js';
 import { createFroxels } from './froxels.js';
+import { keyLightUniforms } from './lightNode.js';
 import { texture } from 'three/tsl';
 
 /** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
@@ -113,6 +114,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     sky: S,
     /** Aerial perspective (src/sky/atmosphere/froxels.js): its fog node goes on the scene. */
     froxels,
+    /** The key light node's uniforms (src/sky/atmosphere/lightNode.js); the look sets `dir` and `on`. */
+    keyLight: keyLightUniforms(centre),
+    terrainShadow,
     /** The Moon's albedo map: grey until loadMoonMap() has it (public/data/sky/moon-1k.jpg, the CGI Moon Kit). */
     moonMap,
     /** Load the Moon's map once; resolves when the texture node holds it (or the load failed). */
@@ -189,6 +193,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     },
     /** The camera the sky-view tables follow (the view tiles and probes draw with others and reuse its tables). */
     mainCamera: null,
+    /** What each sky-view table was last built for ({ muS, rc, weight }; tests and tools). */
+    get builtSky() { return built.map((b) => (b ? { ...b } : null)); },
     /** Whether a table rebuild is waiting (loop.settle-style checks). */
     get pending() { return tablesDirty; },
     /** World position (metres) -> radius from the planet's centre (km). */
@@ -210,6 +216,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       radiusShiftKm: params.bottomRadius - (EFFECTIVE_RADIUS + groundAltitudeM) / 1000,
     });
     if (drew) stats.froxels++;
+    atm.keyLight.radiusShift.value = params.bottomRadius - (EFFECTIVE_RADIUS + groundAltitudeM) / 1000;
   }
 
   function prepareSky(camera) {

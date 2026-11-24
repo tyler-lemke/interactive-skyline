@@ -187,7 +187,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
      */
     async probe(ndcX, ndcY) {
       pipeline.render();
-      probeUv.value.set((ndcX + 1) / 2, (ndcY + 1) / 2);
+      probeUv.value.set((ndcX + 1) / 2, (1 - ndcY) / 2); // texture rows run from the top of the frame
       const target = renderer.getRenderTarget();
       renderer.setRenderTarget(probeTarget);
       probeQuad.render(renderer);
@@ -203,7 +203,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       const target = renderer.getRenderTarget(), out = [];
       const k = 1 / (exposure.value || 1);
       for (const [x, y] of points) {
-        probeUv.value.set((x + 1) / 2, (y + 1) / 2);
+        probeUv.value.set((x + 1) / 2, (1 - y) / 2);
         renderer.setRenderTarget(probeTarget);
         probeQuad.render(renderer);
         renderer.setRenderTarget(target);

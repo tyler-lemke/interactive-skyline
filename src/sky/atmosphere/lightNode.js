@@ -1,14 +1,53 @@
 // The key light (plan 01, section 7.6; task T3.5): one DirectionalLight for the life of the page (window.__skyline.sun,
-// the hooks contract), a subclass so the renderer gives it a light node of its own: the light's colour and strength
-// come from the atmosphere per fragment, the top-of-atmosphere illuminance times the transmittance table at the
-// fragment's altitude toward the light, times the far terrain shadow (env.nodes.terrainShadow, T3.6). At sunset the
-// valley floor sees the Sun through about 38 air masses and a summit 3 km up through about 26: alpenglow, with no
-// special case.
-import { DirectionalLight } from 'three';
+// the hooks contract), a subclass so the renderer gives it a light node of its own (three's Light.registerNode, the
+// mechanism of three's SunLight addon and takram's AtmosphereLight): the light's colour and strength come from the
+// atmosphere per fragment, the top-of-atmosphere illuminance (the light's colour x intensity, set by the look while
+// the pipeline draws) times the transmittance table at the fragment's altitude toward the light, times the far terrain
+// shadow (env.nodes.terrainShadow, filled by T3.6). At sunset the valley floor sees the Sun through about 38 air
+// masses and a summit 3 km up through about 26: alpenglow, with no special case.
+import { DirectionalLight, Vector3 } from 'three';
+import { DirectionalLightNode } from 'three/webgpu';
+import { positionWorld, texture, dot, length, mix, uniform, renderGroup, vec3 } from 'three/tsl';
+
+class KeyLightNode extends DirectionalLightNode {
+  static get type() { return 'KeyLightNode'; }
+
+  setupDirect(builder) {
+    const data = super.setupDirect(builder);
+    const atm = this.light && this.light.atmosphere;
+    if (!atm || !data) return data;
+    const { A, luts } = atm, K = atm.keyLight;
+    const P = positionWorld.sub(K.centre);
+    const rW = length(P);
+    const up = P.div(rW);
+    const r = rW.div(1000).add(K.radiusShift);
+    const mu = dot(up, K.dir);
+    const T = texture(luts.transmittance.texture, A.transmittanceUv(r, mu)).level(0).rgb.mul(A.sunVisibility(r, mu));
+    const shadow = atm.terrainShadow ? atm.terrainShadow(positionWorld) : 1;
+    const along = mix(vec3(1), T.mul(shadow), K.on);
+    return { ...data, lightColor: data.lightColor.mul(along) };
+  }
+}
 
 export class KeyLight extends DirectionalLight {
   constructor(color, intensity) {
     super(color, intensity);
     this.isKeyLight = true;
+    /** The atmosphere (src/sky/atmosphere/index.js) whose transmittance the light node reads; null: a plain light. */
+    this.atmosphere = null;
   }
+}
+KeyLight.registerNode(KeyLightNode);
+
+/** The uniforms the key light node reads (the atmosphere owns one set). */
+export function keyLightUniforms(centre) {
+  const u = (v, n) => uniform(v).setGroup(renderGroup).setName(n);
+  return {
+    /** the light's true direction (world, unit) */
+    dir: u(new Vector3(0, 1, 0), 'keyDir'),
+    centre: u(centre.clone(), 'keyCentre'),
+    radiusShift: u(0, 'keyRadiusShift'),
+    /** 1: the atmosphere's transmittance per fragment; 0: the light as given (the classic display) */
+    on: u(0, 'keyOn'),
+  };
 }

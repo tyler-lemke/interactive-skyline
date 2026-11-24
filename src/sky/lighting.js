@@ -40,7 +40,8 @@ const q = (v) => `${Math.round(v.x * 600)},${Math.round(v.y * 600)},${Math.round
 /**
  * The light the atmosphere's CPU reference gives at the ground, for the key light, the ambient light probe and the
  * exposure prior (decision 17: the prior follows the light the atmosphere predicts, not the view). Not pre-exposed.
- *   key        { lux, rgb (luminance 1), altDeg }: the key body through the atmosphere, x env.state.key.weight
+ *   key        { lux, rgb (luminance 1), altDeg, toaLux, toaRgb, dir }: the key body at the ground through the
+ *              atmosphere, and above it, x env.state.key.weight
  *   sh         27 numbers: the sky's radiance (and the lit ground's) as second-order harmonics, cd/m2
  *   skyLux     the sky's horizontal illuminance (the Sun's or the Moon's scattered light), lux
  *   directLux  the Sun's and the Moon's direct light on a horizontal surface, lux
@@ -77,6 +78,10 @@ export function createSkyLight(atm) {
           sh, skyLux: luminanceOf(sky), zenithCdM2: zenith,
           directLux: sunDirect.lux * Math.max(Math.sin(sun.altDeg * DEG), 0) + moonDirect.lux * Math.max(Math.sin(moon.altDeg * DEG), 0),
           sunDirect, moonDirect,
+          // above the atmosphere, for the key light's node (src/sky/atmosphere/lightNode.js multiplies by the
+          // transmittance at each fragment)
+          sunToa: { lux: SUN_TOA_LUX * ecl, rgb: SUN_LUX_RGB.map((x) => x / SUN_TOA_LUX) },
+          moonToa: { lux: moonLux, rgb: MOON_RGB.slice() },
         };
       }
       // the key light: whichever body env.state.key names, at its weight (the cross-fade of section 7.6)
@@ -84,8 +89,9 @@ export function createSkyLight(atm) {
       const body = k.body === 'sun' ? cached.sunDirect : k.body === 'moon' ? cached.moonDirect : null;
       const lux = body ? body.lux * k.weight : 0;
       const rgb = body && body.lux > 0 ? body.rgb.map((x) => x / body.lux) : [1, 1, 1];
+      const toa = k.body === 'sun' ? cached.sunToa : k.body === 'moon' ? cached.moonToa : { lux: 0, rgb: [1, 1, 1] };
       v.copy(k.dir);
-      return { ...cached, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG } };
+      return { ...cached, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG, toaLux: toa.lux * (k.weight || 0), toaRgb: toa.rgb, dir: v.clone() } };
     },
   };
 }
