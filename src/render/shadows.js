@@ -77,10 +77,14 @@ export class CascadeShadowNode extends ShadowBaseNode {
       const s = light.shadow.clone();
       s.autoUpdate = false;
       s.needsUpdate = false;
-      s.camera.near = 0;
+      Object.assign(s.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0, far: 1 });
+      s.camera.updateProjectionMatrix();
       s.mapSize.set(1, 1);
       const lw = new CascadeLight(s);
       lw.name = `${kind} ${i}`;
+      // until fitted, a 1-texel map looking down from far above everything: its first draw (ShadowNode asks for one
+      // when it is built) culls the whole scene
+      lw.aim([0, 1e7, 0], [0, 1, 0]);
       // count each redraw: ShadowNode clears needsUpdate once it has drawn the map
       let flag = false;
       Object.defineProperty(s, 'needsUpdate', { configurable: true, get: () => flag, set(v) { if (flag && !v) onCount(kind, i); flag = !!v; } });
@@ -182,7 +186,7 @@ export function createShadows(app) {
     const old = node;
     node = new CascadeShadowNode(sun, { cascades: prof.cascades, locals: prof.localCascades, onCount: count });
     for (const s of node.slots) {
-      s.shadow.mapSize.set(prof.mapSize, prof.mapSize);
+      if (s.kind === 'cascade') s.shadow.mapSize.set(prof.mapSize, prof.mapSize);
       s.shadow.radius = prof.soft ? 2 : 1;
     }
     sun.shadow.shadowNode = node;
@@ -195,14 +199,33 @@ export function createShadows(app) {
   makeNode();
 
   // ------------------------------------------------------------------ where casters can be
-  const slab = { yMin: -200, yMax: 500 };
+  // the heights between which shadows are cast and received: the buildings' (casters), widened to the ground around
+  // the camera (a car, a tree or a test box on a hillside is a caster too, at most CASTER_M above the ground)
+  const CASTER_M = 150;
+  const casters = { yMin: -200, yMax: 500 };
+  const slab = { yMin: -200, yMax: 500, key: '' };
+  function groundSlab(x, z, reach) {
+    const key = `${Math.round(x / 500)},${Math.round(z / 500)},${reach}`;
+    if (key === slab.key) return;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = -6; i <= 6; i++) {
+      for (let j = -6; j <= 6; j++) {
+        const g = app.groundY(x + (i / 6) * reach, -(z + (j / 6) * reach));
+        lo = Math.min(lo, g); hi = Math.max(hi, g);
+      }
+    }
+    // in 50 m steps, so a small move does not shift the band (and refit the cascades)
+    slab.yMin = Math.floor(Math.min(casters.yMin, lo - 20) / 50) * 50;
+    slab.yMax = Math.ceil(Math.max(casters.yMax, hi + CASTER_M) / 50) * 50;
+    slab.key = key;
+  }
   function measureCasters() {
     const box = new Box3(), b = new Box3();
     const add = (o) => { if (o && o.geometry) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); b.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); box.union(b); } };
     app.scene.updateMatrixWorld();
     for (const t of app.tall || []) add(t.mesh);
     if (app.buildings && app.buildings.low) add(app.buildings.low);
-    if (!box.isEmpty()) { slab.yMin = box.min.y - 150; slab.yMax = box.max.y + 20; }
+    if (!box.isEmpty()) { casters.yMin = box.min.y - 20; casters.yMax = box.max.y + 20; slab.key = ''; }
   }
   measureCasters();
 
@@ -288,7 +311,10 @@ export function createShadows(app) {
     return { position: [e[12], e[13], e[14]], right: [e[0], e[1], e[2]], up: [e[4], e[5], e[6]], forward: [-e[8], -e[9], -e[10]],
       tanV, tanH: tanV * cam.aspect, near: cam.near, far: cam.far };
   };
-  const lightState = { dir: null, changedAt: -Infinity, prevChanged: false, clockMs: null };
+  // when the light last changed, and the change before that: two changes within a second are motion (a scrub, a running
+  // clock); a frame with no change inside a scrub is still motion for 250 ms; a change after a rest is a jump (a seek)
+  const SETTLE_MS = 250;
+  const lightState = { dir: null, lastChangeAt: -Infinity, prevChangeAt: -Infinity, clockMs: null };
   let off = false;
 
   /** Place a cascade's light and camera for a fit, and flag it for drawing. */
@@ -317,6 +343,7 @@ export function createShadows(app) {
     }
     off = false;
     const n = node.cascades.length;
+    groundSlab(c.position[0], c.position[2], Math.min(far, c.far));
     const windows = cascadeWindows(cascadeSplits(n, startDepthM(c.position[1], slab.yMax, c.near), Math.min(far, c.far)));
     const plans = node.cascades.map((s, i) => {
       const w = windows[i];
@@ -521,9 +548,8 @@ export function createShadows(app) {
     const dir = key.dir.toArray();
     const now = frame ? frame.nowMs : performance.now();
     const changed = !lightState.dir || angleDeg(lightState.dir, dir) > LIGHT_SAME_DEG;
-    const moving = changed && lightState.prevChanged && now - lightState.changedAt < 1000;
-    if (changed) lightState.changedAt = now;
-    lightState.prevChanged = changed;
+    if (changed) { lightState.prevChangeAt = lightState.lastChangeAt; lightState.lastChangeAt = now; }
+    const moving = changed ? now - lightState.prevChangeAt < 1000 : now - lightState.lastChangeAt < SETTLE_MS;
     lightState.dir = dir;
     lightState.clockMs = app.clock ? app.clock.timeMs : null;
     const basis = lightBasis(dir);
@@ -540,7 +566,8 @@ export function createShadows(app) {
     const key = env.state && env.state.key;
     if (!key || key.body === 'none' || off || !lightState.dir) return 'idle';
     const clock = app.clock;
-    if (clock && (clock.playing || clock.live)) return 'idle';
+    if (clock && (clock.playing || clock.live || clock.timeMs !== lightState.clockMs)) return 'idle';
+    if (performance.now() - lightState.lastChangeAt < SETTLE_MS) return 'idle';
     const stale = node.slots.some((s) => s.drawn && angleDeg(s.drawn.dir, lightState.dir) > LIGHT_SAME_DEG);
     return stale ? 'continuous' : 'idle';
   };
@@ -617,6 +644,13 @@ export function createShadows(app) {
       if (terrain.job) { terrain.job.cancelled = true; terrain.job = null; clearTimeout(terrain.timer); }
       const d = key.dir.toArray();
       startTerrain(d, Math.asin(d[1]) * (180 / Math.PI), true);
+    },
+    /** The cascades (indices) whose drawn map holds an object's world box. */
+    holding(object) {
+      object.updateMatrixWorld(true);
+      const b = new Box3().setFromObject(object, false);
+      const corners = boxCorners({ min: b.min.toArray(), max: b.max.toArray() });
+      return node.cascades.flatMap((s, i) => (s.drawn && s.drawn.fit && fitContains(s.drawn.fit, lightRect(corners, s.drawn.basis)) ? [i] : []));
     },
     fields: () => fields.map((f) => ({ nx: f.hf.nx, ny: f.hf.ny, nxo: f.nxo, nyo: f.nyo, step: f.hf.step, done: f.done })),
     slab,
