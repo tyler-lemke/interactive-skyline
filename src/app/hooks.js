@@ -39,6 +39,8 @@ export function installHooks(app) {
     backend: app.backend, rendererInfo: { kind: app.rendererKind, backend: app.backend, reason: app.backendReason },
     capture: createCapture({ ...app, draw: app.draw }),
     pipeline: app.pipeline, look: app.look || null, quality: app.quality || null,
+    /** plan 01, T3.6: the shadows (section 11.6): castsFrom, addLocalCascade, registerHeightField; stats and debug */
+    shadows: app.shadows || null,
     /** pipeline.probe(): scene-referred light at a point of the screen, before exposure (T2.4) */
     probe: (x, y) => app.pipeline.probe(x, y),
     /** the uniforms every material shares (night, clock, haze, exposure, physical, switchOn, legacyScale, ...) */

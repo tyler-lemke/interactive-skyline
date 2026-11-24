@@ -33,6 +33,7 @@ import { createLook } from './render/look.js';
 import { initQuality } from './render/setupQuality.js';
 import { createBench } from './render/bench.js';
 import { warmUp } from './render/warmup.js';
+import { initShadows } from './render/shadows.js';
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -56,6 +57,8 @@ const buildings = createBuildings(app, model, customModels);
 const { tall } = buildings;
 Object.assign(app, { model, near, far, terrain, groundY, buildings, tall });
 app.views = createViews(app, { near, groundY });
+// plan 01, T3.6: cascades that follow the camera, the far terrain shadow, local cascades (src/render/shadows.js)
+app.shadows = initShadows(app);
 initCameraLimits(app); // the explore camera stays over the terrain and above the ground
 
 // ------------------------------------------------------------------ interface
