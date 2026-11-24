@@ -110,8 +110,12 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       stats.cpu++;
     },
     get twilightFactor() { return override ? override.twilightFactor : TWILIGHT_FACTOR; },
-    /** Rebuild every table on the next prepare() (after a warm-up frame that drew nothing, say). */
-    invalidate() { tablesDirty = true; for (const fn of listeners) fn('invalidate'); },
+    /**
+     * Rebuild every table on the next prepare(): main.js calls it after the warm-up frame (src/render/warmup.js), whose
+     * parallel linking skipped the passes. The sky cube waits for it too: drawn inside the warm-up, its programs were
+     * deleted while the warm-up still polled them, and the boot never finished.
+     */
+    invalidate() { tablesDirty = true; warmedUp = true; cubeKey = ''; for (const fn of listeners) fn('invalidate'); },
     /** The sky's uniforms (src/sky/atmosphere/skyNode.js). */
     sky: S,
     /** Aerial perspective (src/sky/atmosphere/froxels.js): its fog node goes on the scene. */
@@ -216,7 +220,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
    */
   let cube = null, cubeKey = '', moonLoaded = 0;
   listeners.add((what) => { if (what === 'moon') moonLoaded++; });
+  let warmedUp = false;
   function prepareCube(camera) {
+    if (!warmedUp) return;
     const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}`;
     if (key === cubeKey) return;
     cubeKey = key;
