@@ -28,7 +28,7 @@ import {
 } from 'three/webgpu';
 import {
   Fn, If, Loop, float, vec2, vec4, uniform, positionView, positionWorld, positionGeometry, uv, min, max, mix, shadow as shadowFn,
-  context, renderGroup,
+  context, renderGroup, texture, reference,
 } from 'three/tsl';
 import {
   maxFarM, startDepthM, cascadeSplits, cascadeWindows, lightBasis, fromLight, toLight, sliceCorners, clipToSlab, diameter,
@@ -52,6 +52,20 @@ const TERRAIN = { steps: 96, softwareSteps: 32, maxDistM: 80000, softwareDownsam
  * twice. Read when the node is built.
  */
 export const shadowOptions = { terrainInKeyShadow: true };
+
+/**
+ * Percentage-closer filtering locked to the shadow map, not to the screen: four hardware-filtered comparisons at
+ * half a texel (times the shadow's radius) around the lookup, a smooth 3 x 3-texel tent. three's PCF filter rotates
+ * its taps by screen-space noise, so a sub-pixel camera move re-dithers every shadow edge; with sharp cascades that
+ * showed as flipping pixels along edges (tools/stability/survey.mjs).
+ */
+const stablePcf = Fn(({ depthTexture, shadowCoord, shadow }) => {
+  const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup);
+  const radius = reference('radius', 'float', shadow).setGroup(renderGroup);
+  const h = vec2(0.5).mul(radius).div(size);
+  const tap = (dx, dy) => texture(depthTexture, shadowCoord.xy.add(vec2(h.x.mul(dx), h.y.mul(dy)))).compare(shadowCoord.z);
+  return tap(-1, -1).add(tap(1, -1)).add(tap(-1, 1)).add(tap(1, 1)).mul(0.25);
+});
 
 /** A cascade's stand-in light: what ShadowNode reads (matrixWorld, target, shadow, castShadow). */
 class CascadeLight extends Object3D {
@@ -83,6 +97,7 @@ export class CascadeShadowNode extends ShadowBaseNode {
     this.lightNode = null;
     const slot = (kind, i) => {
       const s = light.shadow.clone();
+      s.filterNode = stablePcf;
       s.autoUpdate = false;
       s.needsUpdate = false;
       Object.assign(s.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0, far: 1 });
