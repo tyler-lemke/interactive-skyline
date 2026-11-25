@@ -69,6 +69,7 @@ const k = () => page.evaluate(() => { const u = window.__skyline.uniforms; retur
 for (let i = 0; i < poses.length; i++) { cams.push(await page.evaluate((p) => window.__pose(p), poses[i])); await raf(2); await page.screenshot({ path: `${dir}/${id(i)}-m.png` }); kMoving.push(await k()); }
 for (let i = 0; i < poses.length; i++) {
   await page.evaluate((p) => window.__pose(p), poses[i]); await page.waitForTimeout(700); await raf(2);
+  await page.evaluate(() => window.__skyline.night && window.__skyline.night.ready()); await raf(2); // phase 4: the sky glow's tables for this pose
   await page.screenshot({ path: `${dir}/${id(i)}-s.png` });
   kSettled.push(await k());
   await page.evaluate((p) => window.__pose(p), { ...poses[i], dist: poses[i].dist * 1.0005, az: poses[i].az + 0.01 * D }); await page.waitForTimeout(250); await raf(2);

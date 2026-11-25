@@ -152,6 +152,8 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     waiters: [],
   };
   let worker = null, engine = null;
+  const cache = new Map(); // lattice key -> tables (Map order: oldest first)
+  const CACHE_SIZE = 32;
   const post = (msg) => {
     st.pending = true;
     if (worker) { worker.postMessage(msg); return; }
@@ -172,7 +174,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     resend();
   }
   let lastSetup = null;
-  function resend() { if (lastSetup) post({ ...lastSetup, emitters: lastSetup.emitters, camera: st.camera || [0, 2, 0] }); }
+  function resend() { if (lastSetup) post({ ...lastSetup, emitters: lastSetup.emitters, camera: st.sentCamera || st.camera || [0, 2, 0] }); }
 
   function onResult(res) {
     st.pending = false;
@@ -197,16 +199,39 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       }
     }
     st.skyTable = res.sky;
-    sky.image.data.set(halves(res.sky));
-    sky.needsUpdate = true;
-    haze.image.data.set(halves(res.haze));
-    haze.needsUpdate = true;
+    if (res.volume) cache.clear(); // tables made with the old volume are void
+    const entry = { sky: res.sky, skyHalf: halves(res.sky), hazeHalf: halves(res.haze), camera: res.camera, zenith: res.zenith, version: res.volumeVersion };
+    const key = latticeKey(res.camera);
+    cache.set(key, entry);
+    if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
     st.stats.tables++;
-    st.camera = res.camera;
-    st.zenith = res.zenith;
+    // shown if it is for where the camera now is (a result for a place already left is kept for a return)
+    if (!st.wanted || st.wanted === key) applyTables(entry);
     if (glow.visible()) invalidate();
     flushWaiters();
   }
+  /** Put a set of tables on the GPU (sky, haze) and in the CPU twin's place. */
+  function applyTables(entry) {
+    st.skyTable = entry.sky;
+    sky.image.data.set(entry.skyHalf);
+    sky.needsUpdate = true;
+    haze.image.data.set(entry.hazeHalf);
+    haze.needsUpdate = true;
+    st.camera = entry.camera;
+    st.zenith = entry.zenith;
+    st.shown = latticeKey(entry.camera);
+  }
+  /**
+   * The camera's place on a lattice (a quarter of the volume's cell there, at least MIN_MOVE_M): tables are made for
+   * the lattice point and kept per point, so a camera that comes back to a place draws the same pixels (Drive's
+   * seek-away-and-back checks; determinism, section 8.2) and no table is made twice.
+   */
+  function latticePoint(p) {
+    const step = moveThreshold(p);
+    const q = (v) => Math.round(v / step) * step;
+    return [q(p[0]), Math.max(1, Math.round(p[1] / Math.max(step / 4, 25)) * Math.max(step / 4, 25)), q(p[2])];
+  }
+  function latticeKey(p) { const l = latticePoint(p); return `${l[0]},${l[1]},${l[2]}`; }
   function flushWaiters() { if (!st.pending) st.waiters.splice(0).forEach((fn) => fn()); }
 
   const weightsArr = [0, 0, 0];
@@ -224,20 +249,21 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       if (streetLumens) U.colours[0].value.set(...streetColour(streetLumens));
       st.medium = medium; st.emission = emission;
       lastSetup = { spec, emission, emitters: emitters.map(pack), medium, gamma };
-      if (st.started) post({ ...lastSetup });
+      if (st.started) post({ ...lastSetup, ...(st.wantedPoint ? { camera: st.wantedPoint } : {}) });
     },
     setMedium(medium, gamma) {
       if (!lastSetup) return;
       lastSetup.medium = medium; st.medium = medium;
       if (gamma !== undefined) lastSetup.gamma = gamma;
-      if (st.started) post({ medium, gamma: lastSetup.gamma });
+      if (st.started) post({ medium, gamma: lastSetup.gamma, ...(st.wantedPoint ? { camera: st.wantedPoint } : {}) });
     },
     /** The registry's emitters changed (hide, move, undo): at most one update per EDIT_INTERVAL_MS. */
     setEmitters(emitters) {
       if (!lastSetup) return;
       lastSetup.emitters = emitters.map(pack);
       if (!st.started) return;
-      const send = () => { st.editTimer = null; st.lastEdit = performance.now(); st.stats.editsSent++; post({ emitters: lastSetup.emitters }); };
+      // (with the camera's lattice point: the tables made with the new volume are for where the camera is now)
+      const send = () => { st.editTimer = null; st.lastEdit = performance.now(); st.stats.editsSent++; post({ emitters: lastSetup.emitters, ...(st.wantedPoint ? { camera: st.wantedPoint } : {}) }); };
       const wait = EDIT_INTERVAL_MS - (performance.now() - st.lastEdit);
       if (st.editTimer) return; // the pending send will carry the latest list
       if (wait <= 0) send(); else st.editTimer = setTimeout(send, wait);
@@ -251,16 +277,16 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       if (!st.started && lastSetup && street + rest + buildings > 1e-6) start();
     },
     get weights() { return weightsArr.slice(); },
-    /** Before a camera draws: new tables if it moved far enough. */
+    /** Before a camera draws: the tables of the lattice point it is at (cached, or asked of the worker). */
     prepare(camera) {
       if (!st.started || !lastSetup) return;
       const p = camera.getWorldPosition ? camera.getWorldPosition(tmpV) : camera;
-      const cam = [p.x, Math.max(p.y, 1), p.z];
-      const ref = st.sentCamera || st.camera;
-      if (ref) {
-        const d = Math.hypot(cam[0] - ref[0], cam[1] - ref[1], cam[2] - ref[2]);
-        if (d < moveThreshold(cam)) return;
-      }
+      const cam = latticePoint([p.x, Math.max(p.y, 1), p.z]);
+      const key = `${cam[0]},${cam[1]},${cam[2]}`;
+      if (key === st.wanted) return;
+      st.wanted = key; st.wantedPoint = cam;
+      const hit = cache.get(key);
+      if (hit) { if (st.shown !== key) { applyTables(hit); invalidate(); } return; }
       st.sentCamera = cam;
       post({ camera: cam });
     },
