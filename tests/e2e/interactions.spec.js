@@ -2,7 +2,7 @@
 // window.__skyline, so they cannot see a listener that was lost or wired to the wrong element; this spec can.
 // Written to check the phase 0 split of main.js, and kept for every later phase that touches the interface.
 import { test, expect } from '@playwright/test';
-import { boot } from '../helpers/app.js';
+import { boot, frames } from '../helpers/app.js';
 
 const CITY = 'slc'; // the lighter city: a software-rendered frame of Las Vegas takes seconds
 const hiddenIds = (page) => page.evaluate(() => window.__skyline.hiddenIds());
@@ -144,6 +144,83 @@ test.describe('the interface answers real input', () => {
 
     await page.locator('#card [data-act="back"]').click();
     expect(await movedIds(page)).toEqual([]);
+  });
+
+  test('from a low angle: a drag sideways slides the tower across, a drag up pushes it away at a steady rate', async ({ page }) => {
+    // On a level plane through the grabbed point (the rule that holds when looking down) a view near the horizon
+    // pulls the tower towards the camera, leaves it stuck, or sends it kilometres off; there the drag is a steady
+    // number of metres a pixel instead (src/interaction/picking.js).
+    /** The camera 500 m from the middle of a tower, 3 degrees above it: where the tower is on screen and how the view lies. */
+    const lowView = (id, bearingDeg) => page.evaluate(({ id, bearingDeg }) => {
+      const s = window.__skyline, V = s.three.Vector3, e = s.tall.find((t) => t.data.id === id);
+      const c = e.mesh.geometry.boundingBox || (e.mesh.geometry.computeBoundingBox(), e.mesh.geometry.boundingBox);
+      const mid = c.getCenter(new V()).applyMatrix4(e.mesh.matrixWorld);
+      const elev = 3 * Math.PI / 180, b = bearingDeg * Math.PI / 180;
+      s.controls.target.copy(mid);
+      s.camera.position.set(mid.x + Math.sin(b) * Math.cos(elev) * 500, mid.y + Math.sin(elev) * 500, mid.z - Math.cos(b) * Math.cos(elev) * 500);
+      s.controls.update();
+      s.camera.updateMatrixWorld();
+      s.invalidate();
+      const dir = s.camera.getWorldDirection(new V());
+      const fwd = new V(dir.x, 0, dir.z).normalize(), right = new V(-fwd.z, 0, fwd.x);
+      const at = s.screen(id);
+      const point = new V(mid.x, c.min.y + 0.8 * (c.max.y - c.min.y), mid.z);
+      return {
+        ...at,
+        topBelowHorizon: Math.asin(-dir.y) * 180 / Math.PI - s.camera.fov / 2,
+        // metres across one pixel at the tower's distance
+        mpp: (point.sub(s.camera.position).dot(dir) * 2 * Math.tan(s.camera.fov * Math.PI / 360)) / innerHeight,
+        fwd: [fwd.x, fwd.z], right: [right.x, right.z],
+      };
+    }, { id, bearingDeg });
+    const offset = (id) => page.evaluate((target) => {
+      const o = window.__skyline.tall.find((t) => t.data.id === target).offset;
+      return [o.x, o.z];
+    }, id);
+
+    // a tower that a click lands on from down there: nothing in front, clear of the controls
+    const ids = await page.evaluate(() => window.__skyline.tall.slice(0, 12).map((t) => t.data.id));
+    let found = null;
+    for (const id of ids) {
+      for (const bearing of [180, 90, 0, 270]) {
+        await page.evaluate(() => window.__skyline.select(null));
+        const v = await lowView(id, bearing);
+        await frames(page);
+        if (!(v.x > 420 && v.x < 1060 && v.y > 190 && v.y < 660)) continue;
+        await page.mouse.click(v.x, v.y);
+        if (await selectedId(page) === id) { found = { id, ...v }; break; }
+      }
+      if (found) break;
+    }
+    expect(found, 'a tower that can be clicked from a low view').not.toBeNull();
+    expect(found.topBelowHorizon, 'the view reaches the horizon').toBeLessThan(5);
+    const { id, x, y, mpp, fwd, right } = found;
+    const along = (d, axis) => d[0] * axis[0] + d[1] * axis[1];
+    const drag = async (dx, dy) => {
+      const from = await offset(id);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 8 });
+      await page.mouse.up();
+      const to = await offset(id);
+      return [to[0] - from[0], to[1] - from[1]];
+    };
+
+    const across = await drag(90, 0);
+    expect(along(across, right) / (90 * mpp), 'sideways: about the cursor’s distance').toBeGreaterThan(0.7);
+    expect(along(across, right) / (90 * mpp)).toBeLessThan(1.4);
+    expect(Math.abs(along(across, fwd)), 'sideways: no nearer, no further').toBeLessThan(0.25 * 90 * mpp);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await movedIds(page)).toEqual([]);
+    await frames(page);
+    if (await selectedId(page) !== id) await page.mouse.click(x, y);
+    expect(await selectedId(page)).toBe(id);
+
+    const away = await drag(0, -90);
+    expect(along(away, fwd) / (90 * mpp), 'up: away from the camera, a steady distance a pixel').toBeGreaterThan(0.7);
+    expect(along(away, fwd) / (90 * mpp)).toBeLessThan(1.4);
+    expect(Math.abs(along(away, right)), 'up: not sideways').toBeLessThan(0.25 * 90 * mpp);
+    expect(await movedIds(page)).toEqual([id]);
   });
 
   const setting = (page, key) => page.evaluate((k) => window.__skyline.settings[k], key);
