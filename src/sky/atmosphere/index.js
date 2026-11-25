@@ -44,7 +44,7 @@ export const CITY_GLOW_ZENITH = { lv: 0.022, slc: 0.009 };
 const SCALE_RANGE = 4;
 
 /** The CPU tables the app keeps (smaller than the GPU's: a few hundred milliseconds to build, once per medium). */
-export const CPU_TABLES = { msDirections: 36, msSize: [32, 16] };
+export const CPU_TABLES = { msDirections: 64, msSize: [32, 16] }; // 36 directions left -12 degrees 0.5 in log10 too dark
 
 export function createAtmosphere({ renderer, city, cityId, profile = {}, terrainShadow = null }) {
   const groundAltitudeM = city.base;

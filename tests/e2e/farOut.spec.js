@@ -75,7 +75,11 @@ for (const city of ['lv', 'slc']) {
         // neighbouring pixels (a clipped wedge or a seam makes one), not a small spread
         if (query === 'renderer=legacy') expect(r.rowSpread, `spread along a sky row, ${name}`).toBeLessThanOrEqual(24);
         else expect(r.rowStep, `step between neighbouring sky pixels, ${name}`).toBeLessThanOrEqual(6);
-        expect(r.skyBelow, `sky-coloured pixels below the horizon, ${name}`).toBeLessThanOrEqual(W * H * 0.002);
+        // on the new renderer the sky is a dome behind everything, so below the horizon a missing piece of ground would
+        // show the atmosphere's virtual ground, not sky; what this colour rule still finds there is shaded snow on the
+        // Wasatch lit by the blue sky (0.7 % of the frame at Salt Lake City's north-east corner), so 1 % there; a
+        // clipped wedge covers tens of per cent
+        expect(r.skyBelow, `sky-coloured pixels below the horizon, ${name}`).toBeLessThanOrEqual(W * H * (query === 'renderer=legacy' ? 0.002 : 0.01));
       }
     });
   }

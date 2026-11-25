@@ -390,10 +390,11 @@ export function shBasis([x, y, z]) {
  * The light of the whole sky on the scene as second-order spherical harmonics of radiance (cd/m2, rgb; three.js's
  * LightProbe takes them as they are and turns them into irradiance), for a light from `lightDir` (world axes, y up)
  * of strength `scale` relative to the Sun, seen from `altitudeM` above the ground. The lower hemisphere is the ground
- * lit by the Sun (`directLux`, on a horizontal surface) and the sky: albedo x illuminance / pi. Also returns the
+ * lit by the Sun (`directLux`, on a horizontal surface) and the sky: albedo x illuminance / pi; `extra(dir)` adds
+ * light of the sky's own (rgb cd/m2, attenuated: the natural night sky). Also returns the
  * sky's horizontal illuminance (lux, rgb). `tint` scales each channel (the Moon's colour).
  */
-export function skySH(A, altitudeM, lightDir, { scale = 1, directLuxRgb = [0, 0, 0], tint = [1, 1, 1], nTheta = 8, nPhi = 16, samples = 16 } = {}) {
+export function skySH(A, altitudeM, lightDir, { scale = 1, directLuxRgb = [0, 0, 0], tint = [1, 1, 1], nTheta = 8, nPhi = 16, samples = 16, extra = null } = {}) {
   const sh = new Array(27).fill(0), sky = [0, 0, 0];
   for (let j = 0; j < nTheta; j++) {
     // equal steps in sin(altitude) over the upper hemisphere: equal solid angle per band
@@ -403,6 +404,8 @@ export function skySH(A, altitudeM, lightDir, { scale = 1, directLuxRgb = [0, 0,
       const az = (2 * PI * (k + 0.5)) / nPhi;
       const d = [cm * Math.cos(az), sm, cm * Math.sin(az)];
       const L = A.skyLuminance(altitudeM, d, lightDir, { scale, samples }).map((v, c) => v * tint[c]);
+      // light of the sky's own that does not come from this light (the natural night sky), cd/m2 rgb
+      if (extra) { const e = extra(d); L[0] += e[0]; L[1] += e[1]; L[2] += e[2]; }
       const Y = shBasis(d);
       for (let c = 0; c < 3; c++) {
         sky[c] += L[c] * sm * dOmega;

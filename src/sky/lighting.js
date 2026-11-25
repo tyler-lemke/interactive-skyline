@@ -28,7 +28,8 @@ export function createKeyLight({ sun, renderer, shade }) {
 
 // ------------------------------------------------------------------ the atmosphere's light (phase 3, T3.4 and T3.5)
 import { SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, atmosphereLightDir } from './atmosphere/params.js';
-import { skySH } from './atmosphere/cpu.js';
+import { skySH, transmittanceToLight } from './atmosphere/cpu.js';
+import { naturalSkyCdM2, ECLIPTIC_POLE_EQJ, AIRGLOW_RGB } from './naturalSky.js';
 import { MOON_RGB, oppositionSurge } from './atmosphere/index.js';
 import { luxFromMagnitude } from '../core/units.js';
 
@@ -65,7 +66,17 @@ export function createSkyLight(atm) {
         const moonDirect = moonUp ? A.sunDirectLux(0, moon.altDeg, MOON_RGB.map((x) => x * moonLux)) : { lux: 0, rgb: [0, 0, 0] };
         const horiz = (d, altDeg) => d.rgb.map((x) => x * Math.max(Math.sin(altDeg * DEG), 0));
         const sa = atmosphereLightDir([sun.dir.x, sun.dir.y, sun.dir.z], atm.twilightFactor);
-        const s = skySH(A, 0, sa, { scale: ecl, directLuxRgb: horiz(sunDirect, sun.altDeg) });
+        // the natural night sky (T3.7) through the atmosphere, as the sky node draws it: a floor under every night
+        const pole = celestial && celestial.eqjToScene ? ECLIPTIC_POLE_EQJ.clone().applyMatrix3(celestial.eqjToScene).normalize() : new THREE.Vector3(0, 0.9, 0.43).normalize();
+        const p = A.params, rKm = p.bottomRadius + 0.002, up = new THREE.Vector3(0, 1, 0), dv = new THREE.Vector3();
+        const sunTrue = new THREE.Vector3().copy(sun.dir);
+        const natural = (d) => {
+          const n = naturalSkyCdM2(dv.set(d[0], d[1], d[2]), { sunDir: sunTrue, pole, up, rKm, seaKm: p.seaRadius }).cdM2;
+          const t = transmittanceToLight(p, A.T, rKm, d[1]);
+          const g = luminanceOf(AIRGLOW_RGB);
+          return [0, 1, 2].map((c) => n * t[c] * (0.5 + 0.5 * AIRGLOW_RGB[c] / g));
+        };
+        const s = skySH(A, 0, sa, { scale: ecl, directLuxRgb: horiz(sunDirect, sun.altDeg), extra: natural });
         const sh = s.sh.slice(), sky = s.skyRgb.slice();
         if (moonUp) {
           const ma = atmosphereLightDir([moon.dir.x, moon.dir.y, moon.dir.z], atm.twilightFactor);

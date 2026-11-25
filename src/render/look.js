@@ -66,7 +66,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   function lights() {
     const s = env.state, c = sky.classic;
     if (physicalSky) {
-      const L = skyLight.compute(s, env.ephemeris.at(s.timeMs));
+      const L = skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) });
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
       current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
       atm.keyLight.dir.value.copy(L.key.dir);
