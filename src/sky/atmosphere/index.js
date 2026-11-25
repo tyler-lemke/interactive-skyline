@@ -23,7 +23,7 @@ import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode, cityGlowNode } f
 import { createFroxels } from './froxels.js';
 import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
 import { keyLightUniforms } from './lightNode.js';
-import { texture, positionWorldDirection } from 'three/tsl';
+import { texture, positionWorldDirection, float } from 'three/tsl';
 
 /** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
 const LUNAR_REDDENING = [1.08, 1.0, 0.86];
@@ -65,7 +65,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
-  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow });
+  // phase 6: the cloud shadow in the haze march, through a hook the clouds fill (1 until then, a uniform branch)
+  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow, cloudShadow: (w) => (atm.cloudShadow ? atm.cloudShadow(w) : null) || float(1) });
   const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
   grey.needsUpdate = true;
   // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader
@@ -158,6 +159,10 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * sky's; 1 with no cloud). Interim, until the froxel march samples the cloud shadow per sample (T6.7).
      */
     cloudLight: 1,
+    /** phase 6: the cloud shadow node (src/weather/clouds/shadowLookup.js), set by the clouds at boot; and a key of the
+     * clouds' state that rebuilds the haze volume when they change or drift */
+    cloudShadow: null,
+    cloudKey: '',
     /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
     cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
@@ -265,12 +270,15 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
   function prepareFroxels(camera) {
     const moonOn = lights.moon.active ? lights.moon.weight : 0;
-    const cl = atm.cloudLight; // phase 6
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}`;
+    // phase 6: the clouds dim the sky's light in the haze (its multiple scattering); the Sun's own light there is
+    // shadowed per sample by the cloud shadow map (T6.7); the key changes as the clouds change or drift
+    const cl = atm.cloudLight;
+    froxels.uniforms.cloudMs.value = cl;
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}`;
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,
-      sunWeight: luts.skyLux.map((x) => x * lights.sun.weight * cl),
-      moonWeight: luts.skyLux.map((x, i) => x * moonOn * MOON_TINT[i] * cl),
+      sunWeight: luts.skyLux.map((x) => x * lights.sun.weight),
+      moonWeight: luts.skyLux.map((x, i) => x * moonOn * MOON_TINT[i]),
       radiusShiftKm: params.bottomRadius - (EFFECTIVE_RADIUS + groundAltitudeM) / 1000,
     });
     if (drew) stats.froxels++;

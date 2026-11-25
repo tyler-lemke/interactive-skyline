@@ -66,7 +66,7 @@ export function createCloudSystem(app) {
   const states = [0, 1, 2, 3].map(() => layerState());
   const stats = { shadowDraws: 0, frames: 0, compiled: false, mapsMs: 0, compileMs: 0, firstShownAt: null, renderer: null };
   let field = null, seed = null, mapsPromise = null, ready = null, fade = 0, want = false, summaryKey = '', weatherKey = '', summary = [];
-  let lastWall = null, shadow = null, shells = null, attached = false;
+  let lastWall = null, shadow = null, shells = null, cirrus = null, attached = false;
   const advection = createAdvection({ sampleAt: (t) => env.weatherAt(t), groundM, zone: city.tz });
   env.on('weather', () => { advection.reset(); weatherKey = ''; });
 
@@ -116,10 +116,11 @@ export function createCloudSystem(app) {
   // material, redrawn with the cube when the clouds have moved a fifth of a kilometre or changed (decision C11)
   let cubeShells = null;
   function build(level) {
-    shadow = createCloudShadowMap(cn, { level });
+    shadow = createCloudShadowMap(cn, { level, lookup: app.cloudShadow });
     cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
     atm.cubeExtra.objects = cubeShells.meshes;
     shells = rendererFor(kindFor(level));
+    if (shells.kind !== 'shells') cirrus = rendererFor('shells');
     stats.renderer = shells.kind;
     attached = true;
   }
@@ -130,7 +131,7 @@ export function createCloudSystem(app) {
     shadow.setLevel(level);
     const next = rendererFor(kindFor(level));
     if (next === shells) return;
-    for (const m of shells.meshes) m.visible = false;
+    for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = false;
     shells = next;
     stats.renderer = next.kind;
     stats.compiled = false;
@@ -204,11 +205,14 @@ export function createCloudSystem(app) {
         if (fade > 0 && stats.firstShownAt === null) stats.firstShownAt = now;
       }
       U.fade.value = fade;
+      if (shadow) shadow.on = fade > 0;
       if (fade <= 0 && !want) {
         if (app.look && app.look.skyLight) app.look.skyLight.setClouds(null);
         atm.cloudLight = 1;
         if (cubeShells && atm.cubeExtra.key) { for (const m of cubeShells.meshes) m.visible = false; atm.cubeExtra.key = ''; }
-        if (stats.compiled) for (const m of shells.meshes) m.visible = false;
+        atm.cloudKey = '';
+        if (shadow) shadow.on = false;
+        if (stats.compiled) for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = false;
         if (stats.compiled || !cloudy) return;
       }
       // the field at the clock's time (with no cloud in the weather now, keep the last layers while they fade out)
@@ -243,6 +247,7 @@ export function createCloudSystem(app) {
         U.sunToa.value.setRGB(...L.sunToa.rgb.map((x) => x * L.sunToa.lux));
         U.moonToa.value.setRGB(...L.moonToa.rgb.map((x) => x * L.moonToa.lux));
       }
+      U.moonOn.value = env.state.moon.altDeg > -3 && env.state.sun.altDeg < 5 ? 1 : 0;
       U.sunDir.value.copy(atm.sky.sunAtm.value);
       U.moonDir.value.copy(atm.sky.moonAtm.value);
       const perLayer = L && L.clouds ? L.clouds.perLayer : [];
@@ -259,12 +264,22 @@ export function createCloudSystem(app) {
         U.layerSets[i].copy(states[i]);
       }
       for (let i = layers.length; i < 4; i++) U.layerSets[i].copy(states[i]);
-      shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
+      // cirrus and cirrostratus are thin streaked shells on every level (section 7.9): on High and Ultra a second
+      // renderer, Low's shells, draws them, and the slabs only the rest (a thin sheet would take every step of the
+      // march, never turning opaque)
+      const thin = (i) => layers[i] && layers[i].profile === 'cirrus';
+      if (shells.kind !== 'shells') {
+        cirrus ||= rendererFor('shells');
+        shells.update(states.map((st, i) => (layers[i] && !thin(i) ? st : null)), camAlt);
+        cirrus.update(states.map((st, i) => (thin(i) ? st : null)), camAlt);
+        cirrus.setFog(0, [0, 0, 0]);
+      } else shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
       if (cubeShells) {
         cubeShells.update(states.map((st, i) => (layers[i] && fade > 0 ? st : null)), camAlt);
         cubeShells.setFog(0, [0, 0, 0]);
         const d = layers[0] ? layers[0].displacement : [0, 0];
         atm.cubeExtra.key = `${summaryKey}|${fade.toFixed(2)}|${Math.round(d[0] / 200)},${Math.round(d[1] / 200)}|${L ? L.key.lux.toPrecision(2) : ''}`;
+        atm.cloudKey = `${stats.shadowDraws}|${fade.toFixed(2)}`; // the haze volume follows the shadow map
       }
       if (shells.setFog) {
         // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
@@ -272,7 +287,7 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
-      if (compiling) for (const m of shells.meshes) m.visible = true; // every mesh, so the shared program is started
+      if (compiling) for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = true; // every mesh, so the shared programs are started
       // (the sky cube's shells compile when the cube is next drawn, after the fade starts: a 64-pixel cube, rarely)
       // the cloud shadow, from the key light (the Sun through twilight)
       const keyDir = atm.keyLight.dir.value;

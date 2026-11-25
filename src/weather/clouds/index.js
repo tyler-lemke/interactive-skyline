@@ -2,8 +2,15 @@
 // imported, compiled or allocated while the weather has none: the first frame whose weather has cloud loads the cloud
 // system (system.js, its own chunk), which makes its maps in a worker, compiles its programs without blocking and fades
 // the clouds in. Opening #sky fetches the chunk ahead (code only: no program, no texture).
+import { createCloudShadowLookup } from './shadowLookup.js';
+
 export function initClouds(app) {
   if (!app.atmosphere || !app.pipeline || app.pipeline.legacy) return null;
+  // the cloud shadow every lit thing reads (env.nodes.cloudShadow, section 11.5), its lookup in place from the start
+  // (a uniform branch skips it with no cloud); the haze march reads it (T6.7), and the key light after the shadows merge
+  const lookup = app.cloudShadow = createCloudShadowLookup();
+  app.env.nodes.cloudShadow = lookup.node;
+  app.atmosphere.cloudShadow = lookup.node;
   let system = null, loading = null;
   const load = () => (loading ||= import('./system.js').then((m) => { system = app.clouds = m.createCloudSystem(app); return system; }));
   const check = () => {
@@ -20,7 +27,8 @@ export function initClouds(app) {
     },
     demand() { return system ? system.demand() : 'idle'; },
   }, 43);
-  app.pipeline.prepare.push((camera) => { if (system) system.prepareCamera(camera); });
+  // before the atmosphere's own preparation, which draws the haze volume and the sky cube from what this sets
+  app.pipeline.prepare.unshift((camera) => { if (system) system.prepareCamera(camera); });
   app.events.on('sky:open', (open) => { if (open) import('./system.js'); });
   app.loadClouds = load;
   // window.__skyline gains `clouds` (the system, once loaded) and `loadClouds`; members are only ever added

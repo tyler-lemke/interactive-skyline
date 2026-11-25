@@ -12,8 +12,8 @@
 // Outside the square each layer's shadow fades over the outer tenth to its mean (cover x its mean opacity along the
 // light), so distant ground under broken cloud is evenly dimmed and an overcast is dark everywhere.
 import { Vector2, Vector3, Vector4 } from 'three';
+import { BEAM_SCALE as DIRECT_SCALE } from './shadowLookup.js';
 import { QuadMesh, MeshBasicNodeMaterial, RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, ClampToEdgeWrapping } from 'three/webgpu';
-import { DIRECT_SCALE } from './light.js';
 import { Fn, uv, uniform, renderGroup, float, vec2, vec3, vec4, sqrt, max, min, dot, length, exp, clamp, smoothstep, texture, Loop, int, select } from 'three/tsl';
 
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
@@ -24,28 +24,21 @@ export const SHADOW_MAP = { low: { size: 512, extentM: 80000, steps: 4 }, high: 
 /**
  * @param {ReturnType<import('./nodes.js').createCloudNodes>} cn
  */
-export function createCloudShadowMap(cn, { level = 'high' } = {}) {
+export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
   const { U } = cn;
   let cfg = SHADOW_MAP[level] || SHADOW_MAP.high;
-  const S = {
-    centre: rg(new Vector2(), 'csCentre'),
-    extent: rg(cfg.extentM, 'csExtent'),
-    /** the light the shadows are cast from (world, unit, toward it) */
-    light: rg(new Vector3(0, 1, 0), 'csLight'),
-    /** the scene ground's radius from the planet's centre (sea radius + city base) */
-    groundR: rg(7433453, 'csGroundR'),
-    /** each layer's mean optical depth along the light (beyond the square), one per channel */
-    mean: rg(new Vector4(), 'csMean'),
-    /** 1 once drawn (before that the lookup is the mean) */
-    drawn: rg(0, 'csDrawn'),
-  };
+  // the uniforms and the lookup are the boot module's (shadowLookup.js: env.nodes.cloudShadow), so materials compiled
+  // before the clouds loaded read this map
+  const S = lookup.uniforms;
+  S.extent.value = cfg.extentM;
   const make = (size) => {
     const t = new RenderTarget(size, size, { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false, generateMipmaps: false });
     t.texture.wrapS = t.texture.wrapT = ClampToEdgeWrapping;
     return t;
   };
   let target = make(cfg.size);
-  const map = texture(target.texture);
+  const map = lookup.map;
+  map.value = target.texture;
 
   /** Distance along a ray from radius r (zenith cosine mu) out to the sphere of radius Rs > r, in the stable form. */
   const toSphere = (r, mu, Rs) => {
@@ -86,37 +79,14 @@ export function createCloudShadowMap(cn, { level = 'high' } = {}) {
   };
   let quad = makePass(cfg.steps);
 
-  /**
-   * Each layer's optical depth along the light above a world position (vec4, one layer a channel): `Q` the position
-   * relative to the planet's centre (vec3 node). Beyond the square, the layers' means.
-   */
-  function depthsAt(Q) {
-    const r = length(Q);
-    const up = Q.div(r);
-    const alt = r.sub(U.seaR);
-    const mu = max(dot(up, S.light), 0.02);
-    const agl = max(r.sub(S.groundR), 0);
-    // back along the light to the ground, where the texel's ray starts
-    const G = Q.xz.sub(S.light.xz.mul(agl.div(mu)));
-    const p = G.sub(S.centre).div(S.extent).add(0.5);
-    const inside = float(1).sub(smoothstep(0.4, 0.5, max(p.sub(0.5).abs().x, p.sub(0.5).abs().y))).mul(S.drawn);
-    const d = mix4(S.mean, map.sample(clamp(p, 0, 1)).level(0), inside);
-    // the share of each layer above the position
-    const w = vec4(...[0, 1, 2, 3].map((i) => { const L = U.layerSets[i]; return clamp(L.top.sub(alt).div(max(L.top.sub(L.base), 1)), 0, 1); }));
-    return d.mul(w);
-  }
-  const mix4 = (a, b, f) => a.add(b.sub(a).mul(f));
-
-  // world -> planet-centred: the centre is (0, -groundR, 0) in world metres
-  const centreOffset = () => vec3(0, S.groundR, 0);
-  /** 0..1: the key light's transmittance through cloud at a world position (vec3 node); the direct beam's depth is delta-scaled (light.js). */
-  const transmittanceAt = (posWorld) => exp(dot(depthsAt(posWorld.add(centreOffset())), vec4(1)).mul(-DIRECT_SCALE));
+  const depthsAt = lookup.depthsAt;
+  const transmittanceAt = lookup.node;
 
   const last = { light: new Vector3(), centre: new Vector2(NaN, NaN), disp: [], key: '' };
   return {
     uniforms: S, get target() { return target; }, map, depthsAt, transmittanceAt,
     /** 0..1 transmittance at a world position, with only the layers whose channel is set in `mask` (vec4 node). */
-    transmittanceMasked(posWorld, mask) { return exp(dot(depthsAt(posWorld.add(centreOffset())), mask).mul(-DIRECT_SCALE)); },
+    transmittanceMasked: lookup.masked,
     get config() { return cfg; },
     /** Draw again on the next update (its pipeline was not ready when it last drew). */
     invalidate() { last.key = ''; },
@@ -135,6 +105,9 @@ export function createCloudShadowMap(cn, { level = 'high' } = {}) {
      * layers, `key` a string that changes with the weather. Returns whether it drew.
      */
     update(renderer, { camPos, light, layers, key, groundR }) {
+      // each layer's base and top (the share above a position), and on
+      S.bases.value.set(...[0, 1, 2, 3].map((i) => (layers[i] ? layers[i].baseM : 0)));
+      S.tops.value.set(...[0, 1, 2, 3].map((i) => (layers[i] ? layers[i].topM : 1)));
       const texel = cfg.extentM / cfg.size, snap = texel * Math.round(cfg.size / 8);
       const cx = Math.round(camPos.x / snap) * snap, cz = Math.round(camPos.z / snap) * snap;
       const moved = !(last.centre.x === cx && last.centre.y === cz) || last.key !== key || last.light.angleTo(light) > 0.02 * Math.PI / 180
@@ -158,7 +131,9 @@ export function createCloudShadowMap(cn, { level = 'high' } = {}) {
       summary.forEach((l, i) => { if (i < 4) m[i] = -Math.log(Math.max(1 - l.cover * (1 - Math.exp((-DIRECT_SCALE * l.tau) / Math.max(mu, 0.02))), 1e-4)) / DIRECT_SCALE; });
       S.mean.value.set(...m);
     },
-    dispose() { target.dispose(); quad.material.dispose(); },
+    dispose() { target.dispose(); quad.material.dispose(); map.value = lookup.blank; S.on.value = 0; S.drawn.value = 0; },
+    /** Use the map (1) or not (0: no cloud; the lookup is skipped). */
+    set on(v) { S.on.value = v ? 1 : 0; },
   };
 }
 void min;

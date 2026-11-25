@@ -21,7 +21,7 @@ import { BufferGeometry, Mesh, DoubleSide, BackSide, SphereGeometry } from 'thre
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, float, vec3, vec4, dot, normalize, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, log2, clamp, pow, mix,
-  Loop, int, cameraProjectionMatrix, screenSize,
+  Loop, int, cameraProjectionMatrix, screenSize, If, Break,
 } from 'three/tsl';
 import { exposure } from '../../render/materials/shared.js';
 import { smoothstep } from 'three/tsl';
@@ -32,7 +32,9 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 8;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
-export const SLAB_STEP_M = 400, SLAB_MAX_STEPS = 32;
+export const SLAB_STEP_M = 500, SLAB_MAX_STEPS = 20;
+/** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
+const STEP_OVERRIDE = (() => { try { const v = new URLSearchParams(location.search).get('slabsteps'); return v ? v.split(',').map(Number) : null; } catch { return null; } })();
 /** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
 export const SLAB_MAX_PATH_M = 60000;
 /** The sphere about the camera that carries the march from inside a layer (nearer than this, nothing is covered). */
@@ -58,7 +60,8 @@ export const ULTRA = { minSteps: 16, maxSteps: 48, stepM: 200, detailM: 2400 };
 
 export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail = null }) {
   const ultra = !!detail;
-  const minS = ultra ? ULTRA.minSteps : steps, maxS = ultra ? ULTRA.maxSteps : SLAB_MAX_STEPS, stepLen = ultra ? ULTRA.stepM : SLAB_STEP_M;
+  let minS = ultra ? ULTRA.minSteps : steps, maxS = ultra ? ULTRA.maxSteps : SLAB_MAX_STEPS, stepLen = ultra ? ULTRA.stepM : SLAB_STEP_M;
+  if (STEP_OVERRIDE && !ultra) [minS, maxS, stepLen] = STEP_OVERRIDE;
   const { U } = cn;
   const L = U.active;
   const { A, luts } = atm;
@@ -159,21 +162,28 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const c = mix(c0, c1, sMid);
       const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
       const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
-      // light it where the ray enters cloud within the step
-      const tEnter = tIn.add(float(i).add(sIn).mul(dt));
-      const fm = clamp(mix(f0, f1, sIn), 0, 1);
-      const Q = dir.mul(tEnter).sub(U.centreRel);
-      const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
-      const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
-      const cIn = mix(c0, c1, sIn);
-      const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
-        .add(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM))
-        // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
-        // above as far as it reaches this depth
-        .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5));
-      const a = float(1).sub(exp(sigma.mul(dt).negate()));
-      Lacc.addAssign(J.mul(T).mul(a));
-      T.mulAssign(float(1).sub(a));
+      // light it where the ray enters cloud within the step (only where there is cloud in the step: most steps through
+      // a broken field are clear air)
+      If(share.greaterThan(1e-4), () => {
+        const tEnter = tIn.add(float(i).add(sIn).mul(dt));
+        const fm = clamp(mix(f0, f1, sIn), 0, 1);
+        const Q = dir.mul(tEnter).sub(U.centreRel);
+        const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
+        const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
+        const cIn = mix(c0, c1, sIn);
+        const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
+          // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
+          // above as far as it reaches this depth
+          .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5))
+          .toVar();
+        // the Moon's light only while it lights the sky (a uniform branch)
+        If(U.moonOn.greaterThan(0.5), () => { J.addAssign(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM)); });
+        const a = float(1).sub(exp(sigma.mul(dt).negate()));
+        Lacc.addAssign(J.mul(T).mul(a));
+        T.mulAssign(float(1).sub(a));
+      });
+      // opaque: nothing behind counts
+      If(T.lessThan(0.01), () => { Break(); });
       c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
     });
     const alpha = select(valid, float(1).sub(T), float(0)).mul(U.fade);

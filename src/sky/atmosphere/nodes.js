@@ -114,9 +114,9 @@ export function atmosphereNodes(U) {
  * km). Options: `transmittance` and `ms` (texture nodes), `samples`, `tMax` (node, km; the ray stops there),
  * `iso` (an isotropic phase, for the multiple-scattering table), `ground` (add the lit ground where the ray ends on
  * it), `shadow` (fn(sampleIndexT: node, positionKm: node) -> float node, the light's visibility at a sample, e.g. the
- * far terrain shadow; key light only). Returns { L, T, f } nodes (vec3).
+ * far terrain shadow; key light only), `msScale` (float node: the multiple-scattering term's scale; phase 6's clouds). Returns { L, T, f } nodes (vec3).
  */
-export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null }) {
+export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null }) {
   const r0 = pos.length();
   const mu0 = dot(pos, dir).div(r0);
   const hitsGround = A.intersectsGround(r0, mu0);
@@ -148,7 +148,7 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
       let direct = tl.mul(ray.mul(phases[k].pr).add(mie.mul(phases[k].pm)));
       if (shadow && k === 0) direct = direct.mul(shadow(t, P));
       let term = direct;
-      if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE));
+      if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE).mul(msScale || 1)); // phase 6: msScale, the clouds' dimming of the sky's light
       S = S.add(term.mul(l.weight));
     });
     const st = exp(ext.mul(dt).negate());

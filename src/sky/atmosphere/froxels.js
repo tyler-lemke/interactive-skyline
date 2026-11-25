@@ -26,7 +26,7 @@ export const FROXEL_SAMPLES = 12;
  * Uniforms: the camera that the volume was built for (its position in km from the planet's centre, its view-projection
  * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
  */
-export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
+export function createFroxels(atm, { n: n0 = 32, terrainShadow = null, cloudShadow = null } = {}) {
   const { U, A, luts } = atm;
   let n = n0;
   let target = lutTarget(n * n, n);
@@ -48,6 +48,8 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     /** the atmosphere planet's radius minus the world's (km): another planet (the oracle's) keeps altitudes */
     radiusShift: u(0, 'apRadiusShift'),
     on: u(1, 'apOn'),
+    /** phase 6: the clouds' dimming of the sky's (multiply scattered) light in the haze; 1 with no cloud */
+    cloudMs: u(1, 'apCloudMs'),
   };
   const makePass = (n) => {
   const material = new MeshBasicNodeMaterial();
@@ -61,17 +63,19 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     const dir = normalize(far.xyz.div(far.w).sub(U2.camWorld));
     const z = slice.add(1).div(n);
     const dKm = U2.maxDistance.mul(z).mul(z).div(1000);
-    const shadow = terrainShadow ? (t, P) => {
+    const shadow = terrainShadow || cloudShadow ? (t, P) => {
       // P is km from the planet's centre on the atmosphere's planet; back to world metres on the app's
       const r = length(P);
       const world = P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre);
       void t;
-      return terrainShadow(world);
+      // phase 6 (T6.7): the Sun through cloud at each sample, so broken cloud casts shafts in the haze
+      const terrain = terrainShadow ? terrainShadow(world) : float(1);
+      return cloudShadow ? terrain.mul(cloudShadow(world)) : terrain;
     } : null;
     const res = integrateNode(A, U, {
       pos: U2.camKm, dir,
       lights: [{ dir: U2.sunDir, weight: U2.sunWeight }, { dir: U2.moonDir, weight: U2.moonWeight }],
-      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow,
+      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
     return vec4(res.L, T);

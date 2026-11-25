@@ -8,7 +8,7 @@
 //                  the renderers' meshes, so the four layers' meshes share one material and one program
 import { Vector2, Vector3, Vector4, Color, DataTexture, RGFormat, HalfFloatType, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter } from 'three';
 import {
-  uniform, renderGroup, float, vec2, vec3, vec4, dot, clamp, smoothstep, pow, abs, mix, select, max, min, sqrt, exp, length, texture,
+  uniform, renderGroup, float, vec2, vec3, vec4, dot, clamp, smoothstep, pow, abs, mix, select, max, min, sqrt, exp, length, texture, If,
 } from 'three/tsl';
 import { SECOND, COLUMN_FIT, PROFILES } from '../cloudField.js';
 import { packMaps } from './noise.js';
@@ -116,6 +116,8 @@ export function createCloudNodes() {
      * street lights and the lights-out factor, and its falloff distance */
     cityLux: rg(0, 'clCityLux'),
     cityFalloff: rg(9200, 'clCityFalloff'),
+    /** 1 while the Moon lights the sky (its terms are skipped otherwise, a uniform branch) */
+    moonOn: rg(0, 'clMoonOn'),
     /** the fade in and out (0..1), so a newly compiled renderer never pops in */
     fade: rg(0, 'clFade'),
   };
@@ -146,8 +148,10 @@ export function createCloudNodes() {
   }
   /** A layer's coverage at world (x, z), 0..1 (cloudField.coverage). */
   function coverage(L, xz, lod = 0) {
-    const c = clamp(noise(L, xz, lod).sub(L.thr).div(L.soft), 0, 1);
-    return select(L.convective.greaterThan(0.5), max(c, cellInfluence(xz)), c);
+    const c = clamp(noise(L, xz, lod).sub(L.thr).div(L.soft), 0, 1).toVar();
+    // storm cells only for cb and tcu (a uniform branch)
+    If(L.convective.greaterThan(0.5), () => { c.assign(max(c, cellInfluence(xz))); });
+    return c;
   }
   /** The vertical profile (cloudField.profileDensity) at height fraction f and coverage c. */
   function profile(L, f, c) {
