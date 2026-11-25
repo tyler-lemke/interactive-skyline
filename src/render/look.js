@@ -11,13 +11,14 @@
 // `?display=classic` keeps the classic look instead, on the classic sky (src/render/legacy/legacySky.js, decision
 // 16): its own values, exposure 1, ACES, no bloom. The parity specs use it to compare materials with the classic
 // renderer; nothing here runs on that renderer.
-import { AmbientLight, Color } from 'three';
+import { AmbientLight, Color, Mesh, SphereGeometry, BackSide } from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { physicalLights, priorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
 import { createExposure } from './exposure.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
-import { positionWorldDirection } from 'three/tsl';
+import { positionWorld, cameraPosition, normalize } from 'three/tsl';
 import { skyNode } from '../sky/atmosphere/skyNode.js';
 import { createSkyLight } from '../sky/lighting.js';
 
@@ -127,7 +128,20 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   if (physicalSky) {
     sky.sun.atmosphere = atm;
     atm.keyLight.on.value = 1;
-    scene.backgroundNode = skyNode(atm, atm.sky, positionWorldDirection, { moonMap: atm.moonMap });
+    // the sky on a dome around the camera, drawn first with no depth test or write, so everything covers it as it
+    // would a background; a mesh in the scene rather than scene.backgroundNode, as the classic dome was: tools and
+    // specs that hide the scene's objects to draw one alone (Drive's cabin checks) see the clear colour around it,
+    // and Drive saves and restores sky.dome around a drive
+    const domeMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: false, fog: false });
+    domeMaterial.colorNode = skyNode(atm, atm.sky, normalize(positionWorld.sub(cameraPosition)), { moonMap: atm.moonMap });
+    const dome = new Mesh(new SphereGeometry(1000, 48, 24), domeMaterial);
+    dome.name = 'sky';
+    dome.frustumCulled = false;
+    dome.renderOrder = -1e9;
+    dome.matrixAutoUpdate = false;
+    dome.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(dome.position); dome.updateMatrix(); dome.updateMatrixWorld(true); };
+    scene.add(dome);
+    sky.dome = dome;
     scene.fogNode = atm.froxels.fogNode;
     atm.loadMoonMap().then(() => app.invalidate());
   }
