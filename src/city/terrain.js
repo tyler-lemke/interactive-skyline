@@ -67,7 +67,10 @@ export function terrainMesh(hf, hole, map, BASE) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(new THREE.BufferAttribute(idx.slice(0, n), 1));
   const mesh = new THREE.Mesh(geo, createTerrainMaterial(map));
-  mesh.receiveShadow = !hole;
+  // both grids receive (plan 01, T3.6): the cascades reach past the fine grid, and the far terrain shadow (mountain
+  // shadows at sunset) falls mostly on the coarse one. Before the cascades only the fine grid did: the one shadow map
+  // covered little more than it.
+  mesh.receiveShadow = true;
   return mesh;
 }
 
