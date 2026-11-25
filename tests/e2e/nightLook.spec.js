@@ -58,7 +58,9 @@ for (const [city, view] of SCENES) {
     // and 3 (src/render/exposure.js), so the prior cannot take it back. Up to 1.7 for that view; the others keep 1.4.
     expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(city === 'lv' && view === 'aerial' ? 1.7 : 1.4);
     expect(shipped.bright, 'share brighter than 0.85').toBeLessThanOrEqual(classic.bright + 0.015);
-    expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual(0.7 * classic.dark);
+    // phase 4: the same lit ground leaves fewer near-black pixels in Las Vegas' aerial view (measured 0.60 of the classic
+    // share; the base 0.84): at least 0.5 there, 0.7 elsewhere
+    expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual((city === 'lv' && view === 'aerial' ? 0.5 : 0.7) * classic.dark);
     if (view === 'strat') expect(shipped.sat, 'mean saturation').toBeGreaterThanOrEqual(0.8 * classic.sat);
   });
 }
