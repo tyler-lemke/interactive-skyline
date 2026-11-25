@@ -10,7 +10,9 @@
 // target (renderer.compileAsync, the WebGL2 backend's parallel linking), the weather maps are made in a worker, and the
 // clouds then fade in over a second and a half. With the clock paused nothing moves and nothing asks for a frame;
 // while it plays, drifting cloud asks for frames at the slowest tier that keeps its motion continuous (demand()).
-import { Vector3 } from 'three';
+import { Vector3, Data3DTexture, RedFormat, UnsignedByteType, RepeatWrapping, LinearFilter } from 'three';
+import { texture3D } from 'three/tsl';
+import { detailNoise3D } from './noise.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 import { createCloudField, createAdvection, weatherMaps, MAP_SIZE, DEFAULT_CLOUD_SEED } from '../cloudField.js';
 import { createCloudNodes, layerState, fillLayerState, mapTexture } from './nodes.js';
@@ -29,14 +31,27 @@ const seedFromSearch = () => {
 };
 
 /** Weather maps from the worker (or made here where workers cannot be). Resolves with the maps object. */
-function mapsFor(seed) {
+function mapsFor(seed, detail = 0) {
   return new Promise((resolve) => {
     let worker;
-    try { worker = new Worker(new URL('./mapWorker.js', import.meta.url), { type: 'module' }); } catch { resolve(weatherMaps(seed)); return; }
+    const here = () => (detail ? { data: detailNoise3D(detail, seed) } : weatherMaps(seed));
+    try { worker = new Worker(new URL('./mapWorker.js', import.meta.url), { type: 'module' }); } catch { resolve(here()); return; }
     worker.onmessage = (e) => { worker.terminate(); resolve(e.data); };
-    worker.onerror = () => { worker.terminate(); resolve(weatherMaps(seed)); };
-    worker.postMessage({ seed, N: MAP_SIZE });
+    worker.onerror = () => { worker.terminate(); resolve(here()); };
+    worker.postMessage({ seed, N: MAP_SIZE, detail });
   });
+}
+/** The Ultra renderer's 3D detail noise texture (64 cubed, repeating). */
+async function detailTexture(seed) {
+  const N = 64;
+  const { data } = await mapsFor(seed, N);
+  const t = new Data3DTexture(data, N, N, N);
+  t.format = RedFormat; t.type = UnsignedByteType;
+  t.wrapS = t.wrapT = t.wrapR = RepeatWrapping;
+  t.minFilter = t.magFilter = LinearFilter;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
 }
 
 export function createCloudSystem(app) {
@@ -66,6 +81,8 @@ export function createCloudSystem(app) {
       stats.mapsMs = maps.ms;
       field = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
+      const level = app.quality ? app.quality.level : 'high';
+      if (forced === 'volumetric' || (!forced && level === 'ultra')) detailNode = texture3D(await detailTexture(seed));
       build(app.quality ? app.quality.level : 'high');
       env.setCloudQuery((pos) => {
         if (!field || fade <= 0) return null;
@@ -78,19 +95,30 @@ export function createCloudSystem(app) {
     return ready;
   }
 
-  /** The renderer for a quality level: Low shells, High slabs (Ultra: slabs until the volumetric renderer, T6.4). */
-  const kindFor = (level) => (level === 'low' ? 'shells' : 'slabs');
+  /**
+   * The renderer for a quality level: Low shells, High slabs, Ultra volumes (slabs with 3D detail, T6.4) on the WebGPU
+   * backend once their noise is made; `?clouds=shells|slabs|volumetric` chooses one for tests and measurements.
+   */
+  const forced = (() => { try { return new URLSearchParams(location.search).get('clouds'); } catch { return null; } })();
+  const kindFor = (level) => forced || (level === 'low' ? 'shells' : level === 'ultra' && detailNode ? 'volumetric' : 'slabs');
   const renderers = {};
+  let detailNode = null;
   function rendererFor(kind) {
+    if (kind === 'volumetric' && !detailNode) kind = 'slabs';
     if (!renderers[kind]) {
       const o = { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) };
-      renderers[kind] = kind === 'shells' ? createShells(cn, atm, o) : createSlabs(cn, atm, o);
+      renderers[kind] = kind === 'shells' ? createShells(cn, atm, o) : createSlabs(cn, atm, { ...o, detail: kind === 'volumetric' ? detailNode : null });
       for (const m of renderers[kind].meshes) scene.add(m);
     }
     return renderers[kind];
   }
+  // the sky cube that glass reflects (T3.5) shows the clouds too: Low's shells, a second set of meshes on the same
+  // material, redrawn with the cube when the clouds have moved a fifth of a kilometre or changed (decision C11)
+  let cubeShells = null;
   function build(level) {
     shadow = createCloudShadowMap(cn, { level });
+    cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
+    atm.cubeExtra.objects = cubeShells.meshes;
     shells = rendererFor(kindFor(level));
     stats.renderer = shells.kind;
     attached = true;
@@ -98,6 +126,7 @@ export function createCloudSystem(app) {
   /** A new quality level: the other renderer, compiled as the first one was (the old one draws until then). */
   function setLevel(level) {
     if (!shadow) return;
+    if (level === 'ultra' && !detailNode && !forced) { detailTexture(seed).then((t) => { detailNode = texture3D(t); setLevel(app.quality.level); }); }
     shadow.setLevel(level);
     const next = rendererFor(kindFor(level));
     if (next === shells) return;
@@ -163,6 +192,12 @@ export function createCloudSystem(app) {
       lastWall = now;
       want = cloudy && stats.compiled;
       if (!field) return;
+      // not compiled yet and cloudy: the next frame starts the pipelines (hooked from here, before the frame, so the sky
+      // cube's draw in the atmosphere's prepare is in it too), with the clouds at zero opacity
+      if (cloudy && !stats.compiled && !compile) {
+        hookCompile();
+        if (cubeShells) { for (const m of cubeShells.meshes) { m.visible = true; m.userData.cloudLayer = states[0]; } atm.cubeExtra.key = `compile${performance.now()}`; }
+      }
       const target = want ? 1 : 0;
       if (fade !== target) {
         fade = target > fade ? Math.min(1, fade + dt / FADE_MS) : Math.max(0, fade - dt / FADE_MS);
@@ -172,6 +207,7 @@ export function createCloudSystem(app) {
       if (fade <= 0 && !want) {
         if (app.look && app.look.skyLight) app.look.skyLight.setClouds(null);
         atm.cloudLight = 1;
+        if (cubeShells && atm.cubeExtra.key) { for (const m of cubeShells.meshes) m.visible = false; atm.cubeExtra.key = ''; }
         if (stats.compiled) for (const m of shells.meshes) m.visible = false;
         if (stats.compiled || !cloudy) return;
       }
@@ -195,8 +231,7 @@ export function createCloudSystem(app) {
     prepareCamera(camera) {
       if (!field || !shells) return;
       // not compiled yet and cloudy: this frame starts the pipelines (the clouds at zero opacity)
-      const compiling = !stats.compiled && env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
-      if (compiling) hookCompile();
+      const compiling = !!compile && !compile.waiting;
       if (!compiling && fade <= 0 && !want) return;
       const cam = camera.getWorldPosition(new Vector3());
       U.centreRel.value.copy(centre).sub(cam);
@@ -225,6 +260,12 @@ export function createCloudSystem(app) {
       }
       for (let i = layers.length; i < 4; i++) U.layerSets[i].copy(states[i]);
       shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
+      if (cubeShells) {
+        cubeShells.update(states.map((st, i) => (layers[i] && fade > 0 ? st : null)), camAlt);
+        cubeShells.setFog(0, [0, 0, 0]);
+        const d = layers[0] ? layers[0].displacement : [0, 0];
+        atm.cubeExtra.key = `${summaryKey}|${fade.toFixed(2)}|${Math.round(d[0] / 200)},${Math.round(d[1] / 200)}|${L ? L.key.lux.toPrecision(2) : ''}`;
+      }
       if (shells.setFog) {
         // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
         const sigma = field.densityAt(cam) * fade;
@@ -232,6 +273,7 @@ export function createCloudSystem(app) {
         shells.setFog(sigma, [z, z, z]);
       }
       if (compiling) for (const m of shells.meshes) m.visible = true; // every mesh, so the shared program is started
+      // (the sky cube's shells compile when the cube is next drawn, after the fade starts: a 64-pixel cube, rarely)
       // the cloud shadow, from the key light (the Sun through twilight)
       const keyDir = atm.keyLight.dir.value;
       const mu = keyDir.y;

@@ -131,3 +131,44 @@ export function packMaps(a, b) {
   for (let i = 0; i < a.length; i++) { out[i * 2] = toHalf(a[i]); out[i * 2 + 1] = toHalf(b[i]); }
   return out;
 }
+
+/**
+ * Tileable 3D detail noise for the Ultra renderer (T6.4): inverted Worley F1 in three octaves (4, 8 and 16 cells
+ * across), N x N x N, 0..255. Made on the CPU (in the worker), so it is the same on both backends.
+ */
+export function detailNoise3D(N, seed) {
+  const out = new Float32Array(N * N * N);
+  for (const [p, amp, key] of [[4, 0.55, 'w3a'], [8, 0.3, 'w3b'], [16, 0.15, 'w3c']]) {
+    const fx = new Float32Array(p * p * p), fy = new Float32Array(p * p * p), fz = new Float32Array(p * p * p);
+    for (let i = 0; i < p * p * p; i++) { fx[i] = hash32(seed, key, i, 0) / 4294967296; fy[i] = hash32(seed, key, i, 1) / 4294967296; fz[i] = hash32(seed, key, i, 2) / 4294967296; }
+    const k = p / N;
+    for (let z = 0; z < N; z++) {
+      const pz = (z + 0.5) * k, kz = Math.floor(pz), tz = pz - kz;
+      for (let y = 0; y < N; y++) {
+        const py = (y + 0.5) * k, ky = Math.floor(py), ty = py - ky;
+        for (let x = 0; x < N; x++) {
+          const px = (x + 0.5) * k, kx = Math.floor(px), tx = px - kx;
+          let d2 = 9;
+          for (let dz = -1; dz <= 1; dz++) {
+            const cz = (((kz + dz) % p) + p) % p;
+            for (let dy = -1; dy <= 1; dy++) {
+              const cy = (((ky + dy) % p) + p) % p;
+              for (let dx = -1; dx <= 1; dx++) {
+                const c = (cz * p + cy) * p + ((((kx + dx) % p) + p) % p);
+                const ex = dx + fx[c] - tx, ey = dy + fy[c] - ty, ez = dz + fz[c] - tz;
+                const e = ex * ex + ey * ey + ez * ez;
+                if (e < d2) d2 = e;
+              }
+            }
+          }
+          out[(z * N + y) * N + x] += (1 - Math.min(Math.sqrt(d2), 1)) * amp;
+        }
+      }
+    }
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (const v of out) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = Math.round(((out[i] - lo) / (hi - lo)) * 255);
+  return bytes;
+}

@@ -158,6 +158,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * sky's; 1 with no cloud). Interim, until the froxel march samples the cloud shadow per sample (T6.7).
      */
     cloudLight: 1,
+    /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
+    cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
       const sun = state.sun, moon = state.moon;
       const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
@@ -244,7 +246,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   let warmedUp = false;
   function prepareCube(camera) {
     if (!warmedUp) return;
-    const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}`;
+    const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}|${atm.cubeExtra.key}`; // phase 6: the clouds' key
     if (key === cubeKey) return;
     cubeKey = key;
     if (!cube) {
@@ -252,6 +254,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       scene.backgroundNode = skyNode(atm, S, positionWorldDirection, { moonMap });
       cube = { scene, camera: new CubeCamera(1, 10, skyCubeTarget) };
     }
+    // phase 6: what else the sky cube shows (the clouds' shells), added once
+    for (const o of atm.cubeExtra.objects) if (o.parent !== cube.scene) cube.scene.add(o);
     camera.getWorldPosition(cube.camera.position);
     cube.camera.updateMatrixWorld();
     cube.camera.update(renderer, cube.scene);

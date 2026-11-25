@@ -217,6 +217,10 @@ export interface Environment {
   readonly mode: 'pinned' | 'clock';
   enterClock(): void;                   // what any time control does
   pin(night: boolean): void;            // back to a pinned look; pauses the clock
+  // phase 6 additions (additive): the weather a state at any instant holds (the clouds' advection integrates its wind),
+  // and the cloud field's answer behind at().cloudDensity, at().inCloud and the cloud's visibility
+  weatherAt(timeMs: number): WeatherSample;
+  setCloudQuery(fn: ((posWorld: Vector3) => { cloudDensity: number; inCloud: boolean; visibilityM?: number } | null) | null): void;
 }
 
 export interface EnvState {

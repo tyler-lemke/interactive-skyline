@@ -48,7 +48,7 @@ export const GENERA = {
   cu: { sigma: 0.07, map: 'A', scale: 1, profile: 'cumulus', soft: 0.08, stretch: 1 },
   tcu: { sigma: 0.08, map: 'A', scale: 1.3, profile: 'cumulus', soft: 0.07, stretch: 1 },
   cb: { sigma: 0.1, map: 'A', scale: 1.8, profile: 'cumulus', soft: 0.06, stretch: 1 },
-  sc: { sigma: 0.05, map: 'A', scale: 1.6, profile: 'stratus', soft: 0.14, stretch: 1.3 },
+  sc: { sigma: 0.06, map: 'A', scale: 1.6, profile: 'stratus', soft: 0.14, stretch: 1.3 },
   st: { sigma: 0.04, map: 'B', scale: 0.6, profile: 'stratus', soft: 0.2, stretch: 1.2 },
   ac: { sigma: 0.03, map: 'A', scale: 0.45, profile: 'stratus', soft: 0.1, stretch: 1.2 },
   as: { sigma: 0.015, map: 'B', scale: 0.8, profile: 'stratus', soft: 0.22, stretch: 1.5 },

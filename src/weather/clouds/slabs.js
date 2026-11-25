@@ -53,7 +53,12 @@ export function sphereRoots(U, dir, hs) {
   return { near: min(t1, t2), far: max(t1, t2), hit: disc.greaterThanEqual(0) };
 }
 
-export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
+/** Ultra (T6.4): more, shorter steps, and the 3D detail noise eroding the edges and varying the density inside. */
+export const ULTRA = { minSteps: 16, maxSteps: 48, stepM: 200, detailM: 2400 };
+
+export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail = null }) {
+  const ultra = !!detail;
+  const minS = ultra ? ULTRA.minSteps : steps, maxS = ultra ? ULTRA.maxSteps : SLAB_MAX_STEPS, stepLen = ultra ? ULTRA.stepM : SLAB_STEP_M;
   const { U } = cn;
   const L = U.active;
   const { A, luts } = atm;
@@ -72,10 +77,10 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
     const len = min(tOut.sub(tIn), SLAB_MAX_PATH_M);
     // eight steps through a slab seen steeply; along a grazing ray one per 400 m (or per pixel footprint far away)
     const pixelAt = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
-    const stepM = max(float(SLAB_STEP_M), tIn.mul(pixelAt).mul(4));
+    const stepM = max(float(stepLen), tIn.mul(pixelAt).mul(4));
     // beyond about 100 km a deck is a few pixels thick: two steps (section 7.9's far shell, reached smoothly)
-    const minSteps = mix(float(steps), float(2), smoothstep(60000, 120000, tIn)).ceil();
-    const n = clamp(len.div(stepM).ceil(), minSteps, SLAB_MAX_STEPS);
+    const minSteps = mix(float(minS), float(2), smoothstep(60000, 120000, tIn)).ceil();
+    const n = clamp(len.div(stepM).ceil(), minSteps, maxS);
     const dt = len.div(n);
     const H = L.top.sub(L.base);
     // the map's level of detail for this distance: a pixel's footprint over a texel
@@ -120,8 +125,17 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
     // where the ray is inside the range is solved exactly, so neighbouring steps meet with no gap and no terrace
     const fAt = (tt) => dir.mul(tt).sub(U.centreRel).length().sub(U.seaR).sub(L.base).div(H);
     const xzAt = (tt) => dir.mul(tt).sub(U.centreRel).xz;
+    // Ultra: the 3D detail noise at a point (0..1), drifting with the layer, fading out with distance
+    const nAt = (tt) => {
+      if (!ultra) return float(1);
+      const Q = dir.mul(tt).sub(U.centreRel);
+      const w = vec3(Q.x.sub(L.disp.x), Q.length().sub(U.seaR), Q.z.sub(L.disp.y)).div(ULTRA.detailM);
+      return mix(detail.sample(w).level(0).r, float(0.6), smoothstep(20000, 60000, tt));
+    };
+    const erode = (h, c, nz) => (ultra ? max(h.sub(float(1).sub(nz).mul(0.35).mul(float(1).sub(smoothstep(0.2, 1, c)))), 0) : h);
     const c0v = cn.coverage(L, xzAt(tIn), lod).toVar();
     const f0v = fAt(tIn).toVar();
+    const n0v = nAt(tIn).toVar();
     // the interval of s in [0, 1] where a + (b - a) s <= 0
     const below0 = (a, b) => {
       const r = a.div(a.sub(b).add(select(abs(a.sub(b)).lessThan(1e-6), float(1e-6), float(0))));
@@ -133,8 +147,9 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
       const t1 = tIn.add(float(i).add(1).mul(dt));
       const c1 = cn.coverage(L, xzAt(t1), lod);
       const f1 = fAt(t1);
-      const c0 = c0v, f0 = f0v;
-      const hi0 = select(c0.greaterThan(0), topOf(c0), float(0)), hi1 = select(c1.greaterThan(0), topOf(c1), float(0));
+      const n1 = nAt(t1);
+      const c0 = c0v, f0 = f0v, n0 = n0v;
+      const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
       const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
       // inside: f - hi <= 0 and lo - f <= 0
       const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
@@ -143,7 +158,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
       const sMid = sIn.add(sOut).mul(0.5);
       const c = mix(c0, c1, sMid);
       const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
-      const sigma = core.mul(share).mul(L.sigma).mul(0.85);
+      const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
       // light it where the ray enters cloud within the step
       const tEnter = tIn.add(float(i).add(sIn).mul(dt));
       const fm = clamp(mix(f0, f1, sIn), 0, 1);
@@ -153,11 +168,13 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
       const cIn = mix(c0, c1, sIn);
       const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
         .add(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM))
-        .add(mix(fromBelow, fromAbove, fm).mul(0.6));
+        // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
+        // above as far as it reaches this depth
+        .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5));
       const a = float(1).sub(exp(sigma.mul(dt).negate()));
       Lacc.addAssign(J.mul(T).mul(a));
       T.mulAssign(float(1).sub(a));
-      c0v.assign(c1); f0v.assign(f1);
+      c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
     });
     const alpha = select(valid, float(1).sub(T), float(0)).mul(U.fade);
     const color = Lacc.div(max(float(1).sub(T), 1e-3)).mul(exposure);
@@ -165,7 +182,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
     return vec4(color.mul(ap.a).add(ap.rgb), alpha);
   })();
   const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, fog: false });
-  material.name = 'cloud slabs';
+  material.name = ultra ? 'cloud volumes' : 'cloud slabs';
   material.positionNode = shellPosition(U, L);
   const outside = shade(false);
   material.colorNode = outside.rgb;
@@ -203,7 +220,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
   });
   const all = [...meshes, ...insideMeshes];
   return {
-    material, insideMaterial, meshes: all, kind: 'slabs',
+    material, insideMaterial, meshes: all, kind: ultra ? 'volumetric' : 'slabs',
     /** The near shell's radius for each layer (base from below, top from above), which mesh shows, the order. */
     update(states, camAltM) {
       meshes.forEach((m, i) => {
