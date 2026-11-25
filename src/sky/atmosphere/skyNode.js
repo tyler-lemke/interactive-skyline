@@ -11,6 +11,7 @@ import { Vector3, Matrix3, Color } from 'three';
 import {
   uniform as tslUniform, renderGroup, float, vec2, vec3, vec4, dot, normalize, max, min, sqrt, clamp, exp, pow, asin, tan,
   atan, acos, cross, length, select, texture, smoothstep, Fn, mix, screenSize, cameraProjectionMatrix,
+  If,
 } from 'three/tsl';
 import { skyViewUvFromParams } from './luts.js';
 import { exposure } from '../../render/materials/shared.js';
@@ -70,6 +71,10 @@ export function createSkyUniforms() {
  * `moonMap`: the Moon's albedo map as a texture node (null: uniform grey).
  */
 export function skyNode(atm, S, dir, { moonMap = null } = {}) {
+  return Fn(() => skyBody(atm, S, dir, { moonMap }))();
+}
+
+function skyBody(atm, S, dir, { moonMap }) {
   const { A, luts } = atm;
   const size = luts.skyViewSize;
   const rc = S.rc;
@@ -82,7 +87,8 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     return clamp(dot(a, b).div(max(length(a).mul(length(b)), 1e-6)), -1, 1);
   };
   const lut = (k, light) => texture(luts.views[k].texture, skyViewUvFromParams(A, rc, viewZenithCos, lightViewCos(light), size)).level(0).rgb;
-  let L = lut(0, S.sunAtm).mul(S.scaleSun).add(lut(1, S.moonAtm).mul(S.scaleMoon));
+  const L0 = lut(0, S.sunAtm).mul(S.scaleSun).add(lut(1, S.moonAtm).mul(S.scaleMoon));
+  const L = L0.toVar();
 
   // transmittance from the camera along the view ray (zero where it meets the ground)
   const ground = A.intersectsGround(rc, viewZenithCos);
@@ -98,8 +104,11 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
   const hn = h.div(max(length(h), 1e-6));
   const trueDir = hn.mul(trueAlt.cos()).add(S.up.mul(trueAlt.sin()));
 
+  // the bodies' discs and the planets only near them (a branch per body, the same pixels): the joined phase 3's speed
+  const pixelR = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+  const near = (d, radius) => dot(trueDir, d).greaterThan(radius.add(pixelR.mul(4)).min(1.5).cos());
   // the Sun: a limb-darkened disc of mean radiance sunRadiance
-  {
+  If(near(S.sunTrue, S.sunRadius), () => {
     const c = dot(trueDir, S.sunTrue);
     const theta = acos(clamp(c, -1, 1));
     const x = clamp(theta.div(S.sunRadius), 0, 1);
@@ -111,11 +120,11 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     // a pixel-wide soft edge so the disc does not alias
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(S.sunRadius.sub(pixel.mul(0.5)), S.sunRadius.add(pixel.mul(0.5)), theta));
-    L = L.add(vec3(S.sunRadiance).mul(limb).mul(edge).mul(T));
-  }
+    L.addAssign(vec3(S.sunRadiance).mul(limb).mul(edge).mul(T));
+  });
 
   // the Moon: Lommel-Seeliger reflection of sunlight on its albedo map, earthshine on the dark side
-  {
+  If(near(S.moonTrue, S.moonRadius), () => {
     const m = S.moonTrue;
     const c = dot(trueDir, m);
     const s = sqrt(max(float(1).sub(c.mul(c)), 0));
@@ -137,8 +146,8 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     const lit = vec3(S.moonRadiance).mul(albedo).mul(lommel.add(S.earthshine.mul(muV)));
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(float(1).sub(pixel.div(max(S.moonRadius, 1e-6))), float(1), x));
-    L = L.add(select(inside, lit.mul(edge).mul(T), vec3(0)));
-  }
+    L.addAssign(select(inside, lit.mul(edge).mul(T), vec3(0)));
+  });
 
   // the natural night sky (T3.7, src/sky/naturalSky.js): airglow from its shell, the zodiacal light, starlight
   {
@@ -154,11 +163,11 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     const zodiacal = float(60).add(ecl.sub(60).mul(exp(beta.div(-25)))).mul(S10_CDM2);
     const sunlight = vec3(...SUN_RGB_NATURAL); // the zodiacal light is sunlight, luminance 1
     const natural = vec3(...AIRGLOW_RGB).mul(airglow).add(sunlight.mul(zodiacal)).add(vec3(...STARLIGHT_RGB).mul(STARLIGHT_S10 * S10_CDM2));
-    L = L.add(natural.mul(T).mul(exposure));
+    L.addAssign(natural.mul(T).mul(exposure));
   }
 
   // the interim city glow (phase 4 replaces it): brighter toward the horizon, warm
-  L = L.add(cityGlowNode(S, viewZenithCos));
+  L.addAssign(cityGlowNode(S, viewZenithCos));
 
   // planets: point sources, a Gaussian about a pixel wide that delivers their flux (section 11.5's pointSource)
   {
@@ -166,9 +175,12 @@ export function skyNode(atm, S, dir, { moonMap = null } = {}) {
     const sigma = pixel.mul(0.6);
     const norm = float(1).div(sigma.mul(sigma).mul(2 * Math.PI));
     for (let k = 0; k < PLANETS.length; k++) {
-      const c = dot(trueDir, S.planetDirs[k]);
-      const theta2 = max(float(1).sub(c), 0).mul(2); // ~ theta^2 for small angles
-      L = L.add(T.mul(S.planetFlux[k]).mul(norm).mul(exp(theta2.negate().div(sigma.mul(sigma).mul(2)))));
+      // a Gaussian of sigma 0.6 pixel is nothing beyond 6 sigma
+      If(dot(trueDir, S.planetDirs[k]).greaterThan(sigma.mul(6).min(1.5).cos()), () => {
+        const c = dot(trueDir, S.planetDirs[k]);
+        const theta2 = max(float(1).sub(c), 0).mul(2); // ~ theta^2 for small angles
+        L.addAssign(T.mul(S.planetFlux[k]).mul(norm).mul(exp(theta2.negate().div(sigma.mul(sigma).mul(2)))));
+      });
     }
   }
   return L;
