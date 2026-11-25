@@ -76,7 +76,8 @@ export default defineConfig({
       // webgl2-software, which is also what CI runs (it has no GPU).
       name: 'gpu-functional',
       // the drive's specs are drive-gpu's, on the WebGPU backend
-      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js|baseline\.spec\.js|bench\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/],
+      // Fly's specs run in flight-gpu, one worker at a time (pnpm test:flight:gpu), as Drive's run in drive-gpu
+      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js|baseline\.spec\.js|bench\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/, /e2e\/flight\//],
       retries: 1,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: GPU } },
