@@ -13,8 +13,8 @@
 //   far terrain    a fragment pass per height field marching toward the key light over all the fields (the finest that
 //                  holds each step's point), one texel per height sample (a quarter of that on a software
 //                  rasterizer); redrawn when the light turned 0.2 degree below 25 degrees of altitude (1 degree above),
-//                  in bands of a fixed texel-step budget between frames, double-buffered, never inside a frame except
-//                  the first; sampled by env.nodes.terrainShadow (src/render/terrainShadowNode.js).
+//                  in bands of a fixed texel-step budget between frames, double-buffered, never inside a frame (the
+//                  first one starts while the app is still loading); sampled by env.nodes.terrainShadow (src/render/terrainShadowNode.js).
 //   local cascades addLocalCascade(object, { radiusM }): a tight square around the object, redrawn when it or the
 //                  light moves. One on Low, two on High and Ultra (their slots exist in the shader from the start).
 //
@@ -187,7 +187,7 @@ export function createShadows(app) {
   };
   if (shadows.legacy) {
     // the classic renderer keeps its single shadow map (src/sky/lighting.js); nothing to fit
-    return Object.assign(shadows, { addLocalCascade: () => NOOP, registerHeightField: () => NOOP, update: NOOP, debug: {} });
+    return Object.assign(shadows, { addLocalCascade: () => NOOP, registerHeightField: () => NOOP, update: NOOP, prepare: NOOP, debug: {} });
   }
 
   const software = SOFTWARE.test(quality.gpu || '');
@@ -413,7 +413,7 @@ export function createShadows(app) {
 
   // ------------------------------------------------------------------ the far terrain shadow
   const fields = []; // { hf, heights, out: [rtA, rtB], front, nxo, nyo, material, offset, maxH, step }
-  const terrain = { job: null, dir: null, alt: 0, first: true, timer: null };
+  const terrain = { job: null, dir: null, alt: 0, timer: null };
   const marchDir = uniform(new Vector4(0, 0, 1, 0)).setGroup(renderGroup); // ux, uz (map: east, north), slope, light above
   const marchTop = uniform(4000).setGroup(renderGroup);
   const steps = software ? TERRAIN.softwareSteps : (prof.terrainSteps || TERRAIN.steps);
@@ -493,6 +493,15 @@ export function createShadows(app) {
     const rt = () => new RenderTarget(nxo, nyo, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
     const f = { hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false };
     f.material = marchMaterial(f);
+    // compile the march's pipeline now, asynchronously, so the first frame (which draws the first pass) does not
+    // wait for it; compileAsync takes the render target synchronously, before its first await
+    if (renderer.compileAsync) {
+      const warm = new Mesh(bandGeometry(0, 1, 1), f.material);
+      warm.frustumCulled = false;
+      const target = renderer.getRenderTarget();
+      renderer.setRenderTarget(f.out[0]);
+      try { renderer.compileAsync(warm, terrainCam).catch(() => {}).finally(() => warm.geometry.dispose()); } finally { renderer.setRenderTarget(target); }
+    }
     fields.push(f);
     assignSlots();
     terrain.dir = null; // recompute everything with the new field
@@ -560,9 +569,19 @@ export function createShadows(app) {
   function updateTerrain(dir, altDeg) {
     if (!fields.length || terrain.job) return;
     if (terrain.dir && angleDeg(terrain.dir, dir) < terrainStepDeg(Math.min(altDeg, terrain.alt))) return;
-    startTerrain(dir, altDeg, terrain.first);
-    terrain.first = false;
+    startTerrain(dir, altDeg, false);
   }
+  /**
+   * The first far terrain shadow, started as soon as the fields are in (initShadows): in bands between tasks while the
+   * rest of the app loads and links its programs, so the first frame neither draws nor waits for it.
+   */
+  shadows.startTerrain = () => setTimeout(() => {
+    if (!env.state) env.update();
+    const key = env.state && env.state.key;
+    if (!key || key.body === 'none') return;
+    const d = key.dir.toArray();
+    updateTerrain(d, Math.asin(Math.max(-1, Math.min(1, d[1]))) * (180 / Math.PI));
+  }, 0);
 
   // ------------------------------------------------------------------ the subsystem
   shadows.update = (frame) => {
@@ -595,6 +614,11 @@ export function createShadows(app) {
     return stale ? 'continuous' : 'idle';
   };
   loop.add(shadows, 50);
+  /** Before the first frame (src/render/warmup.js): the environment's state and one fit of every cascade. */
+  shadows.prepare = () => {
+    if (!env.state) env.update();
+    shadows.update({ nowMs: performance.now() });
+  };
 
   shadows.addLocalCascade = (target, { radiusM, mapSize } = {}) => {
     const s = node.locals.find((l) => !l.target);
@@ -697,6 +721,7 @@ export function initShadows(app) {
   if (!shadows.legacy) {
     if (app.far) shadows.registerHeightField(app.far);
     if (app.near) shadows.registerHeightField(app.near);
+    shadows.startTerrain();
   }
   return shadows;
 }
