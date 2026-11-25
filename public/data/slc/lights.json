@@ -1,0 +1,6 @@
+{
+ "note": "Plan 01, sections 7.8 and 7.12; tasks T4.5 to T4.9. The artificial light's inputs for slc: what a building's facades emit (read by src/sky/lightRegistry.js, the same numbers the building material draws, src/render/photometry.js), the special emitters, and the sky-glow calibration (written by scripts/calibrate_skyglow.py). Every number here is an input to the end-to-end calibration, not a measurement.",
+ "buildings": {"windowCdM2": 60, "glowCdM2PerUnit": 30, "ledCdM2": 1200, "ledNightDim": 0.03},
+ "calibration": {"k": 371, "gamma": 0, "ledFactor": 1, "source": "placeholder until scripts/calibrate_skyglow.py runs"},
+ "specials": []
+}

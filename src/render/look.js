@@ -84,6 +84,11 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       atm.keyLight.dir.value.copy(L.key.dir);
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
+      // phase 4: the city's light on itself and its emission from the night-lights grid and the light registry,
+      // recomputed when the lights change (an edit, the slider, the hour); the lights-out factor is in them
+      const city = app.nightSky ? app.nightSky.cityTerms() : null;
+      if (city) { current.cityLux = city.cityLux; current.emissionLux = city.emissionLux; }
+      else { const cf = s.lights.cityFactor ?? 1; current.cityLux *= cf; current.emissionLux *= cf; }
       // the view prior (the phase 3 review): what a level view holds, from the light alone
       current.skyHorizonCdM2 = L.skyHorizonCdM2;
       current.priorEv = viewPriorEv100(current);
@@ -126,10 +131,12 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
       sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
     }
-    cityLight.intensity = (current.cityLux * k * env.nodes.cityFactor.value) / lumOf(cityLight.color);
+    // (phase 4: current.cityLux carries the lights-out factor already; the ground's emission is its own node,
+    // src/sky/nightlightsGpu.js, so the classic street glow is off in the physical look)
+    cityLight.intensity = (current.cityLux * k * (physicalSky ? 1 : env.nodes.cityFactor.value)) / lumOf(cityLight.color);
     terrain.forEach((t, i) => {
       const m = t.mesh.material;
-      m.emissiveIntensity = (streetCdM2(c.street[i] || 0) * (c.imagery ? 1 : 0.3) * k * env.nodes.cityFactor.value) / lumOf(m.emissive);
+      m.emissiveIntensity = physicalSky && app.nightSky ? 0 : (streetCdM2(c.street[i] || 0) * (c.imagery ? 1 : 0.3) * k * env.nodes.cityFactor.value) / lumOf(m.emissive);
     });
   }
   pipeline.around.push(applyLight);

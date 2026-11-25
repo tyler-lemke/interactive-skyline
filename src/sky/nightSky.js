@@ -1,0 +1,370 @@
+// The honest night (plan 01, phase 4): ties the night's parts together for the app.
+//   stars          src/sky/stars.js (T4.1, T4.2, T4.10)
+//   Milky Way      src/sky/milkyWay.js (T4.3), in the sky's dome
+//   night lights   the grid and the ground's emission (T4.4; src/sky/nightlights.js, nightlightsGpu.js); env.nightlights
+//   registry       every building's light (T4.5; src/sky/lightRegistry.js); env.lights
+//   sky glow       the city's light in the sky and the haze (T4.6; src/sky/skyglow.js), through the atmosphere's one
+//                  entry point (atm.setArtificialLight), in place of decision 19's interim glow
+//   lights-out     env.setCityFactor, the readout (T4.8; src/ui/skyPopover.js shows them)
+//   the beam       src/sky/beam.js (T4.9)
+//   the prior      the city's terms of the exposure prior from the grid and the registry, recomputed when the lights
+//                  change (cityTerms(); src/render/look.js reads them), never from the view
+// createNightSky() runs at boot, before the look builds the sky's dome; attachCity() once the city's buildings exist.
+import { Vector3 } from 'three';
+import { createSkyglow, emitterZenith } from './skyglow.js';
+import * as G from './skyglow.cpu.js';
+import { createStars } from './stars.js';
+import { createMilkyWay, LOAD_BELOW_MAG } from './milkyWay.js';
+import { createBeam } from './beam.js';
+import { createLightRegistry, registerBuildings, restHourCurve } from './lightRegistry.js';
+import { decodeNightLightsGrid, decodeLampCells, createNightLights } from './nightlights.js';
+import { ground, setGroundEmission, patternMeans, setDrawnMask, toUV } from './nightlightsGpu.js';
+import { limitingMagnitude, bortleClass, milkyWayVisible } from './visibility.js';
+import { zonedParts } from '../core/time.js';
+import { luminanceFromEv100, magArcsec2FromCdM2, cdM2FromMagArcsec2, luxFromMagnitude } from '../core/units.js';
+import { SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, atmosphereLightDir } from './atmosphere/params.js';
+import { MOON_RGB, oppositionSurge } from './atmosphere/index.js';
+import { PHOTOMETRY } from '../render/photometry.js';
+
+/** The natural sky's zenith (airglow, zodiacal light, starlight) when the atmosphere gives none lower. */
+const NATURAL_ZENITH_CDM2 = cdM2FromMagArcsec2(21.8);
+/** Stars are drawn once the Sun is this far down (all of them are invisible above it anyway). */
+const STARS_BELOW_DEG = -1;
+const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
+
+export function createNightSky(app) {
+  const { atmosphere: atm, env, scene, loop, invalidate, pipeline, settings } = app;
+  const levelNow = () => (app.quality ? app.quality.level : 'high');
+  const spec = G.volumeSpec({ n: 64, levels: 16 });
+  const skyglow = createSkyglow({ invalidate, spec });
+  const milky = createMilkyWay({ sky: atm.sky });
+  // the one entry point: the city's glow and the faint sky in the dome, the glow in the haze (decision 19 ends here)
+  atm.setArtificialLight({
+    sky: (ctx) => skyglow.nodes.sky(ctx).add(milky.node(ctx)),
+    haze: (ctx) => skyglow.nodes.haze(ctx),
+  });
+  const stars = createStars({ atm, skyglow });
+  pipeline.prepare.push((cam) => skyglow.prepare(cam));
+  atm.on((what) => { if (what === 'medium' && city.emission) skyglow.setMedium(G.glowMedium(atm.params), city.gamma); });
+
+  const registry = createLightRegistry({ photometry: { glowCdM2PerUnit: PHOTOMETRY.glowCdM2PerUnit, ledCdM2: PHOTOMETRY.ledCdM2, ledNightDim: PHOTOMETRY.ledNightDim } });
+  env.lights = registry;
+  const city = { loaded: false, emission: null, k: null, gamma: 0, ledFactor: 1, meta: null, lights: null, nl: null, terms: null, beamSpec: null };
+  const nightlightsApi = {
+    radiance: (x, z) => (city.nl ? city.nl.radiance(x, z) : 0),
+    baseRadiance: (x, z) => (city.nl ? city.nl.baseRadiance(x, z) : 0),
+    upwardLuminance: (x, z) => (city.nl ? city.nl.upwardLuminance(x, z) : 0),
+    groundEmission: (x, z) => (city.nl ? city.nl.groundEmission(x, z) : 0),
+    get texture() { return ground.emission.value; },
+    toUV,
+    setDrawnMask,
+    setLampCells(cells) { city.lampOverride = cells; if (city.loaded) rebuildEmission(); },
+    get source() { return city.meta ? city.meta.source || 'VNP46A4' : null; },
+  };
+  env.nightlights = nightlightsApi;
+
+  let beam = null;
+  const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  const st = { hourKey: NaN, hour: 0, eqjKey: NaN, eqj: null, readout: null, readoutKey: '', bgKey: '', bgGrid: null, lastTwinkleS: 0, twinkleBase: 0 };
+
+  // ---------------------------------------------------------------- per frame (step 45: after the look's lights)
+  function frame() {
+    const s = env.state;
+    if (!s) return;
+    const t = s.timeMs;
+    if (Math.floor(t / 60000) !== st.hourKey) {
+      st.hourKey = Math.floor(t / 60000);
+      const p = zonedParts(t, app.city.tz);
+      st.hour = p.hour + p.minute / 60;
+    }
+    const cf = s.lights.cityFactor ?? 1;
+    const w = [cf * s.lights.street, cf * s.lights.street * restHourCurve(st.hour), cf * s.lights.windows];
+    skyglow.setWeights(w[0], w[1], w[2]);
+    ground.weights.value.set(w[0], w[1]);
+    if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
+    const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
+    if (night && !stars.loaded) stars.load(scene).then((ok) => { if (ok) invalidate(); });
+    // twinkle (T4.10): only while the loop already draws every frame; its clock stands still otherwise
+    const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes;
+    if (loop.tier === 'continuous' && twinkleOk) st.lastTwinkleS = performance.now() / 1000;
+    const look = app.look ? app.look.current : null;
+    stars.update({ eqjToScene: st.eqj, adaptationCdM2: look ? luminanceFromEv100(look.priorEv) : 0.001, naturalZenithCdM2: NATURAL_ZENITH_CDM2,
+      on: night ? 1 : 0, twinkle: twinkleOk ? 1 : 0, timeS: st.lastTwinkleS });
+    milky.update(st.eqj);
+    if (beam) beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
+    // the faint sky loads the first time the zenith is darker than 19 mag/arcsec2 (section 9.3)
+    if (!milky.loaded && night) {
+      const z = zenithParts();
+      if (z && magArcsec2FromCdM2(z.total) > LOAD_BELOW_MAG) milky.load(levelNow() === 'low' ? '2k' : '4k').then((ok) => { if (ok) invalidate(); });
+    }
+  }
+  // while the city's lights load at night, or a rebuild is pending, ask for a frame twice a second (loop.settle waits)
+  loop.add({ update: frame, demand: () => (city.loading && skyglow.visible() ? 'ambient' : skyglow.demand()) }, 45);
+
+  // ---------------------------------------------------------------- the city
+  let cityPromise = null;
+  function attachCity() {
+    city.loading = true;
+    cityPromise = attachCityNow().finally(() => { city.loading = false; });
+    return cityPromise;
+  }
+  async function attachCityNow() {
+    const base = `/data/${app.cityId}/`;
+    const get = (f, kind = 'json') => fetch(base + f).then((r) => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return kind === 'json' ? r.json() : r.arrayBuffer(); });
+    let meta, lights, lampMeta;
+    try {
+      [meta, lights, lampMeta] = await Promise.all([get('nightlights.json'), get('lights.json').catch(() => null), get('lamp-cells.json').catch(() => null)]);
+    } catch (e) { console.warn('no night-lights grid for this city; the night has no city light', e.message); return false; }
+    const [metroBuf, lampBuf] = await Promise.all([get(meta.grids.metro.file, 'bin'), lampMeta ? get(lampMeta.file, 'bin').catch(() => null) : null]);
+    city.meta = meta;
+    city.lights = lights;
+    city.metro = decodeNightLightsGrid(meta.grids.metro, metroBuf);
+    city.lamps = lampBuf ? decodeLampCells(lampMeta, lampBuf) : null;
+    const cal = (lights && lights.calibration) || {};
+    city.k = cal.k ?? meta.calibration?.k ?? 371;
+    city.gamma = cal.gamma ?? 0;
+    city.ledFactor = cal.ledFactor ?? 1;
+    city.beamSpec = lights && lights.specials ? lights.specials.find((x) => x.distribution === 'beam') : null;
+    registerTall();
+    city.loaded = true;
+    rebuildEmission();
+    // the per-cell pattern means from the photos, once the browser is idle (the ground's emission keeps each cell's mean)
+    const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 200));
+    idle(() => { city.pattern = measurePattern(); if (city.pattern && city.emission) { setGroundEmission(city.emission, city.pattern); invalidate(); } });
+    app.events.on('buildings:changed', (e) => onEdit(e));
+    app.events.on('buildings:rebuilt', () => { registerTall(); rebuildEmission(); });
+    return true;
+  }
+
+  let unregisterTall = null;
+  function registerTall() {
+    if (unregisterTall) unregisterTall();
+    const photometry = registry.photometry;
+    const isLandmark = (t) => (t.mesh.material.userData && t.mesh.material.userData.buildingVariant === 'landmark') || !!t.mesh.geometry.getAttribute('glow');
+    const r = registerBuildings(registry, app.tall, { photometry, isLandmark });
+    unregisterTall = r.unregister;
+    syncStates();
+  }
+  function syncStates() {
+    for (const t of app.tall) registry.setBuildingState(t.data.id, { visible: t.mesh.visible, dx: t.offset.x, dz: t.offset.z });
+  }
+
+  /** The emission grid from the satellite's grid less the registry's share, split with the lamp cells. */
+  function rebuildEmission() {
+    const g = city.metro;
+    const share = registry.satelliteShare(g, city.k);
+    const { base, capped } = registry.baseRadiance(g.radiance, share);
+    city.baseCapped = capped;
+    city.nl = createNightLights({ meta: { ...city.meta, calibration: { ...(city.meta.calibration || {}), k: city.k } }, metro: g, k: city.k, base });
+    const cells = city.lampOverride || city.lamps;
+    const lamps = cells ? { sodium: cells.sodiumLm, led: cells.ledLm, other: cells.otherLm } : null;
+    const em = G.buildEmission({ grid: { x0: g.x0, y0: g.y0, step: g.step, nx: g.nx, ny: g.ny }, radiance: base, ratio: g.ratio, lamps, k: city.k, ledFactor: city.ledFactor });
+    city.emission = em;
+    city.share = share;
+    setGroundEmission(em, city.pattern || null);
+    const streetLumens = cells ? sums(cells) : null;
+    skyglow.setSources({ emission: em, emitters: glowEmitters(), medium: G.glowMedium(atm.params), gamma: city.gamma, streetLumens });
+    city.terms = cityTermsFrom(em);
+    invalidate();
+  }
+  const sums = (c) => ({ sodium: sum(c.sodiumLm), led: sum(c.ledLm), other: sum(c.otherLm) });
+  const sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
+  /** The registry's emitters in the volume: facades, and upward points as faces looking up. */
+  const glowEmitters = () => registry.current().filter((e) => e.distribution === 'facade' || e.distribution === 'upward')
+    .map((e) => (e.distribution === 'upward' ? { ...e, intensityCd: 0, upCd: e.intensityCd } : e));
+
+  function onEdit() {
+    syncStates();
+    skyglow.setEmitters(glowEmitters());
+    city.terms = city.emission ? cityTermsFrom(city.emission) : null;
+  }
+
+  /** The photo's pattern mean per grid cell, from the terrain's two photos (finest first). */
+  function measurePattern() {
+    if (!city.emission || !app.terrain) return null;
+    const td = app.terrainMeta || null;
+    const photos = [];
+    const grids = td ? td.grids : null;
+    const add = (t, g) => { if (t && t.map && t.map.image && g) photos.push({ image: t.map.image, rect: [g.x0, g.y0, (g.nx - 1) * g.step, (g.ny - 1) * g.step] }); };
+    if (grids) { add(app.terrain[1], grids.near); add(app.terrain[0], grids.far); }
+    return photos.length ? patternMeans(city.emission, photos) : null;
+  }
+
+  // ---------------------------------------------------------------- the exposure prior's city terms
+  /**
+   * The city's light on itself and its emission seen by a camera, at full switch-on and cityFactor 1, for the
+   * exposure prior (src/render/photometry.js viewPriorLuminance): emission-weighted mean upward emission of the grid
+   * (lm/m2) per channel, and the registry's mean facade exitance (lm/m2). Their scales are the look's (photometry.js
+   * CITY_PRIOR), so the prior's city term moves with the data: an edit, the slider, the hour.
+   */
+  function cityTermsFrom(em) {
+    const mean = (a, F) => {
+      let s1 = 0, s2 = 0;
+      for (let i = 0; i < a.length; i++) { const g = G.gleFromI0(a[i], F); s1 += g; s2 += g * g; }
+      return s1 > 0 ? s2 / s1 : 0;
+    };
+    const totals = registry.totals();
+    let area = 0;
+    for (const e of registry.current()) if (e.distribution === 'facade') area += e.facadeArea || 0;
+    const all = registry.all().filter((e) => e.distribution === 'facade');
+    let allLm = 0;
+    for (const e of all) allLm += e.lumens || 0;
+    return { streetGle: mean(em.street.a, G.GARSTANG.F_STREET), restGle: mean(em.rest.a, 0.1), buildingLm: totals.lumens, allBuildingLm: allLm };
+  }
+  /** { cityLux, emissionLux } now (switch-on, the hour, cityFactor applied), for the look's prior. */
+  function cityTerms() {
+    const s = env.state;
+    if (!city.terms || !s) return null;
+    const cf = s.lights.cityFactor ?? 1;
+    const w = skyglow.weights;
+    const T = city.terms, P = PHOTOMETRY.cityPrior;
+    const cityLux = P.luxPerGle * (T.streetGle * w[0] + T.restGle * w[1]);
+    const emissionLux = P.emissionLuxPerLm * T.buildingLm * cf * (s.lights.windows || 0);
+    return { cityLux, emissionLux };
+  }
+
+  // ---------------------------------------------------------------- the readout (T4.8) and the CPU twin of the stars
+  /** The zenith now at the camera: natural (the atmosphere's, the Moon's included) and artificial, cd/m2. */
+  function zenithParts() {
+    const s = env.state;
+    if (!s) return null;
+    const natural = Math.max(s.sky.zenithCdM2 || 0, NATURAL_ZENITH_CDM2);
+    const z = skyglow.zenith();
+    const artificial = z ? z.cdM2 : 0;
+    return { natural, artificial, total: natural + artificial };
+  }
+  /** The sky behind a direction (cd/m2) as the stars' shader sees it, coarsely: natural, Sun and Moon, sky glow. */
+  function backgroundFn() {
+    const s = env.state;
+    const key = `${atm.stats.cpu}|${s.sun.dir.toArray().map((v) => v.toFixed(3))}|${s.moon.dir.toArray().map((v) => v.toFixed(3))}|${s.moon.altDeg > -3}`;
+    if (key !== st.bgKey) {
+      st.bgKey = key;
+      st.bgGrid = scatteredGrid(s);
+    }
+    const grid = st.bgGrid;
+    return (d) => {
+      const vanRhijn = 1 / Math.sqrt(Math.max(1 - 0.972 * (1 - d.y * d.y), 0.05));
+      let L = NATURAL_ZENITH_CDM2 * vanRhijn;
+      if (grid) L += readGrid(grid, d);
+      const a = skyglow.tableLuminance(d);
+      if (a) L += a;
+      return L;
+    };
+  }
+  /** The Sun's and the Moon's scattered light on an 8 x 6 grid of directions (only when they light the sky). */
+  function scatteredGrid(s) {
+    const A = atm.cpu;
+    const sunOn = s.sun.trueAltDeg > -20, moonOn = s.moon.altDeg > -3;
+    if (!sunOn && !moonOn) return null;
+    const cel = env.ephemeris.at(s.timeMs).moon;
+    const moonScale = (luxFromMagnitude(cel.magnitude ?? -10) * oppositionSurge(cel.phaseAngleDeg ?? 90)) / SUN_TOA_LUX;
+    const sa = atmosphereLightDir([s.sun.dir.x, s.sun.dir.y, s.sun.dir.z], atm.twilightFactor);
+    const ma = atmosphereLightDir([s.moon.dir.x, s.moon.dir.y, s.moon.dir.z], atm.twilightFactor);
+    const AZ = 8, EL = 6, out = new Float32Array(AZ * EL);
+    for (let j = 0; j < EL; j++) {
+      const el = (90 * (j + 0.5)) / EL;
+      for (let i = 0; i < AZ; i++) {
+        const d = G.dirFromAzEl((i + 0.5) / AZ, el);
+        let L = 0;
+        if (sunOn) L += luminanceOf(A.skyLuminance(0, d, sa, { scale: 1, samples: 16 }));
+        if (moonOn) L += luminanceOf(A.skyLuminance(0, d, ma, { scale: moonScale, samples: 16 }).map((v, c) => v * MOON_TINT[c]));
+        out[j * AZ + i] = L;
+      }
+    }
+    return { AZ, EL, data: out };
+  }
+  function readGrid(g, d) {
+    const el = (Math.asin(Math.max(0, Math.min(1, d.y))) * 180) / Math.PI;
+    const fj = Math.min(Math.max((el / 90) * g.EL - 0.5, 0), g.EL - 1), fi = G.azimuthU([d.x, d.y, d.z]) * g.AZ - 0.5;
+    const j0 = Math.min(Math.floor(fj), g.EL - 2), i0 = Math.floor(fi), aj = fj - j0, ai = fi - i0;
+    const at = (i, j) => g.data[j * g.AZ + (((i % g.AZ) + g.AZ) % g.AZ)];
+    return (at(i0, j0) * (1 - ai) + at(i0 + 1, j0) * ai) * (1 - aj) + (at(i0, j0 + 1) * (1 - ai) + at(i0 + 1, j0 + 1) * ai) * aj;
+  }
+
+  /**
+   * The readout (section 4.4): the zenith in mag/arcsec2 at the camera, the Bortle class, the stars above the horizon
+   * and brighter than the limit behind each, "Milky Way visible". Recomputed when the lights or the sky change.
+   */
+  function readout() {
+    const s = env.state;
+    const z = zenithParts();
+    if (!s || !z) return null;
+    const look = app.look ? app.look.current : null;
+    const adaptation = look ? luminanceFromEv100(look.priorEv) : 0.001;
+    const key = `${z.total.toPrecision(4)}|${adaptation.toPrecision(3)}|${st.eqjKey}|${stars.loaded}|${skyglow.stats.tables}`;
+    if (key === st.readoutKey && st.readout) return st.readout;
+    st.readoutKey = key;
+    const limit = limitingMagnitude(z.total, adaptation);
+    const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
+    const count = night && stars.loaded && st.eqj ? stars.count({ eqjToScene: st.eqj, background: backgroundFn(), adaptationCdM2: adaptation }) : { count: 0 };
+    st.readout = {
+      zenithCdM2: z.total, naturalCdM2: z.natural, artificialCdM2: z.artificial, magArcsec2: magArcsec2FromCdM2(z.total),
+      limitingMag: limit, bortle: bortleClass(limit), stars: count.count, milkyWay: night && milkyWayVisible(z.total),
+      cityFactor: s.lights.cityFactor ?? 1, adaptationCdM2: adaptation,
+    };
+    return st.readout;
+  }
+
+  /**
+   * The sky glow overhead that hiding these buildings removes, as a fraction of the glow overhead now (the toast,
+   * decision 8): null when there is no glow to speak of (by day, or before the volume exists).
+   */
+  function glowShareOf(buildingIds, pos) {
+    const z = skyglow.zenith();
+    if (!z || !(z.cdM2 > 0) || !skyglow.visible()) return null;
+    const ids = new Set(buildingIds);
+    const ems = registry.all().filter((e) => ids.has(e.buildingId) && (e.distribution === 'facade'));
+    const own = emitterZenith(ems, pos || (z && skyglow.stats.camera) || [0, 2, 0], G.glowMedium(atm.params), city.gamma) * skyglow.weights[2];
+    return own / z.cdM2;
+  }
+
+  const api = {
+    skyglow, stars, milky, registry, ground, nightlights: nightlightsApi, spec,
+    get beam() { return beam; },
+    get city() { return city; },
+    attachCity,
+    /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
+    async attachBeam(attractions) {
+      if (!attractions) return null;
+      if (cityPromise) await cityPromise;
+      await attractions.ready;
+      if (!city.beamSpec) return null;
+      const extra = attractions.find(city.beamSpec.extra);
+      if (!extra) return null;
+      beam = createBeam({ atm, scene, peakCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, heightM: city.beamSpec.heightM });
+      const owner = app.tall.find((t) => t.data.id === city.beamSpec.buildingId) || null;
+      beam.attach(extra, owner);
+      registry.register({ id: city.beamSpec.id, buildingId: city.beamSpec.buildingId, name: city.beamSpec.name, position: [extra.position.x, extra.position.y, extra.position.z],
+        intensityCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, distribution: 'beam', halfAngleRad: beam.sigma * 2, inSatellite: false });
+      invalidate();
+      return beam;
+    },
+    cityTerms,
+    readout,
+    zenithParts,
+    glowShareOf,
+    /** Wait until the sky glow has no rebuild pending (tests). */
+    settled: () => skyglow.settled(),
+    /**
+     * Resolves when the city's lights are attached and, if any city light is on, the sky glow's tables are in and the
+     * stars are loaded at night (tests and screenshots wait on it after staging a scene).
+     */
+    async ready() {
+      if (cityPromise) await cityPromise;
+      // a frame first, so the switch-on states of the scene just staged reach the weights
+      invalidate();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const s = env.state;
+      if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) { const p = stars.load(scene); await p; }
+      if (skyglow.visible()) {
+        skyglow.start();
+        await skyglow.settled();
+        if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());
+      }
+      return true;
+    },
+  };
+  return api;
+}
+
+void Vector3;

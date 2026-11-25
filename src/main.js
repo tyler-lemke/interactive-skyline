@@ -35,6 +35,7 @@ import { warmUp } from './render/warmup.js';
 import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
 import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
 import { initDrive } from './drive/index.js'; // drive seam
+import { createNightSky } from './sky/nightSky.js'; // phase 4, the honest night
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -61,6 +62,8 @@ if (!pipeline.legacy) {
     if (m !== fed) { fed = m; atmosphere.setMedium(m); }
   } }, 41);
 }
+// phase 4: stars, the Milky Way, sky glow and the city's light, before the look builds the sky's dome
+if (app.atmosphere) app.nightSky = createNightSky(app);
 if (!pipeline.legacy) loop.add(app.look = createLook(app), 44);
 initQuality(app);
 // phase 3: the aerial-perspective volume follows the quality profile (Low 16, High 32, Ultra 64 texels a side)
@@ -77,6 +80,8 @@ const buildings = createBuildings(app, model, customModels);
 const { tall } = buildings;
 Object.assign(app, { model, near, far, terrain, groundY, buildings, tall });
 app.views = createViews(app, { near, groundY });
+app.terrainMeta = terrainData.meta; // phase 4: the ground's photos' extents, for the night lights' pattern
+if (app.nightSky) app.nightSky.attachCity(); // phase 4: the night-lights grid, the registry, sky glow (in the background)
 initCameraLimits(app); // the explore camera stays over the terrain and above the ground
 
 // ------------------------------------------------------------------ interface
@@ -139,7 +144,8 @@ if (new URLSearchParams(location.search).get('bench') === '1') {
 
 // extras, the fountain show and animated LED surfaces (skyline-integration v7, src/attractions.js): a subsystem of
 // the frame loop, its show time from the simulation clock (plan 01, T2.11)
-initAttractions({ cityId, scene, camera, renderer, settings, invalidate, groundY, tall, loop, clock: app.clock, env: app.env });
+const attractions = initAttractions({ cityId, scene, camera, renderer, settings, invalidate, groundY, tall, loop, clock: app.clock, env: app.env });
+if (app.nightSky) app.nightSky.attachBeam(attractions); // phase 4: the Luxor beam as scattered light (src/sky/beam.js)
 
 // drive seam: Drive mode, offered for cities with routes; it adds window.__skyline.drive and .terrain
 initDrive(app, { terrainData });

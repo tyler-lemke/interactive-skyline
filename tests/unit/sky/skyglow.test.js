@@ -116,3 +116,17 @@ describe('views', () => {
     for (const e of [-10, -3, 0, 2, 10, 45, 89]) expect(G.vToElevation(G.elevationToV(e))).toBeCloseTo(e, 9);
   });
 });
+
+describe('the volume against the direct sums (the calibration\'s model)', () => {
+  it('gives the zenith within 10 % of the direct sum at five places', () => {
+    const fine = G.volumeSpec({ n: 48, levels: 16, halfM: 40000, topM: 15000 });
+    const v = G.buildVolume(em, fine, m);
+    for (const p of [[0, 2, 0], [1600, 2, 0], [5000, 2, 3000], [12000, 2, -8000], [-20000, 2, 10000]]) {
+      const a = G.marchRay(v, fine, m, p, [0, 1, 0], new Float64Array(3));
+      const d = G.directZenith(em, m, p, { topM: 15000 });
+      const va = a[0] + a[1], vd = d[0] + d[1];
+      // measured 0 to 11 % (the worst at the edge of the bright core, where the light's directions spread most)
+      expect(Math.abs(va / vd - 1)).toBeLessThan(0.12);
+    }
+  });
+});

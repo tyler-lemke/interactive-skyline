@@ -197,13 +197,14 @@ function addGround(acc, o, sa, sb, cx, cz, px, h, pz, m, gamma) {
 }
 
 /** One facade emitter's light at a voxel (its own height `ey` above the ground). */
-function addEmitter(acc, o, Ipk, ex, ey, ez, px, h, pz, m, gamma, sign = 1) {
+function addEmitter(acc, o, Ipk, upCd, ex, ey, ez, px, h, pz, m, gamma, sign = 1) {
   const dx = px - ex, dz = pz - ez;
   const s2 = dx * dx + dz * dz;
   const dh = h - ey - s2 / (2 * EFFECTIVE_RADIUS);
   const r2 = Math.max(s2 + dh * dh, 100), r = Math.sqrt(r2);
   if (h - s2 / (2 * EFFECTIVE_RADIUS) <= 0) return;
-  const I = facadeIntensity(Ipk, dh / r);
+  const c = dh / r;
+  const I = facadeIntensity(Ipk, c) + (c > 0 ? upCd * c : 0);
   const tau = slantDepth(m, ey, ey + dh, r);
   const E = (sign * I * Math.exp(-tau) * (1 + gamma * tau)) / r2;
   acc[o] += E; acc[o + 1] += (E * dx) / r; acc[o + 2] += (E * dh) / r; acc[o + 3] += (E * dz) / r;
@@ -268,7 +269,7 @@ export function buildVolume(em, spec, m, { gamma = 0, out = null } = {}) {
 
 /**
  * Add (sign 1) or remove (sign -1) facade emitters' light in the buildings channel of `vol`. `emitters`:
- * [{ position: [x, y, z] (world), intensityCd }].
+ * [{ position: [x, y, z] (world), intensityCd (the facade peak), upCd (lit faces looking up, Lambertian) }].
  */
 export function addEmittersToVolume(vol, spec, m, emitters, { gamma = 0, sign = 1 } = {}) {
   const { n, levels } = spec;
@@ -278,7 +279,7 @@ export function addEmittersToVolume(vol, spec, m, emitters, { gamma = 0, sign = 
       for (let i = 0; i < n; i++) {
         const [px, h, pz] = voxelPosition(spec, i, j, l);
         acc.fill(0);
-        for (const e of emitters) addEmitter(acc, 0, e.intensityCd, e.position[0], Math.max(e.position[1], 0), e.position[2], px, h, pz, m, gamma, sign);
+        for (const e of emitters) addEmitter(acc, 0, e.intensityCd, e.upCd || 0, e.position[0], Math.max(e.position[1], 0), e.position[2], px, h, pz, m, gamma, sign);
         const o = ((l * n + j) * n + i) * STRIDE + 8;
         for (let q = 0; q < 4; q++) vol[o + q] += acc[q];
       }
@@ -306,17 +307,69 @@ export function sampleVolume(vol, spec, x, y, z, out) {
 }
 
 // ------------------------------------------------------------------ 3. views
+/**
+ * The phase functions convolved with the light arriving at a point (tables, per aerosol g). The light is taken as a
+ * one-sided lobe about its net flux F with the flux's mean cosine gIn = |F| / E: a cosine-power lobe
+ * f ~ max(cos, 0)^n with (n + 1) / (n + 2) = gIn (n from -1, light skimming in from the horizon all around, through
+ * 0, the uniform hemisphere, upward). One-sided, because a city's light arrives from below and around, never from above: a two-sided
+ * lobe (Henyey-Greenstein) leaked light upward that the aerosol's forward peak then threw down at the viewer, 3.8 times
+ * the direct sums over the city. Each table holds, for gIn and the cosine between F and the direction toward the
+ * viewer, the lobe-averaged phase (per steradian): molecules (Rayleigh) and aerosol (Cornette-Shanks).
+ */
+const PT = { g: 17, mu: 33, th: 96, ph: 24 };
+const phaseTables = new Map();
+function lobeWeights(gIn, cosT) {
+  // a weight per incoming polar angle cosine (about F), before normalisation: cos^n on the hemisphere about F, with
+  // n from -1 (light skimming in from all around the horizon, mean cosine 0) through 0 (uniform, 0.5) upward
+  const n = (2 * Math.max(gIn, 0.01) - 1) / Math.max(1 - gIn, 1e-3);
+  return cosT > 0 ? Math.pow(cosT, n) : 0;
+}
+export function phaseTable(g) {
+  const key = g.toFixed(4);
+  if (phaseTables.has(key)) return phaseTables.get(key);
+  const ray = new Float32Array(PT.g * PT.mu), mie = new Float32Array(PT.g * PT.mu);
+  for (let a = 0; a < PT.g; a++) {
+    const gIn = Math.min(a / (PT.g - 1), 0.995);
+    // the lobe's directions and weights, in F's frame (F = z)
+    const dirs = [];
+    let wsum = 0;
+    for (let i = 0; i < PT.th; i++) {
+      const ct = 1 - (2 * (i + 0.5)) / PT.th, st = Math.sqrt(1 - ct * ct);
+      const w = lobeWeights(gIn, ct);
+      if (w <= 0) continue;
+      for (let j = 0; j < PT.ph; j++) { const p = (2 * Math.PI * (j + 0.5)) / PT.ph; dirs.push([st * Math.cos(p), st * Math.sin(p), ct, w]); wsum += w; }
+    }
+    for (let b = 0; b < PT.mu; b++) {
+      const mu = -1 + (2 * b) / (PT.mu - 1), sv = Math.sqrt(Math.max(0, 1 - mu * mu));
+      let r = 0, m = 0;
+      for (const [x, , z, w] of dirs) { const c = x * sv + z * mu; r += w * rayleighPhase(c); m += w * miePhase(c, g); }
+      ray[a * PT.mu + b] = r / wsum; mie[a * PT.mu + b] = m / wsum;
+    }
+  }
+  const t = { ray, mie };
+  phaseTables.set(key, t);
+  return t;
+}
+function lookupPhase(t, gIn, mu) {
+  const fa = Math.min(Math.max(gIn, 0), 1) * (PT.g - 1), fb = (Math.min(Math.max(mu, -1), 1) + 1) * 0.5 * (PT.mu - 1);
+  const a0 = Math.min(Math.floor(fa), PT.g - 2), b0 = Math.min(Math.floor(fb), PT.mu - 2), ta = fa - a0, tb = fb - b0;
+  const at = (arr, a, b) => arr[a * PT.mu + b];
+  const bil = (arr) => (at(arr, a0, b0) * (1 - tb) + at(arr, a0, b0 + 1) * tb) * (1 - ta) + (at(arr, a0 + 1, b0) * (1 - tb) + at(arr, a0 + 1, b0 + 1) * tb) * ta;
+  return [bil(t.ray), bil(t.mie)];
+}
+
 /** Light scattered toward -v per metre at height h from the 12 fluence numbers, per channel, into out[0..2]. */
 function inscatter(f, h, vx, vy, vz, m, out) {
   const ray = m.ray * m.rayBase * Math.exp(-h / m.rayH);
   const mie = m.mieSca * Math.exp(-h / m.mieH) + m.bgSca * Math.exp(-h / m.bgH);
+  const t = m.phase || (m.phase = phaseTable(m.g));
   for (let c = 0; c < NC; c++) {
     const o = 4 * c, E = f[o];
     if (E <= 0) { out[c] = 0; continue; }
     const Fl = Math.hypot(f[o + 1], f[o + 2], f[o + 3]);
-    const cos = Fl > 0 ? -(f[o + 1] * vx + f[o + 2] * vy + f[o + 3] * vz) / Fl : 0;
-    const iso = Math.max(E - Fl, 0) / FOUR_PI;
-    out[c] = ray * (Fl * rayleighPhase(cos) + iso) + mie * (Fl * miePhase(cos, m.g) + iso);
+    const mu = Fl > 0 ? -(f[o + 1] * vx + f[o + 2] * vy + f[o + 3] * vz) / Fl : 0;
+    const [pr, pm] = lookupPhase(t, Fl / E, mu);
+    out[c] = E * (ray * pr + mie * pm);
   }
   return out;
 }
@@ -481,3 +534,52 @@ export function fluenceAt(vol, spec, x, y, z, w = [1, 1, 1]) {
 }
 
 export const VOXEL_STRIDE = STRIDE;
+
+/**
+ * The artificial zenith luminance at `pos` by direct sums (no volume, no pyramid): every cell's light at each height
+ * of a vertical march, scattered down. The calibration's model (scripts/calibrate_skyglow.py is its NumPy twin, held
+ * to it by tests/fixtures/skyglow-twin.json) and the volume's check. Returns [street, rest] cd/m2. `tauMoment`: also
+ * return the same with each source's light weighted by its path's optical depth (the multiple-scattering term).
+ */
+export function directZenith(em, m, pos, { gamma = 0, samples = MARCH_SAMPLES, topM = 20000, tauMoment = false } = {}) {
+  const out = [0, 0], mom = [0, 0];
+  const n = em.nx * em.ny, area = em.step * em.step;
+  let tauV = 0, prevH = pos[1];
+  for (let s = 0; s < samples; s++) {
+    const a = s / samples, b = (s + 1) / samples;
+    const h0 = pos[1] + (topM - pos[1]) * a * a, h1 = pos[1] + (topM - pos[1]) * b * b;
+    const h = 0.5 * (h0 + h1), dt = h1 - h0;
+    tauV += slantDepth(m, prevH, h, h - prevH);
+    prevH = h;
+    const ray = m.ray * m.rayBase * Math.exp(-h / m.rayH);
+    const mie = m.mieSca * Math.exp(-h / m.mieH) + m.bgSca * Math.exp(-h / m.bgH);
+    const Tv = Math.exp(-tauV);
+    for (let ch = 0; ch < 2; ch++) {
+      const A = ch === 0 ? em.street.a : em.rest.a, B = ch === 0 ? em.street.b : em.rest.b;
+      let acc = 0, accT = 0;
+      for (let c = 0; c < n; c++) {
+        if (A[c] <= 0 && B[c] <= 0) continue;
+        const i = c % em.nx, j = (c - i) / em.nx;
+        const dx = pos[0] - (em.x0 + (i + 0.5) * em.step), dz = pos[2] + (em.y0 + (j + 0.5) * em.step);
+        const s2 = dx * dx + dz * dz, he = h - s2 / (2 * EFFECTIVE_RADIUS);
+        if (he <= 0) continue;
+        const r2 = s2 + he * he, r = Math.sqrt(r2), cos = he / r, psi = Math.acos(cos), p2 = psi * psi;
+        const I = area * (A[c] * cos + B[c] * p2 * p2);
+        const tau = slantDepth(m, 0, he, r);
+        const E = (I * Math.exp(-tau)) / r2;
+        // light arriving from the source's direction, scattered toward the ground (the viewer looks up: -v = down)
+        const cosS = -cos; // the light travels along +(dx, he, dz)/r; toward the viewer is (0, -1, 0)
+        const ph = ray * rayleighPhase(cosS) + mie * miePhase(cosS, m.g);
+        acc += E * ph * (1 + gamma * tau);
+        accT += E * ph * tau;
+      }
+      out[ch] += acc * Tv * dt;
+      mom[ch] += accT * Tv * dt;
+    }
+  }
+  return tauMoment ? { L: out, tauL: mom } : out;
+}
+
+/** Internals for src/sky/skyglow.js's direct sums (the toast) and the tests. */
+export const _addEmitter = addEmitter;
+export const _inscatter = inscatter;

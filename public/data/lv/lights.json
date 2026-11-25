@@ -1,0 +1,28 @@
+{
+ "note": "Plan 01, sections 7.8 and 7.12; tasks T4.5 to T4.9. The artificial light's inputs for lv: what a building's facades emit (read by src/sky/lightRegistry.js, the same numbers the building material draws, src/render/photometry.js), the special emitters, and the sky-glow calibration (written by scripts/calibrate_skyglow.py). Every number here is an input to the end-to-end calibration, not a measurement.",
+ "buildings": {
+  "windowCdM2": 60,
+  "glowCdM2PerUnit": 30,
+  "ledCdM2": 1200,
+  "ledNightDim": 0.03
+ },
+ "calibration": {
+  "k": 371,
+  "gamma": 0,
+  "ledFactor": 1,
+  "source": "placeholder until scripts/calibrate_skyglow.py runs"
+ },
+ "specials": [
+  {
+   "id": "luxor-beam",
+   "name": "Luxor Sky Beam",
+   "extra": "Luxor Sky Beam",
+   "buildingId": "w27858544",
+   "distribution": "beam",
+   "peakCd": 20000000000.0,
+   "lumens": 4410000,
+   "heightM": 15000,
+   "source": "39 xenon lamps of 7 kW, about 18 lit on a typical night; 'we estimate we're at 40 billion candlepower' (the hotel's technical manager) for all 39, so about 2e10 cd; xenon short-arc lamps about 35 lm/W (plan 01, section 7.8). Its light is drawn as scattered light by src/sky/beam.js; it is not part of the fluence volume (its scattered light is the beam itself)."
+  }
+ ]
+}

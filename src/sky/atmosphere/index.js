@@ -65,7 +65,10 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
-  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow });
+  // phase 4: the artificial light (sky glow, the Milky Way) enters the sky and the haze through one named entry point,
+  // atm.setArtificialLight; until it is set, the interim city glow of decision 19 stands
+  const artificial = { sky: null, haze: null };
+  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode, artificial }, { n: profile.froxels || 32, terrainShadow });
   const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
   grey.needsUpdate = true;
   // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader
@@ -127,6 +130,14 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     invalidate() { tablesDirty = true; warmedUp = true; cubeKey = ''; for (const fn of listeners) fn('invalidate'); },
     /** The sky's uniforms (src/sky/atmosphere/skyNode.js). */
     sky: S,
+    /**
+     * phase 4: the artificial light's one entry point. `sky({ dir, trueDir, T, viewZenithCos })` returns the pre-exposed
+     * rgb added to the sky toward `dir` (the dome and the sky cube), `haze({ view, dist })` the pre-exposed rgb the haze
+     * adds in front of a surface `dist` metres away. Setting either turns the interim city glow off. Set before the
+     * first frame (the nodes are read when the sky's and the scene's shaders are built).
+     */
+    setArtificialLight({ sky = null, haze = null } = {}) { artificial.sky = sky; artificial.haze = haze; },
+    get artificial() { return artificial; },
     /** Aerial perspective (src/sky/atmosphere/froxels.js): its fog node goes on the scene. */
     froxels,
     /** The key light node's uniforms (src/sky/atmosphere/lightNode.js); the look sets `dir` and `on`. */
@@ -192,7 +203,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       // the interim city glow (phase 4 replaces it): the zenith's luminance near the city, pre-exposed
       // (times the camera's nearness to the city in prepareSky, which knows the camera that draws: a moving frame used
       // the previous pose's nearness when it was applied here)
-      glowBase = (CITY_GLOW_ZENITH[cityId] ?? CITY_GLOW_ZENITH.lv) * (state.lights.street || 0) * (state.lights.cityFactor ?? 1) * exposure;
+      glowBase = artificial.sky || artificial.haze ? 0 : (CITY_GLOW_ZENITH[cityId] ?? CITY_GLOW_ZENITH.lv) * (state.lights.street || 0) * (state.lights.cityFactor ?? 1) * exposure; // phase 4: off once the sky glow is in
       // the ecliptic's pole, for the zodiacal light (T3.7)
       if (celestial && celestial.eqjToScene) S.eclipticPole.value.copy(ECLIPTIC_POLE_EQJ).applyMatrix3(celestial.eqjToScene).normalize();
       // planets: point sources above the atmosphere

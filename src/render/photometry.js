@@ -34,8 +34,19 @@ export const PHOTOMETRY = {
   glowCdM2PerUnit: 30,
   ledCdM2: 1200,
   ledNightDim: 0.03,
-  streetCdM2: 2.2, // at the legacy near-grid street glow of 0.26
+  streetCdM2: 2.2, // at the legacy near-grid street glow of 0.26 (the classic renderer and the parity specs; phase 4's
+  // ground emits from the night-lights grid, src/sky/nightlightsGpu.js)
   streetLegacyNear: 0.26,
+  /**
+   * Phase 4: the prior's city terms from the data (src/sky/nightSky.js cityTerms) replace the interim cityLux and
+   * cityEmissionLux above. `luxPerGle`: lux of the city's light on itself per lm/m2 of the grid's emission-weighted mean
+   * upward emission (street lamps and the rest, each at its switch-on and the hour's curve); `emissionLuxPerLm`: the
+   * prior's share of the registry's building light (lux per lm of all tall buildings' facades, at the windows' switch-on).
+   * Both are scales of the look, fitted once so that Las Vegas' reference night keeps the prior it had (1 lux each at
+   * full switch-on, the phase 2 to 3 values); Salt Lake City and every edit, slider position and hour then follow
+   * their own data. See plan 01, phase 4's outcome.
+   */
+  cityPrior: { luxPerGle: 1 / (3.048 + 13.006 * 1.35), emissionLuxPerLm: 1 / 1.89e8 },
 };
 
 const DEG = Math.PI / 180;
