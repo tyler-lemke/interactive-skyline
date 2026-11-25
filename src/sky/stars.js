@@ -163,6 +163,7 @@ export function createStars({ atm, skyglow }) {
     get mesh() { return mesh; },
     get catalogue() { return catalogue; },
     get loaded() { return !!catalogue; },
+    get loading() { return loading; },
     /** Fetch stars.bin once (the first night frame); adds the mesh to `scene`. */
     load(scene, url = '/data/sky/stars.bin') {
       if (!loading) loading = fetch(url).then((r) => r.arrayBuffer()).then((buf) => {

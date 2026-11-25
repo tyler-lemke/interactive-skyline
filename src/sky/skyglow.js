@@ -201,7 +201,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     st.skyTable = res.sky;
     if (res.volume) cache.clear(); // tables made with the old volume are void
     const entry = { sky: res.sky, skyHalf: halves(res.sky), hazeHalf: halves(res.haze), camera: res.camera, zenith: res.zenith, version: res.volumeVersion };
-    const key = latticeKey(res.camera);
+    const key = res.camera.join(','); // the lattice point it was asked for (prepare's key)
     cache.set(key, entry);
     if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
     st.stats.tables++;
@@ -219,7 +219,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     haze.needsUpdate = true;
     st.camera = entry.camera;
     st.zenith = entry.zenith;
-    st.shown = latticeKey(entry.camera);
+    st.shown = entry.camera.join(',');
   }
   /**
    * The camera's place on a lattice (a quarter of the volume's cell there, at least MIN_MOVE_M): tables are made for
@@ -231,7 +231,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     const q = (v) => Math.round(v / step) * step;
     return [q(p[0]), Math.max(1, Math.round(p[1] / Math.max(step / 4, 25)) * Math.max(step / 4, 25)), q(p[2])];
   }
-  function latticeKey(p) { const l = latticePoint(p); return `${l[0]},${l[1]},${l[2]}`; }
+
   function flushWaiters() { if (!st.pending) st.waiters.splice(0).forEach((fn) => fn()); }
 
   const weightsArr = [0, 0, 0];
@@ -282,7 +282,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       if (!st.started || !lastSetup) return;
       const p = camera.getWorldPosition ? camera.getWorldPosition(tmpV) : camera;
       const cam = latticePoint([p.x, Math.max(p.y, 1), p.z]);
-      const key = `${cam[0]},${cam[1]},${cam[2]}`;
+      const key = cam.join(',');
       if (key === st.wanted) return;
       st.wanted = key; st.wantedPoint = cam;
       const hit = cache.get(key);

@@ -36,6 +36,8 @@ export function createMilkyWay({ sky }) {
   const mw = {
     uniforms: U,
     get loaded() { return loadedSize; },
+    /** The load in flight or done (null before it starts). */
+    get loading() { return loading; },
     /** The faint sky toward the true (unrefracted) direction `trueDir`, through transmittance `T`, pre-exposed. */
     node({ trueDir, T }) {
       // skipped (one branch on a uniform) until the texture is in and the night is dark enough to show it

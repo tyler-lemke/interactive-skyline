@@ -84,9 +84,12 @@ export function createNightSky(app) {
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
     if (night && !stars.loaded) stars.load(scene).then((ok) => { if (ok) invalidate(); });
-    // twinkle (T4.10): only while the loop already draws every frame; its clock stands still otherwise
-    const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes;
-    if (loop.tier === 'continuous' && twinkleOk) st.lastTwinkleS = performance.now() / 1000;
+    // twinkle (T4.10): only while the loop already draws every frame and the clock plays at up to 10 times real speed;
+    // its time is the simulation's, so an instant always shows the same stars (a capture, a seek back) and a paused
+    // clock holds them still
+    const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes
+      && loop.tier === 'continuous' && app.clock.playing && Math.abs(app.clock.rate) <= 10;
+    st.lastTwinkleS = (t / 1000) % 86400;
     const look = app.look ? app.look.current : null;
     stars.update({ eqjToScene: st.eqj, adaptationCdM2: look ? luminanceFromEv100(look.priorEv) : 0.001, naturalZenithCdM2: NATURAL_ZENITH_CDM2,
       on: night ? 1 : 0, twinkle: twinkleOk ? 1 : 0, timeS: st.lastTwinkleS });
@@ -374,6 +377,9 @@ export function createNightSky(app) {
           invalidate();
           while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
           await skyglow.settled();
+          // the stars and the faint sky load when the night first needs them: in before the drive calls itself settled
+          if (stars.loading) await stars.loading;
+          if (milky.loading) await milky.loading;
         },
         stats: () => skyglow.stats,
       };
