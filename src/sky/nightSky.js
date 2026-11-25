@@ -72,9 +72,8 @@ export function createNightSky(app) {
   const st = { hourKey: NaN, hour: 0, eqjKey: NaN, eqj: null, readout: null, readoutKey: '', bgKey: '', bgGrid: null, lastTwinkleS: 0, twinkleBase: 0 };
 
   // ---------------------------------------------------------------- per frame (step 45: after the look's lights)
-  function frame() {
-    const s = env.state;
-    if (!s) return;
+  /** The channel weights (street lamps, the rest, the buildings) of a state: cityFactor x switch-on x the hour's curve. */
+  function weightsOf(s) {
     const t = s.timeMs;
     if (Math.floor(t / 60000) !== st.hourKey) {
       st.hourKey = Math.floor(t / 60000);
@@ -82,7 +81,13 @@ export function createNightSky(app) {
       st.hour = p.hour + p.minute / 60;
     }
     const cf = s.lights.cityFactor ?? 1;
-    const w = [cf * s.lights.street, cf * s.lights.street * restHourCurve(st.hour), cf * s.lights.windows];
+    return [cf * s.lights.street, cf * s.lights.street * restHourCurve(st.hour), cf * s.lights.windows];
+  }
+  function frame() {
+    const s = env.state;
+    if (!s) return;
+    const t = s.timeMs;
+    const w = weightsOf(s);
     skyglow.setWeights(w[0], w[1], w[2]);
     ground.weights.value.set(w[0], w[1]);
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
@@ -242,7 +247,8 @@ export function createNightSky(app) {
     const s = env.state;
     if (!city.terms || !s) return null;
     const cf = s.lights.cityFactor ?? 1;
-    const w = skyglow.weights;
+    // from the state itself: the look asks at frame step 44, before frame() (45) has put this frame's weights on the glow
+    const w = weightsOf(s);
     const T = city.terms, A = city.anchor, P = PHOTOMETRY.cityPrior;
     const ground = T.streetGle * w[0] + T.restGle * w[1];
     const groundRef = A.streetGle + A.restGle * restHourCurve(22);

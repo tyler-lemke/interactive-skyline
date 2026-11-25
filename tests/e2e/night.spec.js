@@ -179,9 +179,10 @@ test.describe('the ground and the registry (T4.4, T4.5)', () => {
       }
       const w = n.skyglow.weights.slice(); // (the weights while the lights are on)
       const on = await s.pipeline.probeMany(pts);
-      s.env.setCityFactor(0); s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      // the ground's own emission alone: its uniform off, everything else (the haze's glow in front of it) as it was
+      n.ground.on.value = 0; s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
       const off = await s.pipeline.probeMany(pts);
-      s.env.setCityFactor(1);
+      n.ground.on.value = 1;
       // group by the grid's 500 m cell; compare the cell's mean emission with upwardLuminance at its centre
       const cells = new Map();
       hits.forEach((p, i) => {
