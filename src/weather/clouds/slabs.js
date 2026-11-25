@@ -1,0 +1,195 @@
+// The High cloud renderer, slabs (plan 01, section 7.9; task T6.3): each layer is the slab between its two shells,
+// marched in at most eight steps through the 2D field with its vertical profile, so cumulus have lit tops, dark bases
+// and parallax, and a deck seen from above shows relief and its own shadow, with no 3D texture.
+//
+// Drawn like the shells (shells.js): a mesh on the near shell (the base seen from below, the top from above) in the
+// scene pass, transparent, after the opaque world; the depth test against the entry point lets the city and the
+// mountains hide it. Full resolution, not the half resolution with depth-aware upsampling that section 7.9 planned
+// (the orchestrator's decision C7): drawn this way the edges against towers are the scene pass's own, MSAA included,
+// and there is nothing to upsample, so nothing crawls; it fits High's budget on the reference M4 (measured, see the
+// plan's phase 6 outcome).
+//
+// The light at each step: the Sun (and Moon) through the atmosphere at the layer and through the layers above (the
+// cloud shadow map, at the entry point), and through this layer above the step: its optical depth toward the light,
+// from the local top of the column found at a point half-way toward the light (one more coverage sample: the
+// "2D sun-optical-depth" of section 7.9, without a map of its own), scattered once with the two-lobe phase
+// function and many times as the two-stream diffuse field at that depth;
+// the sky's light from above and the ground's and the city's from below, mixed by height in the layer. Each step
+// integrates its segment's overlap with the column's occupied height range (no terraces between the slices); the
+// density in the core is the profile's mean (0.85 of its peak).
+import { BufferGeometry, Mesh, DoubleSide } from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  Fn, float, vec3, vec4, dot, normalize, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, log2, clamp, pow, mix,
+  Loop, int, cameraProjectionMatrix, screenSize,
+} from 'three/tsl';
+import { exposure } from '../../render/materials/shared.js';
+import { smoothstep } from 'three/tsl';
+const smoothstepC = (x, a, b) => smoothstep(a, b, x);
+import { shellPosition, polarGrid } from './shells.js';
+import { MAP_SIZE } from '../cloudField.js';
+import { EFFECTIVE_RADIUS } from '../../core/earth.js';
+
+export const SLAB_STEPS = 8;
+/** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
+export const SLAB_STEP_M = 400, SLAB_MAX_STEPS = 32;
+/** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
+export const SLAB_MAX_PATH_M = 60000;
+
+/** The two crossings (near, far) of a view ray (camera-relative, unit `dir`) with the sphere at height `hs` above sea
+ * level, and whether it meets it; stable for a camera near the sphere. */
+export function sphereRoots(U, dir, hs) {
+  const rc = U.seaR.add(U.camAlt);
+  const up = normalize(U.centreRel.negate());
+  const b = rc.mul(dot(dir, up));
+  const Rs = U.seaR.add(hs);
+  const k = Rs.sub(rc).mul(Rs.add(rc)); // t^2 + 2 b t - k = 0
+  const disc = b.mul(b).add(k);
+  const sq = sqrt(max(disc, 0));
+  const q = select(b.greaterThanEqual(0), b.add(sq), b.sub(sq)).negate();
+  const t1 = q, t2 = k.negate().div(select(abs(q).lessThan(1e-6), float(1e-6), q));
+  return { near: min(t1, t2), far: max(t1, t2), hit: disc.greaterThanEqual(0) };
+}
+
+export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
+  const { U } = cn;
+  const L = U.active;
+  const { A, luts } = atm;
+  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, fog: false });
+  material.name = 'cloud slabs';
+  material.positionNode = shellPosition(U, L);
+  const shaded = Fn(() => {
+    const dir = normalize(positionWorld.sub(cameraPosition));
+    const below = U.camAlt.lessThan(L.base);
+    const base = sphereRoots(U, dir, L.base), top = sphereRoots(U, dir, L.top);
+    // from below: in through the base (its far crossing), out through the top; from above: in through the top, out
+    // through the base where the ray meets it, else back out through the top
+    const tIn = select(below, base.far, top.near);
+    const meetsBase = base.hit.and(base.near.greaterThan(0));
+    const tOut = select(below, top.far, select(meetsBase, base.near, top.far));
+    const valid = tIn.greaterThan(0).and(tOut.greaterThan(tIn));
+    const len = min(tOut.sub(tIn), SLAB_MAX_PATH_M);
+    // eight steps through a slab seen steeply; along a grazing ray one per 400 m (or per pixel footprint far away)
+    const pixelAt = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+    const stepM = max(float(SLAB_STEP_M), tIn.mul(pixelAt).mul(4));
+    const n = clamp(len.div(stepM).ceil(), steps, SLAB_MAX_STEPS);
+    const dt = len.div(n);
+    const H = L.top.sub(L.base);
+    // the map's level of detail for this distance: a pixel's footprint over a texel
+    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+    const lod = clamp(log2(max(tIn.mul(pixel).div(L.tile.div(MAP_SIZE)), 1e-6)), 0, 8);
+    // the light at the entry: through the atmosphere at the layer, and through the layers above
+    const Qin = dir.mul(max(tIn, 0)).sub(U.centreRel);
+    const upIn = normalize(Qin);
+    const lightAt = (toa, ldir) => {
+      const mu = dot(upIn, ldir);
+      return vec3(toa).mul(texture(luts.transmittance.texture, A.transmittanceUv(L.rKm, mu)).level(0).rgb.mul(A.sunVisibility(L.rKm, mu)));
+    };
+    const shadowUp = shadow ? shadow.transmittanceMasked(Qin.sub(vec3(0, shadow.uniforms.groundR, 0)), L.above) : float(1);
+    const Esun = lightAt(U.sunToa, U.sunDir).mul(shadowUp), Emoon = lightAt(U.moonToa, U.moonDir);
+    const muS = dot(upIn, U.sunDir), muM = dot(upIn, U.moonDir);
+    const nuS = dot(dir, U.sunDir), nuM = dot(dir, U.moonDir);
+    const cityBelow = city ? city(Qin) : vec3(0);
+    const fromBelow = vec3(L.upIn).add(cityBelow).div(Math.PI);
+    const fromAbove = vec3(L.diffuseIn).div(Math.PI);
+    // the top of the column (as a height fraction) where the coverage is c
+    const topOf = (c) => select(L.kind.lessThan(0.5), pow(max(c, 1e-4), 0.65), select(L.kind.lessThan(1.5), pow(max(c, 1e-4), 0.8).mul(0.5).add(0.5), float(1)));
+    const bottomOf = (c) => select(L.kind.lessThan(0.5), float(0), select(L.kind.lessThan(1.5), float(0.5).sub(pow(max(c, 1e-4), 0.8).mul(0.5)), float(0)));
+    // optical depth toward a light from a point at height fraction f, with coverage c there and cs half-way toward it
+    const toLight = (f, c, cs, mu) => {
+      const up = mu.greaterThanEqual(0);
+      // through its own column above it, or through the neighbour's toward the light where that stands taller (the
+      // relief and self-shadow of section 7.9)
+      const t = select(up, max(max(topOf(c), select(cs.greaterThan(0), topOf(cs), float(0))).sub(f), 0), max(f.sub(min(bottomOf(c), select(cs.greaterThan(0), bottomOf(cs), float(1)))), 0));
+      return t.mul(H).mul(L.sigma).mul(0.8).div(max(abs(mu), 0.05));
+    };
+    // the light scattered toward the camera at a point with optical depth tau toward a light of irradiance E: once,
+    // with the two-lobe phase function, and many times as the two-stream field (light.js): the diffuse radiance a
+    // conservative layer holds at that depth, E |mu| T(tau) / pi, so a thick cloud's lit top is about as bright as
+    // its albedo says and its base as its transmission says
+    const scatter = (E, tau, nu, mu) => {
+      const am = max(abs(mu), 0.05);
+      return E.mul(cn.phase(nu).mul(exp(tau.negate())).add(am.mul(cn.totalT(tau, am)).div(Math.PI)));
+    };
+    const Lacc = vec3(0).toVar(), T = float(1).toVar();
+    // the column at each step boundary (shared by the two steps that meet there): height fraction of the ray, coverage,
+    // and the occupied range [lo, hi]; between two boundaries all four are taken as linear, and the share of the step
+    // where the ray is inside the range is solved exactly, so neighbouring steps meet with no gap and no terrace
+    const fAt = (tt) => dir.mul(tt).sub(U.centreRel).length().sub(U.seaR).sub(L.base).div(H);
+    const xzAt = (tt) => dir.mul(tt).sub(U.centreRel).xz;
+    const c0v = cn.coverage(L, xzAt(tIn), lod).toVar();
+    const f0v = fAt(tIn).toVar();
+    // the interval of s in [0, 1] where a + (b - a) s <= 0
+    const below0 = (a, b) => {
+      const r = a.div(a.sub(b).add(select(abs(a.sub(b)).lessThan(1e-6), float(1e-6), float(0))));
+      const lo = select(a.lessThanEqual(0), float(0), select(b.lessThanEqual(0), clamp(r, 0, 1), float(1)));
+      const hi = select(a.lessThanEqual(0), select(b.lessThanEqual(0), float(1), clamp(r, 0, 1)), float(1));
+      return { lo, hi };
+    };
+    Loop({ start: int(0), end: int(n) }, ({ i }) => {
+      const t1 = tIn.add(float(i).add(1).mul(dt));
+      const c1 = cn.coverage(L, xzAt(t1), lod);
+      const f1 = fAt(t1);
+      const c0 = c0v, f0 = f0v;
+      const hi0 = select(c0.greaterThan(0), topOf(c0), float(0)), hi1 = select(c1.greaterThan(0), topOf(c1), float(0));
+      const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
+      // inside: f - hi <= 0 and lo - f <= 0
+      const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
+      const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
+      const share = max(sOut.sub(sIn), 0);
+      const sMid = sIn.add(sOut).mul(0.5);
+      const c = mix(c0, c1, sMid);
+      const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
+      const sigma = core.mul(share).mul(L.sigma).mul(0.85);
+      // light it where the ray enters cloud within the step
+      const tEnter = tIn.add(float(i).add(sIn).mul(dt));
+      const fm = clamp(mix(f0, f1, sIn), 0, 1);
+      const Q = dir.mul(tEnter).sub(U.centreRel);
+      const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
+      const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
+      const cIn = mix(c0, c1, sIn);
+      const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
+        .add(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM))
+        .add(mix(fromBelow, fromAbove, fm).mul(0.6));
+      const a = float(1).sub(exp(sigma.mul(dt).negate()));
+      Lacc.addAssign(J.mul(T).mul(a));
+      T.mulAssign(float(1).sub(a));
+      c0v.assign(c1); f0v.assign(f1);
+    });
+    const alpha = select(valid, float(1).sub(T), float(0)).mul(U.fade);
+    const color = Lacc.div(max(float(1).sub(T), 1e-3)).mul(exposure);
+    const ap = atm.froxels.aerialPerspective(positionWorld);
+    return vec4(color.mul(ap.a).add(ap.rgb), alpha);
+  })();
+  material.colorNode = shaded.rgb;
+  material.opacityNode = shaded.a;
+  const geometry = polarGrid();
+  const meshes = [0, 1, 2, 3].map((i) => {
+    const m = new Mesh(geometry, material);
+    m.name = `cloud slab ${i}`;
+    m.frustumCulled = false;
+    m.matrixAutoUpdate = false;
+    m.renderOrder = 10 + (3 - i);
+    m.visible = false;
+    m.userData.cloudLayer = null;
+    m.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(m.position); m.updateMatrix(); m.updateMatrixWorld(true); };
+    return m;
+  });
+  return {
+    material, meshes, kind: 'slabs',
+    /** The near shell's radius for each layer (base from below, top from above), which mesh shows, the order. */
+    update(states, camAltM) {
+      meshes.forEach((m, i) => {
+        const s = states[i];
+        m.userData.cloudLayer = s;
+        const inside = !!s && camAltM > s.base && camAltM < s.top;
+        m.visible = !!(s && s.on && !inside);
+        if (!s) return;
+        s.shellR = EFFECTIVE_RADIUS + (camAltM < s.base ? s.base : s.top);
+        m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
+      });
+    },
+    dispose() { geometry.dispose(); material.dispose(); },
+  };
+}
+void BufferGeometry;

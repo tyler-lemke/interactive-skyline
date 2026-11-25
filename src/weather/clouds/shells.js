@@ -166,7 +166,7 @@ export function createShells(cn, atm, { shadow, city }) {
     return m;
   });
   return {
-    material, meshes,
+    material, meshes, kind: 'shells',
     /** Show each mesh for its layer state (null: hidden). The camera inside a layer hides it (the fog draws it). */
     update(states, camAltM) {
       meshes.forEach((m, i) => {

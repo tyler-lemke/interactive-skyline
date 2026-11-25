@@ -16,6 +16,7 @@ import { createCloudField, createAdvection, weatherMaps, MAP_SIZE, DEFAULT_CLOUD
 import { createCloudNodes, layerState, fillLayerState, mapTexture } from './nodes.js';
 import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
+import { createSlabs } from './slabs.js';
 import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
@@ -66,7 +67,6 @@ export function createCloudSystem(app) {
       field = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
       build(app.quality ? app.quality.level : 'high');
-      attach();
       env.setCloudQuery((pos) => {
         if (!field || fade <= 0) return null;
         const d = field.densityAt(pos) * fade;
@@ -78,11 +78,36 @@ export function createCloudSystem(app) {
     return ready;
   }
 
+  /** The renderer for a quality level: Low shells, High slabs (Ultra: slabs until the volumetric renderer, T6.4). */
+  const kindFor = (level) => (level === 'low' ? 'shells' : 'slabs');
+  const renderers = {};
+  function rendererFor(kind) {
+    if (!renderers[kind]) {
+      const o = { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) };
+      renderers[kind] = kind === 'shells' ? createShells(cn, atm, o) : createSlabs(cn, atm, o);
+      for (const m of renderers[kind].meshes) scene.add(m);
+    }
+    return renderers[kind];
+  }
   function build(level) {
     shadow = createCloudShadowMap(cn, { level });
-    shells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
-    stats.renderer = 'shells';
+    shells = rendererFor(kindFor(level));
+    stats.renderer = shells.kind;
+    attached = true;
   }
+  /** A new quality level: the other renderer, compiled as the first one was (the old one draws until then). */
+  function setLevel(level) {
+    if (!shadow) return;
+    shadow.setLevel(level);
+    const next = rendererFor(kindFor(level));
+    if (next === shells) return;
+    for (const m of shells.meshes) m.visible = false;
+    shells = next;
+    stats.renderer = next.kind;
+    stats.compiled = false;
+    app.invalidate();
+  }
+  if (app.quality) app.quality.on('change', (q) => setLevel(q.level));
 
   /**
    * Compile without blocking (the technique of src/render/warmup.js): for one ordinary frame, the renderer is asked for
@@ -114,12 +139,6 @@ export function createCloudSystem(app) {
     });
   }
   pipeline.around.push((on) => { if (!on) unhookCompile(); });
-
-  function attach() {
-    if (attached) return;
-    attached = true;
-    for (const m of shells.meshes) scene.add(m);
-  }
 
   /** The weather's clouds as a key (layers, seed). */
   const keyOf = (w) => `${seed}|${(w.clouds || []).map((c) => `${c.genus}:${c.baseM.toFixed(0)}:${c.topM.toFixed(0)}:${c.cover.toFixed(3)}`).join(',')}`;
