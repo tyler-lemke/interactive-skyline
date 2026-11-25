@@ -1461,6 +1461,8 @@ The far terrain shadow is never drawn inside a frame. It runs in bands of 24 mil
 - the full march took 20 to 27 s to compile there;
 - a `compileAsync` pre-compile kept the renderer in its precompilation state across frames, and every frame came out empty.
 
+A third problem showed only there: frames seconds apart made every frame of a scrub look like a seek, so both cascades were redrawn on 39 of 40 frames. Motion is now a change on consecutive frames, and the software scrub redraws each cascade on 14 of 40. `shadows.spec.js` on SwiftShader: 13 passed and the scrub test failed (37.6 min, load 19 to 45); after the fix, the scrub test passed alone.
+
 Las Vegas at 1280 × 800, 25 November, load 13 to 19, timed with a readback: a still frame takes 2.2 to 4.0 s against 2.2 to 4.5 s for the base, and a frame of a time-of-day scrub (shadow passes) about 1.3 to 1.4 times the base's (7 to 28 s against 12.5 to 22 s; very noisy).
 
 **Drive.**
