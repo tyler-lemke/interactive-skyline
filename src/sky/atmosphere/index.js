@@ -211,11 +211,12 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
         built[0] = built[1] = null;
         for (const fn of listeners) fn('tables');
       }
-      if (camera && (!atm.mainCamera || camera === atm.mainCamera)) { prepareSky(camera); prepareCube(camera); }
+      // the sky follows whichever camera draws: the map's (its view tiles move that same camera), Drive's own
+      // (pipeline.setCamera), a test's
+      if (camera) { prepareSky(camera); prepareCube(camera); }
       if (camera) prepareFroxels(camera);
     },
-    /** The camera the sky-view tables follow (the view tiles and probes draw with others and reuse its tables). */
-    mainCamera: null,
+
     /** What each sky-view table was last built for ({ muS, rc, weight }; tests and tools). */
     get builtSky() { return built.map((b) => (b ? { ...b } : null)); },
     /** Whether a table rebuild is waiting (loop.settle-style checks). */

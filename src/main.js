@@ -53,7 +53,6 @@ app.draw = () => pipeline.render();
 // when what they depend on changed; its CPU reference is built here, while the city downloads.
 if (!pipeline.legacy) {
   const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId, terrainShadow: app.env.nodes.terrainShadow });
-  atmosphere.mainCamera = camera;
   pipeline.prepare.push((cam) => atmosphere.prepare(cam));
   // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
   let fed;

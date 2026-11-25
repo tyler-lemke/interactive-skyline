@@ -41,6 +41,11 @@ export function createSky() {
   const sky = {
     physical: true,
     sun: null, probe: null, scene: null, invalidate: null, renderer: null,
+    /**
+     * The classic sky's dome is gone (the atmosphere draws the sky behind everything); Drive (src/drive/index.js)
+     * saves and restores the dome's position around a drive, so a stand-in that is never drawn keeps that member.
+     */
+    dome: new THREE.Object3D(),
     mode: 'pinned', state: null, imagery: true, terrain: [], current: null, paintedTint: NaN,
     /** What the classic interface carried (src/render/look.js reads the street glow and the classic intensities). */
     classic: { sunPower: CLASSIC.day.sunPower, street: [0, 0], imagery: true, keyBody: 'sun', keyWeight: 1, pinned: true, night: 0 },
