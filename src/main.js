@@ -102,6 +102,9 @@ app.views.set(city.views[0].id);
 app.applySettings();
 applyTimeParams(app);
 // the WebGL2 backend links the first frame's programs in parallel, under the loading cover (src/render/warmup.js)
+// phase 3: the Moon's map (130 kB, downloaded beside the city) is in place before the first frame, so its arrival never
+// asks for a frame later
+if (app.atmosphere) await app.atmosphere.loadMoonMap();
 await warmUp(app);
 if (app.atmosphere) app.atmosphere.invalidate(); // phase 3: the warm-up frame skipped the table passes it linked
 document.getElementById('loading').classList.add('done');

@@ -45,7 +45,8 @@ test.describe('T3.3: the sky', () => {
     const summary = {};
     for (const sunAlt of [60, 30, 10, 2, -3, -9]) {
       // at the reference night's new Moon: Bruneton's tables have no moonlight in them
-      await page.evaluate((alt) => window.__skyline.env.freeze({ time: Date.UTC(2026, 2, 19, 5), sunAzAlt: [180, alt] }), sunAlt);
+      // and the city's lights off: no city glow (T3.7's natural sky stays, a few per cent at -9 degrees)
+      await page.evaluate((alt) => window.__skyline.env.freeze({ time: Date.UTC(2026, 2, 19, 5), sunAzAlt: [180, alt], lights: 0 }), sunAlt);
       // a wide view toward the Sun's azimuth, from the horizon band up
       await aim(page, { pos: [0, groundY + ALTITUDE_M, 0], dir: dirOf(150, 40), fov: 100 });
       await frames(page, 2);
@@ -158,7 +159,12 @@ test.describe('T3.3: the sky', () => {
       // the pixel Venus falls in, and the sky a degree away
       const px = (q) => Math.round(((q + 1) / 2) * 1280 - 0.5) / 1280 * 2 - 1 + 1 / 1280;
       const py = (q) => Math.round(((q + 1) / 2) * 800 - 0.5) / 800 * 2 - 1 + 1 / 800;
-      const [on, off] = await s.pipeline.probeMany([[px(v.x), py(v.y)], [px(v.x) + 0.08, py(v.y)]]);
+      // a point source about a pixel wide peaks lower when it falls between pixels: the brightest of the 3 x 3 around it
+      const pts = [];
+      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) pts.push([px(v.x) + (2 * dx) / 1280, py(v.y) + (2 * dy) / 800]);
+      const p = await s.pipeline.probeMany([...pts, [px(v.x) + 0.08, py(v.y)]]);
+      const off = p.pop();
+      const on = p.reduce((a, b) => (b.luminanceCdM2 > a.luminanceCdM2 ? b : a));
       return { on: on.luminanceCdM2, off: off.luminanceCdM2 };
     });
     test.info().annotations.push({ type: 'Venus against the twilight sky (cd/m2)', description: JSON.stringify(r) });

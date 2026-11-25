@@ -29,7 +29,8 @@ test.describe('T3.8: section 8.2 in the app', () => {
     const rows = [];
     const s = ref.sources.supplement;
     for (const [i, alt] of s.sunAltitudeDeg.entries()) {
-      const r = await freezeAndRead(page, { sunAzAlt: [270, alt] });
+      // at the reference night's new Moon: the table is a moonless sky
+      const r = await freezeAndRead(page, { time: Date.UTC(2026, 2, 19, 5), sunAzAlt: [270, alt] });
       const err = Math.log10(r.horizontalLux / s.lux[i]);
       rows.push({ alt, lux: r.horizontalLux, table: s.lux[i], err });
     }
