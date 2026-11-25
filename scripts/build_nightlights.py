@@ -3,6 +3,11 @@
 # dependencies = ["numpy", "h5py", "pyproj", "requests"]
 # ///
 """Usage: build_nightlights.py <city> [--raw DIR ...] [--years 2023,2024,2025]
+       build_nightlights.py <city> --stand-in
+
+--stand-in (phase 4): no VNP46A4 tiles are available here (they need an Earthdata token). Writes a labelled model of
+the satellite's view, in the same files and layout, from the street-lamp cells and the buildings
+(scripts/lib/nightlights_standin.py), with `source: "stand-in"` in nightlights.json. The real run replaces it.
 
 The satellite's view of the city at night (plan 01, section 6.2, "build_nightlights.py in detail"; T4.4).
 
@@ -321,12 +326,67 @@ def build(city, raw_dirs, years=None, write=True, cities_path=None):
     return result, planes, meta
 
 
+def build_standin(city, write=True, cities_path=None):
+    """The labelled stand-in (scripts/lib/nightlights_standin.py), written like the real product."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from lib import nightlights_standin as S
+    cities_path = cities_path or ROOT / "data" / "cities.json"
+    cities = json.loads(cities_path.read_text())
+    cfg = cities[city]
+    proj = json.loads((ROOT / "public" / "data" / city / "terrain.json").read_text())["projection"]
+    grids = {k: grid_of(cfg["nightlights"][k]) for k in ("metro", "region")}
+    pub = ROOT / "public" / "data" / city
+    r, ratio, details = S.build_standin(pub, grids["metro"])
+    rr, rratio = S.to_region(r, ratio, grids["metro"], grids["region"])
+    planes = {"metro": (r, ratio), "region": (rr, rratio)}
+    meta_grids = {}
+    for k, g in grids.items():
+        rad, rat = planes[k]
+        v = encode_radiance(rad)
+        q = np.clip(np.round(np.where(rad >= RATIO_FLOOR, np.clip(rat, 0, 4), 1.0) * RATIO_SCALE), 0, 255).astype(np.uint8)
+        meta_grids[k] = {"file": f"nightlights-{k}.bin", "x0": g["x0"], "y0": g["y0"], "z0": -g["y0"], "step": g["cell"],
+                         "nx": g["nx"], "ny": g["ny"],
+                         "planes": [{"name": "radiance", "type": "uint16", "offset": 0, "decode": "R = (v / 256)^2"},
+                                    {"name": "offNadirRatio", "type": "uint8", "offset": 2 * g["nx"] * g["ny"], "decode": f"ratio = v / {RATIO_SCALE}"}],
+                         "maxRadiance": float(rad.max()), "sumRadiance": float(rad.sum())}
+        if write:
+            with open(pub / f"nightlights-{k}.bin", "wb") as f:
+                f.write(v.tobytes())
+                f.write(q.tobytes())
+    meta = S.standin_meta(city, proj, meta_grids, details)
+    meta["built"] = date.today().isoformat()
+    if write:
+        (pub / "nightlights.json").write_text(json.dumps(meta, indent=1))
+        out_der = ROOT / "data" / "derived" / city
+        out_der.mkdir(parents=True, exist_ok=True)
+        g = grids["metro"]
+        np.save(out_der / "nightlights.npy", r.astype(np.float32))
+        (out_der / "nightlights.json").write_text(json.dumps({
+            "product": "stand-in for VNP46A4", "source": "stand-in", "standInNote": S.STANDIN_NOTE, "year": [],
+            "units": "nW cm-2 sr-1", "x0": g["x0"], "y0": g["y0"], "cell": g["cell"], "nx": g["nx"], "ny": g["ny"],
+            "frame": f"local metres, {proj}; rows south to north, columns west to east; x0, y0 the south-west corner",
+            "overpassLocal": "01:30", "band": "VIIRS Day/Night Band, 0.5-0.9 um (modelled)"}, indent=1))
+        # cities.json is left as it is: the real run adds its product block there (rewriting the file); the runtime
+        # reads nightlights.json, whose `source` says "stand-in"
+    return planes, meta
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("city")
     ap.add_argument("--raw", action="append", default=[], type=Path, help="another directory holding VNP46A4 tiles (read only)")
     ap.add_argument("--years", help="comma-separated years instead of the three most recent on LAADS")
+    ap.add_argument("--stand-in", action="store_true", help="write the labelled stand-in (no tiles needed)")
     a = ap.parse_args()
+    if a.stand_in:
+        planes, meta = build_standin(a.city)
+        r = planes["metro"][0]
+        print(f"{a.city}: STAND-IN, total {meta['standIn']['totalLm']:.3g} lm, street {meta['standIn']['streetLm']:.3g} lm; max {r.max():.0f} nW cm-2 sr-1")
+        g = meta["grids"]["metro"]
+        for i in np.argsort(r.ravel())[::-1][:5]:
+            row, col = divmod(int(i), g["nx"])
+            print(f"  {(g['x0'] + (col + 0.5) * g['step']) / 1000:7.2f} {(g['y0'] + (row + 0.5) * g['step']) / 1000:7.2f}  {r.ravel()[i]:9.1f}")
+        return
     years = [int(y) for y in a.years.split(",")] if a.years else None
     result, planes, _ = build(a.city, a.raw, years)
     r = planes["metro"][0]

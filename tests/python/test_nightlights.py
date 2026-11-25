@@ -143,3 +143,34 @@ def test_the_token_is_only_read_where_a_tile_is_downloaded():
     src = (ROOT / "scripts/build_nightlights.py").read_text()
     assert src.count('os.environ.get("EARTHDATA_TOKEN")') == 1
     assert "print(token" not in src and "write(token" not in src
+
+
+# ---------------------------------------------------------------- the stand-in (phase 4)
+def test_standin_is_labelled_and_in_the_real_layout():
+    for city in ("lv", "slc"):
+        meta = json.loads((ROOT / "public" / "data" / city / "nightlights.json").read_text())
+        if meta.get("source") != "stand-in":
+            continue  # the real product has replaced it
+        assert "STAND-IN" in meta["standInNote"] and "--raw" in meta["standInNote"]
+        for k in ("metro", "region"):
+            g = meta["grids"][k]
+            blob = (ROOT / "public" / "data" / city / g["file"]).read_bytes()
+            assert len(blob) == 3 * g["nx"] * g["ny"]
+            assert g["planes"][1]["offset"] == 2 * g["nx"] * g["ny"]
+        cfg = json.loads((ROOT / "data" / "cities.json").read_text())[city]["nightlights"]["metro"]
+        assert meta["grids"]["metro"]["x0"] == cfg["x0"] and meta["grids"]["metro"]["y0"] == cfg["y0"]
+
+
+def test_standin_keeps_the_street_lamps_share_and_conserves_light():
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from lib import nightlights_standin as S
+    for city in ("lv", "slc"):
+        cfg = json.loads((ROOT / "data" / "cities.json").read_text())[city]["nightlights"]
+        g = bn.grid_of(cfg["metro"])
+        r, ratio, d = S.build_standin(ROOT / "public" / "data" / city, g)
+        assert abs(d["streetLm"] / d["totalLm"] - S.STREET_SHARE) < 1e-6
+        assert (ratio >= 1).all() and (ratio <= S.RATIO_MAX).all()
+        # the region grid holds the metro grid's light (radiance x area is kept)
+        rr, _ = S.to_region(r, ratio, g, bn.grid_of(cfg["region"]))
+        assert abs(rr.sum() * 1000 ** 2 - r.sum() * 500 ** 2) / (r.sum() * 500 ** 2) < 1e-9
