@@ -229,13 +229,15 @@ one (`--backend webgl`).
 | `tests/e2e/sky.spec.js` | the sky against Bruneton's tables at six Sun altitudes, the Moon's orientation and bright limb, Venus in civil twilight, the sky-view tables' rebuild rules (T3.3) |
 | `tests/e2e/aerialPerspective.spec.js` | Koschmieder contrast, the horizon's dip from 10,668 m, the volume's rebuild rules (T3.4) |
 | `tests/e2e/atmosphereValidation.spec.js` | section 8.2's rows in the running app; the list of where every row is tested (T3.8) |
-| `tests/e2e/dusk.spec.js` | windows through dusk, the sky glass reflects (T3.9) |
+| `tests/e2e/dusk.spec.js` | windows through dusk, the sky glass reflects (T3.9); near-white at +2° beside the Sun and at it (the phase 3 review) |
 
 The oracle (`tests/helpers/bruneton.js`) reads Bruneton's precomputed tables that `@takram/three-atmosphere` ships (a
 dev dependency) and samples them with a port of his runtime lookups. Tools in `tools/atmosphere/`: `compare-oracle.mjs`
 (CPU against the oracle), `bakeoff.*` (T3.0's harness), `twilight.mjs`, `prior-scan.mjs` (the exposure prior through
 a dusk), `shot.mjs` (one frame on the GPU), `altitudes.mjs` and `altsheet.py` (contact sheets at three heights),
-`photoboard.mjs` (section 8.4's boards; the photographs in `tests/reference/photos/photos.json` are not sourced yet).
+`photoboard.mjs` (section 8.4's boards; the photographs in `tests/reference/photos/photos.json` are not sourced yet),
+`meter-offsets.mjs` (Camera mode's settled meter against the exposure prior and against the level grey card, five views
+by eight azimuths at eight lights; `offsets.json` is the phase 3 review's run, each row with both offsets).
 
 These specs compare no golden picture: run them on the GPU (`--project=gpu-functional`). `playwright.gpu-dev.config.js`
 runs any spec on the GPU against a build already served on 4933, for iterating.
