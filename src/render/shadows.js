@@ -24,11 +24,12 @@
 // changed. The classic renderer (?renderer=legacy) keeps its single shadow map: createShadows() then only reports.
 import {
   ShadowBaseNode, Object3D, Vector3, Vector4, Box3, DataTexture, HalfFloatType, RedFormat, LinearFilter, ClampToEdgeWrapping,
-  RenderTarget, Mesh, BufferGeometry, Float32BufferAttribute, OrthographicCamera, MeshBasicNodeMaterial, DataUtils, NodeUpdateType,
+  RenderTarget, Mesh, BufferGeometry, Float32BufferAttribute, OrthographicCamera, MeshBasicNodeMaterial, DataUtils, NodeUpdateType, Color,
 } from 'three/webgpu';
 import {
   Fn, If, Loop, float, vec2, vec4, uniform, positionView, positionWorld, positionGeometry, uv, min, max, mix, shadow as shadowFn,
   context, renderGroup, texture, reference, int,
+  screenUV,
 } from 'three/tsl';
 import {
   maxFarM, startDepthM, cascadeSplits, cascadeWindows, lightBasis, fromLight, toLight, sliceCorners, clipToSlab, diameter,
@@ -495,7 +496,11 @@ export function createShadows(app) {
       slot.xf.value.set(bx, -f.x0 * bx + 0.5 / f.nxo, by, -f.y0 * by + 0.5 / f.nyo);
       slot.heights.value = f.heights;
       slot.offset.value = f.offset;
-      slot.shadow.value = f.done ? f.out[f.front].texture : EMPTY_SHADOW;
+      // the field's display target, fixed for its life (white until its first march is done): three rebinds a built
+      // material's textures only when the material needs a full refresh, and a swap of the node's texture is not one, so
+      // the city's materials (built at load) kept sampling the empty texture while later ones saw the march (the joined
+      // phase 3, 25 November: no mountain shadow on the ground and the buildings)
+      slot.shadow.value = f.display.texture;
     });
     marchTop.value = Math.max(0, ...fields.map((f) => f.maxH)) + 10;
   }
@@ -512,8 +517,19 @@ export function createShadows(app) {
     const nxo = Math.ceil(hf.nx / downsample), nyo = Math.ceil(hf.ny / downsample);
     const stepo = (hf.step * (hf.nx - 1)) / Math.max(1, nxo - 1);
     const rt = () => new RenderTarget(nxo, nyo, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
-    const f = { hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false };
+    const f = { hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], display: rt(), front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false };
     f.material = marchMaterial(f);
+    // a finished march is copied into `display`, which the shader's slot holds: one quad per buffer, each with its own
+    // fixed texture (a swapped texture would be the same problem again)
+    f.copies = f.out.map((o) => {
+      const m = new MeshBasicNodeMaterial();
+      m.vertexNode = vec4(positionGeometry.xy, 0, 1);
+      m.fragmentNode = texture(o.texture, screenUV);
+      const q = new Mesh(bandGeometry(0, 1, 1), m);
+      q.frustumCulled = false;
+      return q;
+    });
+    fillDisplay(f, null);
     fields.push(f);
     assignSlots();
     terrain.dir = null; // recompute everything with the new field
@@ -522,12 +538,24 @@ export function createShadows(app) {
       if (i < 0) return;
       fields.splice(i, 1);
       if (terrain.job) terrain.job.cancelled = true, terrain.job = null;
-      f.out.forEach((r) => r.dispose()); heights.dispose(); f.material.dispose();
+      f.out.forEach((r) => r.dispose()); f.display.dispose(); heights.dispose(); f.material.dispose();
+      f.copies.forEach((q) => { q.geometry.dispose(); q.material.dispose(); });
       assignSlots();
       terrain.dir = null;
       loop.invalidate();
     };
   };
+
+  /** Fill a field's display target: with a finished buffer (its copy quad), or with white (no shadow) when `quad` is null. */
+  const white = new Color(1, 1, 1);
+  function fillDisplay(f, quad) {
+    const target = renderer.getRenderTarget(), autoClear = renderer.autoClear, clear = renderer.getClearColor(new Color()), alpha = renderer.getClearAlpha();
+    renderer.setRenderTarget(f.display);
+    if (quad) { renderer.autoClear = false; renderer.render(quad, terrainCam); }
+    else { renderer.setClearColor(white, 1); renderer.clear(); renderer.setClearColor(clear, alpha); }
+    renderer.autoClear = autoClear;
+    renderer.setRenderTarget(target);
+  }
 
   /** Draw rows [r0, r1) of a field's back buffer. */
   function band(f, r0, r1) {
@@ -557,7 +585,7 @@ export function createShadows(app) {
     const job = { dir: [...dir], alt: altDeg, work, t0: performance.now(), cancelled: false };
     terrain.job = job;
     const finish = () => {
-      for (const f of fields) { f.front = 1 - f.front; f.done = true; }
+      for (const f of fields) { f.front = 1 - f.front; f.done = true; fillDisplay(f, f.copies[f.front]); }
       assignSlots();
       terrain.dir = job.dir; terrain.alt = job.alt; terrain.job = null;
       stats.terrainPasses++;
