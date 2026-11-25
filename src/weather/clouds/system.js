@@ -304,6 +304,8 @@ export function createCloudSystem(app) {
      * layer's drift across the sky stays under about a fifth of a degree a frame; fading, every frame.
      */
     demand() {
+      const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
+      if (cloudy && !stats.compiled) return 'animated'; // loading, making the maps, compiling: not settled yet
       if (!field || (fade <= 0 && !want)) return 'idle';
       if ((want && fade < 1) || (!want && fade > 0)) return 'continuous';
       const clock = app.clock;
@@ -318,6 +320,11 @@ export function createCloudSystem(app) {
       if (degPerS > 6) return 'continuous';
       if (degPerS > 0.4) return 'animated';
       return 'ambient';
+    },
+    /** Nothing loading, compiling or fading. */
+    settled() {
+      const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
+      return cloudy ? stats.compiled && fade >= 1 : fade <= 0;
     },
     /** CPU: the city's light from below at world (x, z), lux (stand-in, cityLight.js). */
     cityLux: (x, z) => cityLuxCpu(U.cityLux.value, x, z),

@@ -25,12 +25,27 @@ export function initClouds(app) {
       check();
       if (system) system.update(frame);
     },
-    demand() { return system ? system.demand() : 'idle'; },
+    // while the clouds load and compile the loop is not settled (loop.settle() waits: a capture must not be taken
+    // before them), at a modest rate
+    demand() { return system ? system.demand() : loading ? 'animated' : 'idle'; },
   }, 43);
   // before the atmosphere's own preparation, which draws the haze volume and the sky cube from what this sets
   app.pipeline.prepare.unshift((camera) => { if (system) system.prepareCamera(camera); });
   app.events.on('sky:open', (open) => { if (open) import('./system.js'); });
   app.loadClouds = load;
+  /** Resolves once no cloud is loading, compiling or fading (Drive's whenSettled waits for it: a capture after a seek
+   * must see the clouds of that weather, not a fade toward them). */
+  app.cloudsSettled = async () => {
+    for (;;) {
+      const s = app.env.state;
+      const cloudy = app.env.mode === 'clock' && s && s.weather.clouds.length > 0;
+      if (!cloudy && !system) return;
+      if (system && system.settled()) return;
+      app.invalidate();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  app.env.cloudsSettled = app.cloudsSettled; // additive (section 11.4): what a mode's own settle waits for
   // window.__skyline gains `clouds` (the system, once loaded) and `loadClouds`; members are only ever added
   const expose = () => {
     if (!window.__skyline) { setTimeout(expose, 50); return; }
