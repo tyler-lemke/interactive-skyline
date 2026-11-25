@@ -389,6 +389,7 @@ export function createNightSky(app) {
           // the stars and the faint sky load when the night first needs them: in before the drive calls itself settled
           if (stars.loading) await stars.loading;
           if (milky.loading) await milky.loading;
+
         },
         stats: () => skyglow.stats,
       };

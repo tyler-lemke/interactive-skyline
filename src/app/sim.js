@@ -55,6 +55,8 @@ export function initSim(app) {
 
   /** ?t= round-trips to the address bar: the instant while paused, `now` while live, nothing when pinned. */
   function syncAddress() {
+    // phase 4: while Drive is shown it owns the address (its ?t= is UTC); this writer, 400 ms after a seek, raced it
+    if (app.drive && app.drive.active) return;
     const url = new URL(location.href);
     const before = url.search;
     if (env.mode !== 'clock') url.searchParams.delete('t');
