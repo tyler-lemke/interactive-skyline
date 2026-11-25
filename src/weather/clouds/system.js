@@ -82,7 +82,8 @@ export function createCloudSystem(app) {
       field = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
       const level = app.quality ? app.quality.level : 'high';
-      if (forced === 'volumetric' || (!forced && level === 'ultra')) detailNode = texture3D(await detailTexture(seed));
+      if (forced === 'volumetric') detailNode = texture3D(await detailTexture(seed));
+      void level;
       build(app.quality ? app.quality.level : 'high');
       env.setCloudQuery((pos) => {
         if (!field || fade <= 0) return null;
@@ -100,7 +101,9 @@ export function createCloudSystem(app) {
    * backend once their noise is made; `?clouds=shells|slabs|volumetric` chooses one for tests and measurements.
    */
   const forced = (() => { try { return new URLSearchParams(location.search).get('clouds'); } catch { return null; } })();
-  const kindFor = (level) => forced || (level === 'low' ? 'shells' : level === 'ultra' && detailNode ? 'volumetric' : 'slabs');
+  // Ultra draws slabs too: its volumes cost 3.3 to 8.5 ms at 1280 x 800 on the reference M4 against Ultra's 3.5 at
+  // 2560 x 1440, so they are opt-in (?clouds=volumetric) until a GPU that holds them is measured (decision C12)
+  const kindFor = (level) => forced || (level === 'low' ? 'shells' : 'slabs');
   const renderers = {};
   let detailNode = null;
   function rendererFor(kind) {
@@ -127,7 +130,6 @@ export function createCloudSystem(app) {
   /** A new quality level: the other renderer, compiled as the first one was (the old one draws until then). */
   function setLevel(level) {
     if (!shadow) return;
-    if (level === 'ultra' && !detailNode && !forced) { detailTexture(seed).then((t) => { detailNode = texture3D(t); setLevel(app.quality.level); }); }
     shadow.setLevel(level);
     const next = rendererFor(kindFor(level));
     if (next === shells) return;

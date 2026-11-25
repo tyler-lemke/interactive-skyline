@@ -30,9 +30,9 @@ import { shellPosition, polarGrid } from './shells.js';
 import { MAP_SIZE } from '../cloudField.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
-export const SLAB_STEPS = 8;
+export const SLAB_STEPS = 6;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
-export const SLAB_STEP_M = 700, SLAB_MAX_STEPS = 14;
+export const SLAB_STEP_M = 900, SLAB_MAX_STEPS = 8; // (SLAB_STEP_M unused since the step count is fixed)
 /** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
 const STEP_OVERRIDE = (() => { try { const v = new URLSearchParams(location.search).get('slabsteps'); return v ? v.split(',').map(Number) : null; } catch { return null; } })();
 /** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
@@ -56,7 +56,7 @@ export function sphereRoots(U, dir, hs) {
 }
 
 /** Ultra (T6.4): more, shorter steps, and the 3D detail noise eroding the edges and varying the density inside. */
-export const ULTRA = { minSteps: 16, maxSteps: 48, stepM: 200, detailM: 2400 };
+export const ULTRA = { minSteps: 24, maxSteps: 24, stepM: 200, detailM: 2400 };
 
 export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail = null }) {
   const ultra = !!detail;
@@ -78,12 +78,9 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     const tOut = inside ? select(meetsBase, base.near, top.far) : select(below, top.far, select(meetsBase, base.near, top.far));
     const valid = tIn.greaterThan(0).and(tOut.greaterThan(tIn));
     const len = min(tOut.sub(tIn), SLAB_MAX_PATH_M);
-    // eight steps through a slab seen steeply; along a grazing ray one per 400 m (or per pixel footprint far away)
-    const pixelAt = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
-    const stepM = max(float(stepLen), tIn.mul(pixelAt).mul(4));
-    // beyond about 100 km a deck is a few pixels thick: two steps (section 7.9's far shell, reached smoothly)
-    const minSteps = mix(float(minS), float(2), smoothstep(60000, 120000, tIn)).ceil();
-    const n = clamp(len.div(stepM).ceil(), minSteps, maxS);
+    // a fixed number of steps for every pixel: a count that changed with the view angle re-laid the steps' boundaries
+    // along lines of the screen, and those lines showed as stripes across every cloud
+    const n = float(maxS);
     const dt = len.div(n);
     const H = L.top.sub(L.base);
     // the map's level of detail for this distance: a pixel's footprint over a texel
@@ -132,36 +129,59 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const hi = select(a.lessThanEqual(0), select(b.lessThanEqual(0), float(1), clamp(r, 0, 1)), float(1));
       return { lo, hi };
     };
-    Loop({ start: int(0), end: int(n) }, ({ i }) => {
-      const t1 = tIn.add(float(i).add(1).mul(dt));
-      const c1 = cn.coverage(L, xzAt(t1), lod);
-      const f1 = fAt(t1);
-      const n1 = nAt(t1);
-      const c0 = c0v, f0 = f0v, n0 = n0v;
-      const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
-      const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
-      // inside: f - hi <= 0 and lo - f <= 0
-      const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
-      const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
-      const share = max(sOut.sub(sIn), 0);
-      const sMid = sIn.add(sOut).mul(0.5);
-      const c = mix(c0, c1, sMid);
-      const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
-      const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
-      // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
-      If(share.greaterThan(1e-4), () => {
-        const a = float(1).sub(exp(sigma.mul(dt).negate()));
-        const w = T.mul(a);
-        wSum.addAssign(w);
-        fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
-        cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
-        tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
-        T.mulAssign(float(1).sub(a));
+    // the far shell (section 7.9): along a long path through the slab the march's steps are farther apart than a
+    // cumulus is wide and alias into stripes, so beyond 2.5 km of path the column model at the middle surface (Low's
+    // shells) takes over, fully past 6 km; the march is skipped where it alone is used
+    const wShell = inside ? float(0) : smoothstep(2500, 6000, len);
+    If(wShell.lessThan(0.999), () => {
+      Loop({ start: int(0), end: int(n) }, ({ i }) => {
+        const t1 = tIn.add(float(i).add(1).mul(dt));
+        const c1 = cn.coverage(L, xzAt(t1), lod);
+        const f1 = fAt(t1);
+        const n1 = nAt(t1);
+        const c0 = c0v, f0 = f0v, n0 = n0v;
+        const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
+        const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
+        // inside: f - hi <= 0 and lo - f <= 0
+        const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
+        const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
+        const share = max(sOut.sub(sIn), 0);
+        const sMid = sIn.add(sOut).mul(0.5);
+        const c = mix(c0, c1, sMid);
+        const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
+        const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
+        // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
+        If(share.greaterThan(1e-4), () => {
+          const a = float(1).sub(exp(sigma.mul(dt).negate()));
+          const w = T.mul(a);
+          wSum.addAssign(w);
+          fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
+          cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
+          tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
+          T.mulAssign(float(1).sub(a));
+        });
+        // opaque: nothing behind counts
+        If(T.lessThan(0.01), () => { Break(); });
+        c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
       });
-      // opaque: nothing behind counts
-      If(T.lessThan(0.01), () => { Break(); });
-      c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
     });
+    {
+      const mid = L.base.add(L.top).mul(0.5);
+      const tm = sphereRoots(U, dir, mid);
+      const tMid = select(below, tm.far, select(tm.hit.and(tm.near.greaterThan(0)), tm.near, tm.far));
+      const Qm = dir.mul(max(tMid, 0)).sub(U.centreRel);
+      const cm = cn.coverage(L, Qm.xz, lod);
+      const muV = max(abs(dot(dir, normalize(Qm))), 0.03);
+      const aShell = float(1).sub(exp(cn.columnFit(L, cm).mul(H).mul(L.sigma).negate().div(muV)));
+      // blend: the slab's transmittance and entry toward the shell's
+      const Tm = mix(T, float(1).sub(aShell), wShell);
+      const wm = aShell.mul(wShell);
+      wSum.assign(wSum.mul(float(1).sub(wShell)).add(wm));
+      fAcc.assign(fAcc.mul(float(1).sub(wShell)).add(wm.mul(0.5)));
+      cAcc.assign(cAcc.mul(float(1).sub(wShell)).add(wm.mul(cm)));
+      tAcc.assign(tAcc.mul(float(1).sub(wShell)).add(wm.mul(tMid)));
+      T.assign(Tm);
+    }
     const alpha = select(valid, float(1).sub(T), float(0)).mul(U.fade);
     // the light, once, at the opacity-weighted entry (the march above only gathers where the camera sees cloud); none
     // of it, nor the haze lookup, where the pixel stays clear (a branch most of a broken field's sky takes)
