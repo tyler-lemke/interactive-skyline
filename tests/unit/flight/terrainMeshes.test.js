@@ -38,6 +38,25 @@ const inTri = ([x, y], t) => {
   return u >= -1e-9 && v >= -1e-9 && 1 - u - v >= -1e-9;
 };
 const cover = (tris, p) => tris.filter((t) => inTri(p, t)).length;
+/**
+ * cover() for thousands of points: the triangles filed under the cells their boxes touch (1 mm of slack, more than
+ * inTri's own), so a point is tested against a handful and not against all 64,000 of a stride-1 grid. The same count.
+ */
+function coverer(tris, cell = 400) {
+  const cells = new Map(), pad = 1e-3;
+  for (const t of tris) {
+    const xs = t.map((p) => p[0]), ys = t.map((p) => p[1]);
+    const i1 = Math.floor((Math.max(...xs) + pad) / cell), j1 = Math.floor((Math.max(...ys) + pad) / cell);
+    for (let i = Math.floor((Math.min(...xs) - pad) / cell); i <= i1; i++) {
+      for (let j = Math.floor((Math.min(...ys) - pad) / cell); j <= j1; j++) {
+        const k = `${i},${j}`;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(t);
+      }
+    }
+  }
+  return (p) => cover(cells.get(`${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`) || [], p);
+}
 /** A deterministic scatter of points. */
 function scatter(n, x0, x1, y0, y1) {
   let s = 12345;
@@ -78,10 +97,12 @@ describe('holes where a finer grid is drawn', () => {
 
   for (const s of STRIDES) {
     it(`at stride ${s} draws every point outside the child once and none inside`, () => {
-      const tris = drawn(g, [child], s);
+      const tris = drawn(g, [child], s), count = coverer(tris);
+      // the index counts as the plain filter does (checked on every 40th point)
+      for (let k = 0; k < pts.length; k += 40) expect(count(pts[k])).toBe(cover(tris, pts[k]));
       for (const p of pts) {
         const inChild = p[0] > child.x0 && p[0] < child.x1 && p[1] > child.y0 && p[1] < child.y1;
-        expect(cover(tris, p), `(${p[0].toFixed(0)}, ${p[1].toFixed(0)}) inside ${inChild}`).toBe(inChild ? 0 : 1);
+        expect(count(p), `(${p[0].toFixed(0)}, ${p[1].toFixed(0)}) inside ${inChild}`).toBe(inChild ? 0 : 1);
       }
     });
   }

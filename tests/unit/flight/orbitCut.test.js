@@ -43,9 +43,10 @@ describe('estimateChangeS: a quick lower bound on the flown transition', () => {
 
   it('is far over a minute for the 46-minute climb from 4,500 to 41,000 ft, without flying it', () => {
     const low = createOrbitTrack({ center: strip, altFt: 4500, radiusKm: 15, seat: '22F', rollIn: false }, { frame });
-    const t0 = performance.now();
-    const est = estimateChangeS(low, 10, { altFt: 41000 });
-    expect(performance.now() - t0).toBeLessThan(20);
+    // "without flying it": the fastest of five calls, so a busy machine does not decide it
+    let est = 0, best = Infinity;
+    for (let k = 0; k < 5; k++) { const t0 = performance.now(); est = estimateChangeS(low, 10, { altFt: 41000 }); best = Math.min(best, performance.now() - t0); }
+    expect(best).toBeLessThan(20);
     // 36,500 ft at 1,500 ft/min is 24 minutes at the steady rate; the quintic's peak rate makes it longer
     expect(est).toBeGreaterThan((36500 / 1500) * 60);
   });
