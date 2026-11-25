@@ -167,7 +167,7 @@ test.describe('the ground and the registry (T4.4, T4.5)', () => {
       const ray = new s.three.Raycaster();
       const blockers = [...s.tall.map((t) => t.mesh)];
       s.scene.traverse((o) => { if (o.isMesh && o.geometry && o.geometry.boundsTree && !blockers.includes(o)) blockers.push(o); });
-      for (let y = -0.9; y <= 0.3; y += 0.05) for (let x = -0.9; x <= 0.9; x += 0.05) {
+      for (let y = -0.95; y <= 0.4; y += 0.035) for (let x = -0.95; x <= 0.95; x += 0.035) {
         ray.setFromCamera({ x, y }, s.camera);
         const d = ray.ray.direction, o = ray.ray.origin;
         if (d.y > -0.05) continue;
@@ -177,6 +177,7 @@ test.describe('the ground and the registry (T4.4, T4.5)', () => {
         if (b && b.distance < t - 5) continue;
         pts.push([x, y]); hits.push(p);
       }
+      const w = n.skyglow.weights.slice(); // (the weights while the lights are on)
       const on = await s.pipeline.probeMany(pts);
       s.env.setCityFactor(0); s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
       const off = await s.pipeline.probeMany(pts);
@@ -189,8 +190,7 @@ test.describe('the ground and the registry (T4.4, T4.5)', () => {
         c.n++; c.sum += on[i].luminanceCdM2 - off[i].luminanceCdM2;
         cells.set(key, c);
       });
-      const w = n.skyglow.weights;
-      return [...cells.values()].filter((c) => c.n >= 12).map((c) => {
+      return [...cells.values()].filter((c) => c.n >= 6).map((c) => {
         const em = n.city.emission, g = n.city.metro;
         const i = Math.floor((c.x - g.x0) / g.step), j = Math.floor((-c.z - g.y0) / g.step), k = j * g.nx + i;
         const expect = em.street.a[k] * w[0] + em.rest.a[k] * w[1];
@@ -249,14 +249,20 @@ test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
     const azDeg = ((Math.atan2(gc[0], -gc[2]) * 180) / Math.PI + 360) % 360, altDeg = (Math.asin(gc[1]) * 180) / Math.PI;
     expect(Math.abs(azDeg - 180)).toBeLessThan(30);
     expect(altDeg).toBeGreaterThan(10);
-    // look at it from the city's edge, and 25 degrees along the horizon from it
+    // the faint sky's share of the sky toward the galactic centre: the same direction with its texture on and off
+    // (src/sky/milkyWay.js), on the Strip and with the lights out
     const contrast = async () => page.evaluate(async (gc) => {
-      const s = window.__skyline, c = s.camera;
+      const s = window.__skyline, c = s.camera, U = s.night.milky.uniforms;
+      await s.night.milky.load('4k');
       s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
       c.position.set(0, 30, 0); c.up.set(0, 1, 0);
-      const look = async (d) => { c.lookAt(d[0] * 1000, 30 + d[1] * 1000, d[2] * 1000); c.updateMatrixWorld(true); s.invalidate(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await s.night.ready(); const r = await s.pipeline.probeMany([[0, 0], [0.04, 0.03], [-0.04, -0.03], [0.03, -0.04], [-0.03, 0.04]]); return r.map((x) => x.luminanceCdM2).sort((a, b) => a - b)[2]; };
-      const a = Math.atan2(gc[0], -gc[2]) + (25 * Math.PI) / 180, el = Math.asin(gc[1]);
-      const on = await look(gc), off = await look([Math.sin(a) * Math.cos(el), Math.sin(el), -Math.cos(a) * Math.cos(el)]);
+      c.lookAt(gc[0] * 1000, 30 + gc[1] * 1000, gc[2] * 1000); c.updateMatrixWorld(true);
+      const read = async () => { s.invalidate(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await s.night.ready(); const r = await s.pipeline.probeMany([[0, 0], [0.04, 0.03], [-0.04, -0.03], [0.03, -0.04], [-0.03, 0.04]]); return r.map((x) => x.luminanceCdM2).sort((a, b) => a - b)[2]; };
+      const on = await read();
+      const keep = [U.scale.value, U.loaded.value];
+      U.scale.value = 0; U.loaded.value = 0;
+      const off = await read();
+      [U.scale.value, U.loaded.value] = keep;
       return { on, off, contrast: (on - off) / off, mw: s.night.milky.loaded };
     }, gc);
     const strip = await contrast();

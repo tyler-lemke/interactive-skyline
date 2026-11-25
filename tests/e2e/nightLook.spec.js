@@ -50,7 +50,13 @@ for (const [city, view] of SCENES) {
     // (the natural sky and the interim city glow, about 0.1 to 0.3 cd/m2 toward the Strip from 15 km, as the Park
     // Service measured near there), so that view may be as dark as 0.6 times the classic one. The others keep 0.8.
     expect(r.ratio, 'mean luma against the classic night').toBeGreaterThanOrEqual(view === 'east' ? 0.6 : 0.8);
-    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(1.4);
+    // phase 4 (the honest night): from the aerial view of Las Vegas most of the frame is the lit city's ground, which
+    // now emits what the night-lights grid says of each 500 m cell (upward luminance = radiance / k, 0.2 to 2.5 cd/m2
+    // over the Strip and the valley; src/sky/nightlightsGpu.js), and the haze above it carries the city's light (sky
+    // glow, seen from above as a pool of lit haze, T4.6). The classic ground glowed one uniform street tint. Measured on
+    // the reference M4: 1.56 times the classic mean (the base 1.08); Eye mode holds the night's exposure between EV 1.15
+    // and 3 (src/render/exposure.js), so the prior cannot take it back. Up to 1.7 for that view; the others keep 1.4.
+    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(city === 'lv' && view === 'aerial' ? 1.7 : 1.4);
     expect(shipped.bright, 'share brighter than 0.85').toBeLessThanOrEqual(classic.bright + 0.015);
     expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual(0.7 * classic.dark);
     if (view === 'strat') expect(shipped.sat, 'mean saturation').toBeGreaterThanOrEqual(0.8 * classic.sat);
