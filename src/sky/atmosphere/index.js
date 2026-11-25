@@ -58,7 +58,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const luts = createLuts(renderer, U, A, { skyViewSize: profile.skyView || [192, 108] });
   let cpu = createAtmosphereCpu(params, CPU_TABLES);
   const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0 };
-  let tablesDirty = true, lastAsked, override = null;
+  let tablesDirty = true, lastAsked, override = null, glowBase = 0;
   const listeners = new Set();
   const S = createSkyUniforms();
   /** What each sky-view table was built for: { muS, rc, weight, tables } */
@@ -154,7 +154,6 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     /** How near the main camera is to the city (1 at its centre, half at 20 km), for the interim glow. */
     nearness: 1,
     setLights(state, exposure, celestial = null) {
-      const nearness = atm.nearness;
       const sun = state.sun, moon = state.moon;
       const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
       // the atmosphere's light directions (section 7.4.1); the discs use the true directions
@@ -191,7 +190,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       S.earthshine.value = 0.5 * EARTHSHINE_AT_NEW * earthLit;
       if (celestial && celestial.moon && celestial.moon.orientation) S.moonToFixed.value.copy(celestial.moon.orientation).transpose();
       // the interim city glow (phase 4 replaces it): the zenith's luminance near the city, pre-exposed
-      S.cityGlow.value = (CITY_GLOW_ZENITH[cityId] ?? CITY_GLOW_ZENITH.lv) * (state.lights.street || 0) * (state.lights.cityFactor ?? 1) * nearness * exposure;
+      // (times the camera's nearness to the city in prepareSky, which knows the camera that draws: a moving frame used
+      // the previous pose's nearness when it was applied here)
+      glowBase = (CITY_GLOW_ZENITH[cityId] ?? CITY_GLOW_ZENITH.lv) * (state.lights.street || 0) * (state.lights.cityFactor ?? 1) * exposure;
       // the ecliptic's pole, for the zodiacal light (T3.7)
       if (celestial && celestial.eqjToScene) S.eclipticPole.value.copy(ECLIPTIC_POLE_EQJ).applyMatrix3(celestial.eqjToScene).normalize();
       // planets: point sources above the atmosphere
@@ -269,6 +270,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   function prepareSky(camera) {
     camera.getWorldPosition(tmp);
     atm.nearness = 1 / (1 + (Math.hypot(tmp.x, tmp.z) / 20000) ** 2);
+    S.cityGlow.value = glowBase * atm.nearness;
     // the camera's altitude above the ground sphere, on the atmosphere's own planet
     const rc = params.bottomRadius + Math.max((tmp.distanceTo(centre) - EFFECTIVE_RADIUS - groundAltitudeM) / 1000, 0.0005);
     const up = tmp.sub(centre).normalize();
