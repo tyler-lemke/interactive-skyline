@@ -80,7 +80,7 @@ export function createCloudSystem(app) {
     ready = mapsPromise.then(async (maps) => {
       stats.mapsMs = maps.ms;
       const t0 = performance.now();
-      field = createCloudField({ groundM, seed, maps });
+      const f = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
       stats.steps = { texture: performance.now() - t0 };
       const level = app.quality ? app.quality.level : 'high';
@@ -88,6 +88,7 @@ export function createCloudSystem(app) {
       void level;
       const t1 = performance.now();
       build(app.quality ? app.quality.level : 'high');
+      field = f; // only now: the frame's update needs the renderer once the field exists
       stats.steps.build = performance.now() - t1;
       env.setCloudQuery((pos) => {
         if (!field || fade <= 0) return null;

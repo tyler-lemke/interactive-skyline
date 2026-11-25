@@ -57,6 +57,8 @@ C10. **Night cloud uses a marked stand-in for phase 4's fluence** (`src/weather/
 C11. **The cloudy sky for reflections is the sky cube with Low's shells in it** (the atmosphere's `cubeExtra`), redrawn when the clouds change or have moved 200 m; the ambient light comes from C5's CPU model, not from a read-back table. No separate cloudy sky-view table.
 C12. **Ultra is the slab march with more, shorter steps and a 64³ Worley detail noise** eroding the edges and varying the density (made in the worker), not the 128³ Perlin–Worley ray marcher with temporal reprojection of section 7.9: the reprojection and TRAA it needs do not exist yet (phase 2 outcome). `?clouds=shells|slabs|volumetric` chooses a renderer for tests and measurements.
 
+C13. **Until the key light's node carries the cloud shadow per fragment (wired with the shadows' merge), the key light's strength is scaled by the clouds' mean transmission of its beam** (`src/render/look.js`, `current.keyCloud`; `atmosphere.keyLightCloudShadow` turns it off once the per-fragment shadow is in): an overcast lights the ground only diffusely and an overcast drive looks overcast, but broken cumulus dims the whole valley evenly instead of casting patches. View-independent (C5).
+
 ### What changed in the tree between 10 and 21 November
 
 Section 3 describes the tree of 10 November and is kept as that snapshot; its line numbers have all moved (`src/main.js` was 1,118 lines before phase 0). These were checked on 21 November:
