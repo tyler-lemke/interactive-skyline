@@ -279,7 +279,11 @@ describe('the presets as fields', () => {
     // a hand computation of the two-sample mix at one point
     const u = 0.3127, v = 0.8811;
     const c = Math.cos((37 * Math.PI) / 180), s = Math.sin((37 * Math.PI) / 180);
-    const want = 0.68 * sampleMap(maps.A, maps.N, u, v) + 0.32 * sampleMap(maps.A, maps.N, (c * u - s * v) / 2.71 + 0.37, (s * u + c * v) / 2.71 + 0.37);
+    const c3 = Math.cos((71 * Math.PI) / 180), s3 = Math.sin((71 * Math.PI) / 180);
+    const c4 = Math.cos((113 * Math.PI) / 180), s4 = Math.sin((113 * Math.PI) / 180);
+    const want = 0.49 * sampleMap(maps.A, maps.N, u, v) + 0.28 * sampleMap(maps.A, maps.N, (c * u - s * v) / 2.71 + 0.37, (s * u + c * v) / 2.71 + 0.37)
+      + 0.15 * sampleMap(maps.A, maps.N, (c3 * u - s3 * v) * 3.7 + 0.61, (s3 * u + c3 * v) * 3.7 + 0.61)
+      + 0.08 * sampleMap(maps.A, maps.N, (c4 * u - s4 * v) * 14.3 + 0.23, (s4 * u + c4 * v) * 14.3 + 0.23);
     expect(combinedNoise(maps.A, maps.N, u, v)).toBeCloseTo(want, 6);
   });
 });

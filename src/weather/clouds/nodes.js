@@ -10,7 +10,7 @@ import { Vector2, Vector3, Vector4, Color, DataTexture, RGFormat, HalfFloatType,
 import {
   uniform, renderGroup, float, vec2, vec3, vec4, dot, clamp, smoothstep, pow, abs, mix, select, max, min, sqrt, exp, length, texture, If,
 } from 'three/tsl';
-import { SECOND, COLUMN_FIT, PROFILES } from '../cloudField.js';
+import { SECOND, THIRD, FOURTH, COLUMN_FIT, PROFILES } from '../cloudField.js';
 import { packMaps } from './noise.js';
 
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
@@ -132,10 +132,17 @@ export function createCloudNodes() {
     const u = b.div(L.tile).add(L.offset.x), v = a.div(L.tile.mul(L.stretch)).add(L.offset.y);
     const c = Math.cos(SECOND.angle), s = Math.sin(SECOND.angle);
     const u2 = u.mul(c).sub(v.mul(s)).div(SECOND.scale).add(SECOND.shift), v2 = u.mul(s).add(v.mul(c)).div(SECOND.scale).add(SECOND.shift);
-    const at = (uv) => { const t = map.sample(uv); return lod === null ? t : t.level(lod); };
+    const c3 = Math.cos(THIRD.angle), s3 = Math.sin(THIRD.angle);
+    const u3 = u.mul(c3).sub(v.mul(s3)).div(THIRD.scale).add(THIRD.shift), v3 = u.mul(s3).add(v.mul(c3)).div(THIRD.scale).add(THIRD.shift);
+    const at = (uv, extra = 0) => { const t = map.sample(uv); return lod === null ? t : t.level(typeof lod === 'number' ? lod + extra : lod.add(extra)); };
     const s1 = at(vec2(u, v)), s2 = at(vec2(u2, v2));
-    const n1 = mix(s1.r, s1.g, L.channel), n2 = mix(s2.r, s2.g, L.channel);
-    return n1.mul(1 - SECOND.weight).add(n2.mul(SECOND.weight));
+    // the small-scale sample is 3.7 times finer: its level of detail is two levels higher (log2 3.7)
+    const s3t = lod === null ? map.sample(vec2(u3, v3)) : at(vec2(u3, v3), Math.log2(1 / THIRD.scale));
+    const c4 = Math.cos(FOURTH.angle), s4 = Math.sin(FOURTH.angle);
+    const u4 = u.mul(c4).sub(v.mul(s4)).div(FOURTH.scale).add(FOURTH.shift), v4 = u.mul(s4).add(v.mul(c4)).div(FOURTH.scale).add(FOURTH.shift);
+    const s4t = lod === null ? map.sample(vec2(u4, v4)) : at(vec2(u4, v4), Math.log2(1 / FOURTH.scale));
+    const n1 = mix(s1.r, s1.g, L.channel), n2 = mix(s2.r, s2.g, L.channel), n3 = mix(s3t.r, s3t.g, L.channel), n4 = mix(s4t.r, s4t.g, L.channel);
+    return n1.mul(1 - SECOND.weight - THIRD.weight - FOURTH.weight).add(n2.mul(SECOND.weight)).add(n3.mul(THIRD.weight)).add(n4.mul(FOURTH.weight));
   }
   /** 0..1 storm-cell influence at world (x, z). */
   function cellInfluence(xz) {

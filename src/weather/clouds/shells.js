@@ -15,7 +15,7 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, DoubleSide, BackSide, SphereGeometry, Color } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
-  Fn, attribute, float, vec3, vec4, dot, smoothstep, uniform, normalize, cross, length, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, cameraFar,
+  Fn, attribute, float, vec3, vec4, dot, smoothstep, uniform, mix, normalize, cross, length, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, cameraFar,
 } from 'three/tsl';
 import { exposure } from '../../render/materials/shared.js';
 import { horizonDistance } from '../../core/earth.js';
@@ -89,7 +89,7 @@ export function rayToShell(U, dir, hs) {
  * column's vertical optical depth, `atm` the atmosphere, `shadowUp` the transmittance of the layers above toward
  * the Sun (float node), `city` lux from below of the city's light (vec3 node).
  */
-export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), city = vec3(0), viewerBelow }) {
+export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), sunShade = float(1), city = vec3(0), viewerBelow }) {
   const { U } = cn;
   const { A, luts } = atm;
   const up = normalize(Q);
@@ -97,6 +97,14 @@ export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), city
   const alpha = float(1).sub(exp(tauV.negate().div(muV)));
   const Td = cn.totalT(tauV, float(0.5));
   const Rd = float(1).sub(Td);
+  // only light the cloud scatters counts (the sky behind it comes through the blend): of the diffuse light crossing
+  // it, what is not straight through (exp(-2 tau) for diffuse light)
+  const TdScattered = max(Td.sub(exp(tauV.mul(-2))), 0);
+  // the many-times-scattered field exists once the layer is past the single-scattering regime: delta-scaled, its
+  // optical depth is (1 - g) tau, and a thin edge keeps single scattering only, whose phase function makes it bright
+  // toward the Sun (a silver lining) and fade into the sky away from it (the review of phase 6: no white rim)
+  // (cirrus and cirrostratus keep it whole: thin everywhere, they would vanish, and their edges are soft)
+  const diffusion = select(L.kind.greaterThan(1.5), float(1), float(1).sub(exp(tauV.mul(-0.15))));
   const light = (toa, ldir) => {
     const muS = dot(up, ldir);
     const T = texture(luts.transmittance.texture, A.transmittanceUv(L.rKm, muS)).level(0).rgb.mul(A.sunVisibility(L.rKm, muS));
@@ -112,13 +120,22 @@ export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), city
     const Tv = exp(tauV.negate().div(muV));
     const diff = muV.sub(a);
     const ssT = select(abs(diff).lessThan(1e-3), P.mul(tauV).mul(Tv).div(muV), P.mul(a).mul(Tb.sub(Tv)).div(diff));
-    const ms = select(sameSide, float(1).sub(Tt), max(Tt.sub(Tb), 0)).mul(a).div(Math.PI);
-    return E.mul(select(sameSide, ssR, ssT).add(ms));
+    const msR = float(1).sub(Tt), msT = max(Tt.sub(Tb), 0);
+    const here = select(sameSide, ssR, ssT).add(select(sameSide, msR, msT).mul(a).div(Math.PI).mul(diffusion));
+    const there = select(sameSide, ssT, ssR).add(select(sameSide, msT, msR).mul(a).div(Math.PI).mul(diffusion));
+    // a cloud seen edge-on (far toward the horizon) shows its sides: half its light is from the other face
+    const side = float(1).sub(smoothstep(0.05, 0.35, muV)).mul(0.5);
+    return E.mul(mix(here, there, side));
   };
-  const sun = light(U.sunToa, U.sunDir).mul(shadowUp);
+  const sun = light(U.sunToa, U.sunDir).mul(shadowUp).mul(sunShade);
   const moon = light(U.moonToa, U.moonDir);
-  const fromBelow = vec3(L.upIn).add(city);
-  const amb = select(viewerBelow, vec3(L.diffuseIn).mul(Td).add(fromBelow.mul(Rd)), vec3(L.diffuseIn).mul(Rd).add(fromBelow.mul(Td))).div(Math.PI);
+  // the ground under a cloud is in that cloud's own shadow: the light it returns to the base keeps its diffuse part
+  // (about a quarter under a clear sky) and the Sun's part only as far as the column lets the beam through, so a thick
+  // middle is darker from below than a thin edge (T6.3, the review of phase 6)
+  const muSun = max(dot(up, U.sunDir), 0.1);
+  const underShadow = float(0.25).add(exp(tauV.mul(-0.2775).div(muSun)).mul(0.75));
+  const fromBelow = vec3(L.upIn).mul(underShadow).add(city);
+  const amb = select(viewerBelow, vec3(L.diffuseIn).mul(TdScattered).add(fromBelow.mul(Rd)), vec3(L.diffuseIn).mul(Rd).add(fromBelow.mul(TdScattered))).div(Math.PI);
   const radiance = sun.add(moon).add(amb);
   return { color: radiance.div(max(alpha, 1e-3)).mul(exposure), alpha };
 }
@@ -150,7 +167,8 @@ export function createShells(cn, atm, { shadow, city }) {
     const a = select(t.greaterThan(0), s.alpha, float(0)).mul(U.fade).mul(nearMid);
     // aerial perspective between the camera and the cloud: blended by alpha, alpha (c T + L) + (1 - alpha) behind, which
     // is the right composite because the sky behind already holds the whole path's light
-    const ap = atm.froxels.aerialPerspective(positionWorld);
+    // at the cloud's own point (the proxy's flat triangles put the haze's distance in steps: bands at sunset)
+    const ap = atm.froxels.aerialPerspective(cameraPosition.add(Prel));
     return vec4(s.color.mul(ap.a).add(ap.rgb), a);
   })();
   material.colorNode = shaded.rgb;

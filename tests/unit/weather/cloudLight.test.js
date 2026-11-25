@@ -58,7 +58,7 @@ describe('the presets at noon', () => {
     const { L } = lightOf('overcast'); // sc below as
     const [sc, as] = L.perLayer;
     expect(lum(as.beamIn)).toBeCloseTo(lum(beam), 3);
-    expect(lum(sc.beamIn)).toBeLessThan(lum(beam) * 0.3);
+    expect(lum(sc.beamIn)).toBeLessThan(lum(beam) * 0.35); // the gaps of a 0.75 cover alone pass 0.25
     expect(lum(sc.upIn)).toBeGreaterThan(0);
   });
 });

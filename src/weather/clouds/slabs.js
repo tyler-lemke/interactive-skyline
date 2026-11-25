@@ -26,11 +26,13 @@ import {
 import { exposure } from '../../render/materials/shared.js';
 import { smoothstep } from 'three/tsl';
 const smoothstepC = (x, a, b) => smoothstep(a, b, x);
-import { shellPosition, polarGrid } from './shells.js';
+import { shellPosition, polarGrid, shadeLayer } from './shells.js';
 import { MAP_SIZE } from '../cloudField.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 6;
+/** Seen from outside: the first-hit search's equal steps through the slab (then four bisections). */
+export const SLAB_HIT_STEPS = 24;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
 export const SLAB_STEP_M = 900, SLAB_MAX_STEPS = 8; // (SLAB_STEP_M unused since the step count is fixed)
 /** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
@@ -134,36 +136,77 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     // shells) takes over, fully past 6 km; the march is skipped where it alone is used
     const wShell = inside ? float(0) : smoothstep(2500, 6000, len);
     If(wShell.lessThan(0.999), () => {
-      Loop({ start: int(0), end: int(n) }, ({ i }) => {
-        const t1 = tIn.add(float(i).add(1).mul(dt));
-        const c1 = cn.coverage(L, xzAt(t1), lod);
-        const f1 = fAt(t1);
-        const n1 = nAt(t1);
-        const c0 = c0v, f0 = f0v, n0 = n0v;
-        const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
-        const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
-        // inside: f - hi <= 0 and lo - f <= 0
-        const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
-        const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
-        const share = max(sOut.sub(sIn), 0);
-        const sMid = sIn.add(sOut).mul(0.5);
-        const c = mix(c0, c1, sMid);
-        const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
-        const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
-        // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
-        If(share.greaterThan(1e-4), () => {
-          const a = float(1).sub(exp(sigma.mul(dt).negate()));
-          const w = T.mul(a);
-          wSum.addAssign(w);
-          fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
-          cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
-          tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
-          T.mulAssign(float(1).sub(a));
+      if (inside) {
+        Loop({ start: int(0), end: int(n) }, ({ i }) => {
+          const t1 = tIn.add(float(i).add(1).mul(dt));
+          const c1 = cn.coverage(L, xzAt(t1), lod);
+          const f1 = fAt(t1);
+          const n1 = nAt(t1);
+          const c0 = c0v, f0 = f0v, n0 = n0v;
+          const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
+          const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
+          // inside: f - hi <= 0 and lo - f <= 0
+          const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
+          const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
+          const share = max(sOut.sub(sIn), 0);
+          const sMid = sIn.add(sOut).mul(0.5);
+          const c = mix(c0, c1, sMid);
+          const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
+          const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
+          // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
+          If(share.greaterThan(1e-4), () => {
+            const a = float(1).sub(exp(sigma.mul(dt).negate()));
+            const w = T.mul(a);
+            wSum.addAssign(w);
+            fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
+            cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
+            tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
+            T.mulAssign(float(1).sub(a));
+          });
+          // opaque: nothing behind counts
+          If(T.lessThan(0.01), () => { Break(); });
+          c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
         });
-        // opaque: nothing behind counts
-        If(T.lessThan(0.01), () => { Break(); });
-        c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
-      });
+      } else {
+        // seen from outside, the first crossing of the ray with the layer's height field (relief mapping; the review of
+        // phase 6): the column at (x, z) is cloud between its bottom and its top for the coverage there. Sixteen equal
+        // steps find the first sample inside, four bisections the crossing between it and the step before, so the
+        // silhouette and the point that is lit move continuously with the view (no step edges); opacity and light come
+        // from the column at that point
+        const inCloud = (tt) => {
+          const c = cn.coverage(L, xzAt(tt), lod);
+          const f = fAt(tt);
+          const nz = nAt(tt);
+          // at a cloud's margin at least a sheet 6 % of the layer thick, so the steps do not alias against it (the fur)
+          return { c, ok: c.greaterThan(0).and(f.greaterThanEqual(bottomOf(c).sub(0.03))).and(f.lessThanEqual(max(erode(topOf(c), c, nz), sheet))) };
+        };
+        const hitT = float(-1).toVar();
+        const nHit = SLAB_HIT_STEPS;
+        const dh = len.div(nHit);
+        const sheet = float(0.06);
+        Loop({ start: int(0), end: int(nHit + 1) }, ({ i }) => {
+          const tt = tIn.add(float(i).mul(dh));
+          If(inCloud(tt).ok, () => { hitT.assign(tt); Break(); });
+        });
+        If(hitT.greaterThanEqual(0), () => {
+          const a = max(hitT.sub(dh), tIn).toVar(), b = hitT.toVar();
+          If(hitT.greaterThan(tIn), () => {
+            for (let r = 0; r < 4; r++) {
+              const m = a.add(b).mul(0.5);
+              If(inCloud(m).ok, () => { b.assign(m); }).Else(() => { a.assign(m); });
+            }
+          });
+          const th = b;
+          // the thickest column among the hit and the next two steps: a ray that first meets a thin margin goes on into
+          // the cloud behind it (without this, sky showed between a cumulus' base margin and its side)
+          const ch = max(cn.coverage(L, xzAt(th), lod), max(cn.coverage(L, xzAt(min(th.add(dh), tOut)), lod), cn.coverage(L, xzAt(min(th.add(dh.mul(2)), tOut)), lod)));
+          const Qh = dir.mul(th).sub(U.centreRel);
+          const muV = max(abs(dot(dir, normalize(Qh))), 0.03);
+          const aHit = float(1).sub(exp(cn.columnFit(L, ch).mul(H).mul(L.sigma).negate().div(muV)));
+          T.assign(float(1).sub(aHit));
+          wSum.assign(aHit); fAcc.assign(aHit.mul(clamp(fAt(th), 0, 1))); cAcc.assign(aHit.mul(ch)); tAcc.assign(aHit.mul(th));
+        });
+      }
     });
     {
       const mid = L.base.add(L.top).mul(0.5);
@@ -206,14 +249,32 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const Q = Qin;
       const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
       const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
-      const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
-        // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
-        // above as far as it reaches this depth
-        .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5))
-        .toVar();
-      // the Moon's light only while it lights the sky (a uniform branch)
-      If(U.moonOn.greaterThan(0.5), () => { J.addAssign(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM)); });
-      const ap = atm.froxels.aerialPerspective(positionWorld);
+      const J = vec3(0).toVar();
+      if (inside) {
+        J.assign(scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
+          // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
+          // above as far as it reaches this depth
+          .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5))
+          );
+        // the Moon's light only while it lights the sky (a uniform branch)
+        If(U.moonOn.greaterThan(0.5), () => { J.addAssign(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM)); });
+
+      } else {
+        // seen from outside: the column at the entry as a layer of its depth (shells.js shadeLayer: reflected light on
+        // the lit side, transmitted light from below, thick middles darker than thin edges, thin edges by single
+        // scattering only), the Sun's light dimmed where a taller neighbour stands toward it (relief and self-shadow)
+        const tauV = cn.columnFit(L, cIn).mul(H).mul(L.sigma);
+        const taller = max(topOf(select(cs.greaterThan(0), cs, float(0))).sub(topOf(cIn)), 0);
+        const sunShade = exp(taller.mul(H).mul(L.sigma).mul(0.8).negate().div(max(abs(muS), 0.05)).mul(0.2775));
+        const viewerBelow = U.camAlt.lessThan(L.base.add(L.top).mul(0.5));
+        // (from below the light through the column already holds the column's own depth: the relief term is for views
+        // from above, where a taller neighbour toward the Sun shades the tops)
+        const sh = shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp, sunShade: select(viewerBelow, float(1), sunShade), city: cityBelow, viewerBelow });
+        J.assign(sh.color.div(exposure));
+      }
+      // the haze between the camera and the cloud, at the cloud's own entry point (not the proxy mesh's surface: its
+      // flat triangles between the rings of the polar grid put the haze's distance in steps, the bands of the review)
+      const ap = atm.froxels.aerialPerspective(cameraPosition.add(dir.mul(max(tE, 0))));
       out.assign(J.mul(exposure).mul(ap.a).add(ap.rgb));
     });
     return vec4(out, alpha);

@@ -36,7 +36,17 @@ export const MAP_SIZE = 512;
 /** Tile sizes of the two maps, metres: cumulus cells of 0.5 to 3 km on A; stratiform lumps of several km on B. */
 export const MAP_TILE_M = { A: 24000, B: 60000 };
 /** The second sample of each map (scale and rotation) that breaks the tiling. */
-export const SECOND = { scale: 2.71, weight: 0.32, angle: 37 * DEG, shift: 0.37 };
+export const SECOND = { scale: 2.71, weight: 0.28, angle: 37 * DEG, shift: 0.37 };
+/**
+ * The third, small-scale sample (the review of phase 6): a cloud's edge is where the combined noise crosses the
+ * threshold, and with two large-scale samples it was a long smooth curve, a cut-out. A sample at 1 / 3.7 of the tile,
+ * turned another way, puts lumps of a few hundred metres on every edge (and in the field the shadow map, the CPU
+ * queries and all three renderers read, so they still agree; the cover still comes from the combined noise's own
+ * quantiles).
+ */
+export const THIRD = { scale: 1 / 3.7, weight: 0.15, angle: 71 * DEG, shift: 0.61 };
+/** The fourth, finest sample: lumps of tens to a few hundred metres on the edges seen from 2 km. */
+export const FOURTH = { scale: 1 / 14.3, weight: 0.08, angle: 113 * DEG, shift: 0.23 };
 
 /**
  * Each genus: extinction in the cloud's core (per metre, 550 nm; for water cloud 3 LWC / (2 rho r_eff): 0.2 to 1 g/m3
@@ -140,11 +150,16 @@ export function weatherMaps(seed = 1, N = MAP_SIZE) {
   return maps;
 }
 
-/** The combined noise of a map at map coordinates (u, v) in tiles: two samples, the second scaled and rotated. */
+/** The combined noise of a map at map coordinates (u, v) in tiles: three samples, the second larger and the third smaller, each turned. */
 export function combinedNoise(map, N, u, v) {
   const c = Math.cos(SECOND.angle), s = Math.sin(SECOND.angle);
   const u2 = (c * u - s * v) / SECOND.scale + SECOND.shift, v2 = (s * u + c * v) / SECOND.scale + SECOND.shift;
-  return (1 - SECOND.weight) * sampleMap(map, N, u, v) + SECOND.weight * sampleMap(map, N, u2, v2);
+  const c3 = Math.cos(THIRD.angle), s3 = Math.sin(THIRD.angle);
+  const u3 = (c3 * u - s3 * v) / THIRD.scale + THIRD.shift, v3 = (s3 * u + c3 * v) / THIRD.scale + THIRD.shift;
+  const c4 = Math.cos(FOURTH.angle), s4 = Math.sin(FOURTH.angle);
+  const u4 = (c4 * u - s4 * v) / FOURTH.scale + FOURTH.shift, v4 = (s4 * u + c4 * v) / FOURTH.scale + FOURTH.shift;
+  return (1 - SECOND.weight - THIRD.weight - FOURTH.weight) * sampleMap(map, N, u, v) + SECOND.weight * sampleMap(map, N, u2, v2)
+    + THIRD.weight * sampleMap(map, N, u3, v3) + FOURTH.weight * sampleMap(map, N, u4, v4);
 }
 
 /** 1025 quantiles of the combined noise over 65,536 deterministic points spread across many tiles. */
