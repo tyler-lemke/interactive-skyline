@@ -340,10 +340,11 @@ export function createShadows(app) {
     return { position: [e[12], e[13], e[14]], right: [e[0], e[1], e[2]], up: [e[4], e[5], e[6]], forward: [-e[8], -e[9], -e[10]],
       tanV, tanH: tanV * cam.aspect, near: cam.near, far: cam.far };
   };
-  // when the light last changed, and the change before that: two changes within a second are motion (a scrub, a running
-  // clock); a frame with no change inside a scrub is still motion for 250 ms; a change after a rest is a jump (a seek)
+  // when the light last changed, and the change before that: a change on consecutive frames, or two within a second, is
+  // motion (a scrub, a running clock); a frame with no change inside a scrub is still motion for 250 ms; a change after
+  // a rest is a jump (a seek)
   const SETTLE_MS = 250;
-  const lightState = { dir: null, lastChangeAt: -Infinity, prevChangeAt: -Infinity, clockMs: null };
+  const lightState = { dir: null, lastChangeAt: -Infinity, prevChangeAt: -Infinity, prevFrameChanged: false, clockMs: null };
   let off = false;
 
   /** Place a cascade's light and camera for a fit, and flag it for drawing. */
@@ -595,7 +596,10 @@ export function createShadows(app) {
     const now = frame ? frame.nowMs : performance.now();
     const changed = !lightState.dir || angleDeg(lightState.dir, dir) > LIGHT_SAME_DEG;
     if (changed) { lightState.prevChangeAt = lightState.lastChangeAt; lightState.lastChangeAt = now; }
-    const moving = changed ? now - lightState.prevChangeAt < 1000 : now - lightState.lastChangeAt < SETTLE_MS;
+    // a change that follows a change on the frame before (however long a frame takes: seconds on a software
+    // rasterizer) or within a second is motion
+    const moving = changed ? lightState.prevFrameChanged || now - lightState.prevChangeAt < 1000 : now - lightState.lastChangeAt < SETTLE_MS;
+    lightState.prevFrameChanged = changed;
     lightState.dir = dir;
     lightState.clockMs = app.clock ? app.clock.timeMs : null;
     const basis = lightBasis(dir);
