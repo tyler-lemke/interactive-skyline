@@ -36,7 +36,9 @@ export function createNightSky(app) {
   const { atmosphere: atm, env, scene, loop, invalidate, pipeline, settings } = app;
   const levelNow = () => (app.quality ? app.quality.level : 'high');
   const spec = G.volumeSpec({ n: 64, levels: 16 });
-  const skyglow = createSkyglow({ invalidate, spec });
+  // new tables change the sky that glass reflects too (the atmosphere's sky cube is redrawn from the same sky node)
+  const skyglow = createSkyglow({ invalidate, spec, onTables: () => { if (atm.refreshSkyCube) atm.refreshSkyCube(); },
+    mayAskForFrame: () => !(app.drive && app.drive.active) }); // drive seam: the drive's settle draws the frame
   const milky = createMilkyWay({ sky: atm.sky });
   // the one entry point: the city's glow and the faint sky in the dome, the glow in the haze (decision 19 ends here)
   atm.setArtificialLight({
@@ -84,11 +86,12 @@ export function createNightSky(app) {
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
     if (night && !stars.loaded) stars.load(scene).then((ok) => { if (ok) invalidate(); });
-    // twinkle (T4.10): only while the loop already draws every frame and the clock plays at up to 10 times real speed;
-    // its time is the simulation's, so an instant always shows the same stars (a capture, a seek back) and a paused
-    // clock holds them still
+    // twinkle (T4.10): only while the clock plays at up to 10 times real speed (which already asks for frames), on
+    // High and Ultra, not under reduced motion. It depends on the state alone, never on how the loop happens to be
+    // running (that made two captures of one paused instant differ, Drive's same-pose checks), and its time is the
+    // simulation's, so an instant always shows the same stars and a paused clock holds them still
     const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes
-      && loop.tier === 'continuous' && app.clock.playing && Math.abs(app.clock.rate) <= 10;
+      && app.clock.playing && Math.abs(app.clock.rate) <= 10;
     st.lastTwinkleS = (t / 1000) % 86400;
     const look = app.look ? app.look.current : null;
     stars.update({ eqjToScene: st.eqj, adaptationCdM2: look ? luminanceFromEv100(look.priorEv) : 0.001, naturalZenithCdM2: NATURAL_ZENITH_CDM2,
@@ -101,8 +104,10 @@ export function createNightSky(app) {
       if (z && magArcsec2FromCdM2(z.total) > LOAD_BELOW_MAG) milky.load(levelNow() === 'low' ? '2k' : '4k').then((ok) => { if (ok) invalidate(); });
     }
   }
-  // while the city's lights load at night, or a rebuild is pending, ask for a frame twice a second (loop.settle waits)
-  loop.add({ update: frame, demand: () => (city.loading && skyglow.visible() ? 'ambient' : skyglow.demand()) }, 45);
+  // no vote for frames of its own: a result from the worker asks for one frame when it lands (frames drawn while waiting
+  // made Drive's same-pose frames differ: the atmosphere's lazy table rebuilds depend on which frames were drawn);
+  // tests and tools wait with ready()
+  loop.add({ update: frame }, 45);
 
   // ---------------------------------------------------------------- the city
   let cityPromise = null;
@@ -373,6 +378,10 @@ export function createNightSky(app) {
       return {
         name: 'skyglow',
         async whenSettled() {
+          // the atmosphere keeps its sky-view tables while the camera stays within a tolerance and stores them in half
+          // floats, so a pose reached two ways could draw the sky a quantum apart, which the night's glow and stars carry
+          // across 8-bit steps: a settled pose rebuilds them there (about 3.5 ms, only when Drive settles after a seek)
+          if (atm.invalidate) atm.invalidate();
           const f0 = loop.frames;
           invalidate();
           while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));

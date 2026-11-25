@@ -77,7 +77,7 @@ function volumeTexture(spec) {
 /**
  * @param {{ invalidate: () => void, spec?: object, useWorker?: boolean }} o
  */
-export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), useWorker = typeof Worker !== 'undefined' } = {}) {
+export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), useWorker = typeof Worker !== 'undefined', onTables = () => {}, mayAskForFrame = () => true } = {}) {
   const sky = dataTexture(G.SKY_TABLE.az, G.SKY_TABLE.el, { repeatU: true });
   const haze = dataTexture(G.HAZE_TABLE.az * G.HAZE_TABLE.slices, G.HAZE_TABLE.el);
   const vols = [volumeTexture(spec), volumeTexture(spec), volumeTexture(spec)];
@@ -207,7 +207,9 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     st.stats.tables++;
     // shown if it is for where the camera now is (a result for a place already left is kept for a return)
     if (!st.wanted || st.wanted === key) applyTables(entry);
-    if (glow.visible()) invalidate();
+    // a result lands at any moment; a frame it asked for in the middle of another mode's settling (Drive's camera
+    // easing into a pose) changed what that mode drew (mayAskForFrame says when not to; that mode's settle draws it)
+    if (glow.visible() && mayAskForFrame()) invalidate();
     flushWaiters();
   }
   /** Put a set of tables on the GPU (sky, haze) and in the CPU twin's place. */
@@ -220,6 +222,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     st.camera = entry.camera;
     st.zenith = entry.zenith;
     st.shown = entry.camera.join(',');
+    onTables();
   }
   /**
    * The camera's place on a lattice (a quarter of the volume's cell there, at least MIN_MOVE_M): tables are made for
@@ -286,7 +289,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       if (key === st.wanted) return;
       st.wanted = key; st.wantedPoint = cam;
       const hit = cache.get(key);
-      if (hit) { if (st.shown !== key) { applyTables(hit); invalidate(); } return; }
+      if (hit) { if (st.shown !== key) applyTables(hit); return; } // (prepare runs inside a frame: it draws them)
       st.sentCamera = cam;
       post({ camera: cam });
     },

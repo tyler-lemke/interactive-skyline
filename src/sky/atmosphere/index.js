@@ -137,6 +137,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * first frame (the nodes are read when the sky's and the scene's shaders are built).
      */
     setArtificialLight({ sky = null, haze = null } = {}) { artificial.sky = sky; artificial.haze = haze; },
+    /** phase 4: the artificial light changed (new sky-glow tables): the sky cube glass reflects is redrawn before the next frame */
+    refreshSkyCube() { cubeKey = ''; },
     get artificial() { return artificial; },
     /** Aerial perspective (src/sky/atmosphere/froxels.js): its fog node goes on the scene. */
     froxels,
