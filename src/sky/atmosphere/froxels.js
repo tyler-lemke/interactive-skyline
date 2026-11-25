@@ -74,7 +74,10 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
-    return vec4(res.L, T);
+    // phase 4: the artificial light the haze gathers up to this slice (atm.setArtificialLight), added per texel when
+    // the volume is built, not per pixel (the per-pixel lookup cost a fifth of a light scene's frame on WebGL2)
+    const L = atm.artificial && atm.artificial.haze ? res.L.add(atm.artificial.haze({ view: dir, dist: dKm.mul(1000) })) : res.L;
+    return vec4(L, T);
   })();
   return new QuadMesh(material);
   };
@@ -105,9 +108,7 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     const on = U2.on;
     // the interim city glow as path radiance: what the haze in front of a surface adds (1 - T) of the glow toward it
     const view = normalize(positionWorld.sub(U2.camWorld));
-    let glow = atm.sky && atm.cityGlowNode ? atm.cityGlowNode(atm.sky, dot(view, atm.sky.up)).mul(float(1).sub(ap.a)) : vec3(0);
-    // phase 4: the artificial light gathered by the haze up to the surface (atm.setArtificialLight)
-    if (atm.artificial && atm.artificial.haze) glow = glow.add(atm.artificial.haze({ view, dist: length(positionWorld.sub(U2.camWorld)) }));
+    const glow = atm.sky && atm.cityGlowNode ? atm.cityGlowNode(atm.sky, dot(view, atm.sky.up)).mul(float(1).sub(ap.a)) : vec3(0);
     return vec4(output.rgb.mul(mix(float(1), ap.a, on)).add(ap.rgb.add(glow).mul(on)), output.a);
   })();
 

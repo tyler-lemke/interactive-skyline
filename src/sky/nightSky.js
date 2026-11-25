@@ -44,6 +44,8 @@ export function createNightSky(app) {
   atm.setArtificialLight({
     sky: (ctx) => skyglow.nodes.sky(ctx).add(milky.node(ctx)),
     haze: (ctx) => skyglow.nodes.haze(ctx),
+    // the aerial-perspective volume holds the haze's share: rebuilt when the tables, the weights or the exposure move
+    key: () => skyglow.key(),
   });
   const stars = createStars({ atm, skyglow });
   pipeline.prepare.push((cam) => skyglow.prepare(cam));

@@ -280,6 +280,8 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       if (!st.started && lastSetup && street + rest + buildings > 1e-6) start();
     },
     get weights() { return weightsArr.slice(); },
+    /** Changes whenever the haze's light does: the tables shown, the weights (the exposure is in the froxels' own key). */
+    key: () => `${st.shown || ''}|${st.volumeVersion}|${weightsArr.map((w) => w.toPrecision(4)).join(',')}`,
     /** Before a camera draws: the tables of the lattice point it is at (cached, or asked of the worker). */
     prepare(camera) {
       if (!st.started || !lastSetup) return;

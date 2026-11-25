@@ -7,7 +7,7 @@
 // Two channels, street lamps (r) and everything else (g), each divided by the cell's mean of the pattern, so the
 // cell's mean emission is what the grid says whatever the photo looks like.
 import { DataTexture, RGBAFormat, HalfFloatType, FloatType, LinearFilter, ClampToEdgeWrapping, Vector2, Vector4 } from 'three';
-import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, dot, max, min, smoothstep, clamp, select, Fn, If } from 'three/tsl';
+import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, dot, max, min, smoothstep, clamp, select, Fn, If, diffuseColor } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { toHalf } from './skyglow.js';
 
@@ -47,6 +47,8 @@ export const ground = {
   weights: u(new Vector2(0, 0), 'nlWeights'),
   /** 1 while a grid is loaded */
   on: u(0, 'nlOn'),
+  /** 1 while a drawn-lamp mask is set (else its lookup is skipped) */
+  maskOn: u(0, 'nlMaskOn'),
 };
 
 /** World position -> the grid's UV (row 0 south; world z = -north). */
@@ -71,14 +73,17 @@ function groundEmissionLit(mapNode, { street = vec3(1.3, 0.95, 0.62), rest = vec
   const e = ground.emission.sample(clamp(uv, 0, 1)).level(0);
   let pattern = float(1);
   if (mapNode) {
-    const c = mapNode.rgb;
+    // the albedo the material has already sampled (the photo, times its colour): no second lookup of a large texture
+    const c = mapNode === true ? diffuseColor.rgb : mapNode.rgb;
     const y = dot(c, vec3(0.2126, 0.7152, 0.0722));
     const mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
     const sat = mx.sub(mn).div(max(mx, 1e-4));
     // the same as detailPattern() on the CPU
-    pattern = smoothstep(0.01, 0.06, y).mul(float(1).sub(smoothstep(0.25, 0.55, y).mul(0.6))).mul(float(1).sub(smoothstep(0.12, 0.35, sat).mul(0.85))).add(0.08).pow(PATTERN_POWER);
+    const p1 = smoothstep(0.01, 0.06, y).mul(float(1).sub(smoothstep(0.25, 0.55, y).mul(0.6))).mul(float(1).sub(smoothstep(0.12, 0.35, sat).mul(0.85))).add(0.08);
+    pattern = p1.mul(p1).mul(p1); // PATTERN_POWER = 3
   }
-  const mask = ground.mask.sample(clamp(uv, 0, 1)).level(0).r;
+  const mask = float(1).toVar();
+  If(ground.maskOn.greaterThan(0), () => { mask.assign(ground.mask.sample(clamp(uv, 0, 1)).level(0).r); });
   const L = street.mul(e.r.mul(ground.weights.x)).add(rest.mul(e.g.mul(ground.weights.y)));
   return L.mul(pattern).mul(mask).mul(exposure).mul(ground.on).mul(select(inside, float(1), float(0)));
 }
@@ -149,4 +154,4 @@ export function patternMeans(em, photos, size = 512) {
 }
 
 /** setDrawnMask (section 11.7): where a plan draws real lamps the ground's own emission is suppressed (r = 1 keep). */
-export function setDrawnMask(mask) { ground.mask.value = mask || white; }
+export function setDrawnMask(mask) { ground.mask.value = mask || white; ground.maskOn.value = mask ? 1 : 0; }

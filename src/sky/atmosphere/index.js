@@ -133,10 +133,11 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     /**
      * phase 4: the artificial light's one entry point. `sky({ dir, trueDir, T, viewZenithCos })` returns the pre-exposed
      * rgb added to the sky toward `dir` (the dome and the sky cube), `haze({ view, dist })` the pre-exposed rgb the haze
-     * adds in front of a surface `dist` metres away. Setting either turns the interim city glow off. Set before the
-     * first frame (the nodes are read when the sky's and the scene's shaders are built).
+     * gathers up to `dist` metres along `view` (added per texel of the aerial-perspective volume when it is built),
+     * `key()` a string that changes whenever the haze's light does (the volume is rebuilt then). Setting either turns
+     * the interim city glow off. Set before the first frame (the nodes are read when the shaders are built).
      */
-    setArtificialLight({ sky = null, haze = null } = {}) { artificial.sky = sky; artificial.haze = haze; },
+    setArtificialLight({ sky = null, haze = null, key = null } = {}) { artificial.sky = sky; artificial.haze = haze; artificial.key = key; },
     /** phase 4: the artificial light changed (new sky-glow tables): the sky cube glass reflects is redrawn before the next frame */
     refreshSkyCube() { cubeKey = ''; },
     get artificial() { return artificial; },
@@ -269,7 +270,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
   function prepareFroxels(camera) {
     const moonOn = lights.moon.active ? lights.moon.weight : 0;
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}`;
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}`
+      + (artificial.key ? `|${artificial.key()}` : ''); // phase 4: the haze's artificial light is in the volume
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,
       sunWeight: luts.skyLux.map((x) => x * lights.sun.weight),

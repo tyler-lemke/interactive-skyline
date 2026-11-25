@@ -7,7 +7,7 @@
 // sets (its emissive colour and intensity), as before.
 import { MeshLambertMaterial } from 'three';
 import { MeshLambertNodeMaterial } from 'three/webgpu';
-import { materialEmissive, texture, uv, mix } from 'three/tsl';
+import { materialEmissive, mix } from 'three/tsl';
 import { active } from '../active.js';
 import { physical } from './shared.js';
 import { groundEmissionNode } from '../../sky/nightlightsGpu.js';
@@ -15,8 +15,7 @@ import { groundEmissionNode } from '../../sky/nightlightsGpu.js';
 export function createTerrainMaterial(map) {
   if (active.legacy) return new MeshLambertMaterial({ map });
   const material = new MeshLambertNodeMaterial({ map });
-  // the photo's colour as the pattern's input (linear, as the material reads it); without a photo no pattern
-  const photo = map ? texture(map, uv()) : null;
-  material.emissiveNode = mix(materialEmissive, groundEmissionNode(photo), physical);
+  // the albedo the material samples anyway is the pattern's input (src/sky/nightlightsGpu.js); without a photo no pattern
+  material.emissiveNode = mix(materialEmissive, groundEmissionNode(map ? true : null), physical);
   return material;
 }
