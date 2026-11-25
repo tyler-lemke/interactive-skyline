@@ -38,7 +38,7 @@ export function createMilkyWay({ sky }) {
     /** The faint sky toward the true (unrefracted) direction `trueDir`, through transmittance `T`, pre-exposed. */
     node({ trueDir, T }) {
       const e = U.eqjFromScene.mul(trueDir);
-      const ra = atan(e.y, e.x);
+      const ra = atan(e.y, e.x.add(1e-7)); // finite at the celestial poles
       const dec = asin(clamp(e.z, -1, 1));
       const uvx = fract(float(0.5).sub(ra.div(2 * Math.PI)).add(1));
       const uvy = dec.div(Math.PI).add(0.5); // three flips images: v = 0 is the bottom row (south)

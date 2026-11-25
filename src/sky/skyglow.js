@@ -93,7 +93,8 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
   /** rgb from the three channels' values `t` (vec3) with the weights and colours, pre-exposed (cd/m2 x exposure). */
   const colour = (t) => U.colours[0].mul(t.x.mul(U.weights.x)).add(U.colours[1].mul(t.y.mul(U.weights.y))).add(U.colours[2].mul(t.z.mul(U.weights.z)))
     .mul(exposure).mul(1 / STORE_SCALE);
-  const azimuth = (d) => fract(atan(d.x, d.z.negate()).div(2 * Math.PI).add(1));
+  // (atan(0, 0) is undefined in GLSL: a tiny offset keeps the zenith's pixel finite)
+  const azimuth = (d) => fract(atan(d.x, d.z.negate().add(1e-7)).div(2 * Math.PI).add(1));
 
   const nodes = {
     /** The artificial sky toward world direction `dir` (unit vec3 node), pre-exposed rgb. */

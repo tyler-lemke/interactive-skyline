@@ -124,6 +124,7 @@ export function createNightSky(app) {
     city.k = cal.k ?? meta.calibration?.k ?? 371;
     city.gamma = cal.gamma ?? 0;
     city.ledFactor = cal.ledFactor ?? 1;
+    city.facadeEscape = cal.facadeEscape ?? 1;
     city.beamSpec = lights && lights.specials ? lights.specials.find((x) => x.distribution === 'beam') : null;
     registerTall();
     city.loaded = true;
@@ -171,9 +172,13 @@ export function createNightSky(app) {
   }
   const sums = (c) => ({ sodium: sum(c.sodiumLm), led: sum(c.ledLm), other: sum(c.otherLm) });
   const sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
-  /** The registry's emitters in the volume: facades, and upward points as faces looking up. */
+  /**
+   * The registry's emitters in the volume: facades, and upward points as faces looking up; a tower's light scaled by
+   * the calibration's facade escape fraction (the share that leaves the street canyon for the sky: lights.json).
+   */
+  const escaped = (e) => { const f = city.facadeEscape; return f === 1 ? e : { ...e, intensityCd: e.intensityCd * f, upCd: (e.upCd || 0) * f }; };
   const glowEmitters = () => registry.current().filter((e) => e.distribution === 'facade' || e.distribution === 'upward')
-    .map((e) => (e.distribution === 'upward' ? { ...e, intensityCd: 0, upCd: e.intensityCd } : e));
+    .map((e) => (e.distribution === 'upward' ? { ...e, intensityCd: 0, upCd: e.intensityCd } : escaped(e)));
 
   function onEdit() {
     syncStates();
@@ -326,7 +331,7 @@ export function createNightSky(app) {
     const z = skyglow.zenith();
     if (!z || !(z.cdM2 > 0) || !skyglow.visible()) return null;
     const ids = new Set(buildingIds);
-    const ems = registry.all().filter((e) => ids.has(e.buildingId) && (e.distribution === 'facade'));
+    const ems = registry.all().filter((e) => ids.has(e.buildingId) && (e.distribution === 'facade')).map(escaped);
     const own = emitterZenith(ems, pos || (z && skyglow.stats.camera) || [0, 2, 0], G.glowMedium(atm.params), city.gamma) * skyglow.weights[2];
     return own / z.cdM2;
   }

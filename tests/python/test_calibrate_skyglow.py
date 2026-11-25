@@ -61,3 +61,9 @@ def test_constants_in_lights_json_are_the_reports():
         lights = json.loads((ROOT / "public" / "data" / city / "lights.json").read_text())
         assert lights["calibration"]["k"] == pytest.approx(r["calibration"]["k"], rel=1e-3)
         assert lights["calibration"]["provisional"] == r["provisional"]
+
+
+def test_emitter_zenith_is_the_apps():
+    m = C.medium(FIX["city"], FIX["baseM"])
+    for p, want in zip(FIX["points"], FIX["emitterZenith"]):
+        assert C.emitters_zenith(FIX["emitters"], m, p, gamma=FIX["gamma"]) == pytest.approx(want, rel=2e-4), p

@@ -196,12 +196,16 @@ function addGround(acc, o, sa, sb, cx, cz, px, h, pz, m, gamma) {
   acc[o] += E; acc[o + 1] += (E * dx) / r; acc[o + 2] += (E * he) / r; acc[o + 3] += (E * dz) / r;
 }
 
+/** The softening length of a facade emitter (m). */
+export const EMITTER_SOFT_M = 150;
 /** One facade emitter's light at a voxel (its own height `ey` above the ground). */
 function addEmitter(acc, o, Ipk, upCd, ex, ey, ez, px, h, pz, m, gamma, sign = 1) {
   const dx = px - ex, dz = pz - ez;
   const s2 = dx * dx + dz * dz;
   const dh = h - ey - s2 / (2 * EFFECTIVE_RADIUS);
-  const r2 = Math.max(s2 + dh * dh, 100), r = Math.sqrt(r2);
+  // a building's light leaves a facade some hundred metres across, not a point: softened over EMITTER_SOFT_M, so a
+  // voxel beside a tower does not take a 1/r^2 spike (it put the zenith 1.6 km east of the Strip 2.5 times too bright)
+  const r2 = s2 + dh * dh + EMITTER_SOFT_M * EMITTER_SOFT_M, r = Math.sqrt(r2);
   if (h - s2 / (2 * EFFECTIVE_RADIUS) <= 0) return;
   const c = dh / r;
   const I = facadeIntensity(Ipk, c) + (c > 0 ? upCd * c : 0);

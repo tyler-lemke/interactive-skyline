@@ -24,17 +24,19 @@
   },
   "fixed": {
    "gamma": 0.25,
-   "ledFactor": 1.0
+   "ledFactor": 1.0,
+   "facadeEscape": 0.35
   },
-  "fixedWhy": "gamma 0.25: second-order scattering adds 15 to 30 % to the first order near a city at these optical depths (Kocifaj 2007; Aube's ILLUMINA runs); ledFactor 1: the stand-in carries no information on it"
+  "fixedWhy": "gamma 0.25: second-order scattering adds 15 to 30 % to the first order near a city at these optical depths (Kocifaj 2007; Aube's ILLUMINA runs); ledFactor 1: the stand-in carries no information on it; facadeEscape 0.35: the sky-view factor half way up a facade in a dense core of towers is about a third (fitted freely it went to 0 on the stand-in, which would leave the towers no part in the sky glow, against the physics)"
  },
  "fit": {
-  "k": 509.6317212734943,
+  "k": 530.9616204541179,
   "gamma": 0.25,
   "ledFactor": 1.0,
-  "cost": 0.22117405676259563,
+  "facadeEscape": 0.35,
+  "cost": 0.26000166495227706,
   "jacobianSingularValues": [
-   2.158534658800608
+   2.0550711277416505
   ],
   "degeneracy": "gamma and k trade against each other where every site sees the city through a similar optical depth; the LED correction is weakly determined (the LED share is similar everywhere)"
  },
@@ -44,9 +46,9 @@
    "name": "A mile east of the Strip",
    "distanceKm": 1.6,
    "measured": 16.746666666666666,
-   "model": 16.528,
-   "residual": -0.219,
-   "artificialCdM2": 0.02626944890651398,
+   "model": 16.417,
+   "residual": -0.33,
+   "artificialCdM2": 0.029118193865862195,
    "tolerance": 0.5,
    "pass": true
   },
@@ -55,9 +57,9 @@
    "name": "Las Vegas valley outside the core",
    "distanceKm": 12.0,
    "measured": 17.5,
-   "model": 17.39,
-   "residual": -0.11,
-   "artificialCdM2": 0.011772356227762126,
+   "model": 17.419,
+   "residual": -0.081,
+   "artificialCdM2": 0.011462148309417526,
    "tolerance": 0.5,
    "pass": true
   },
@@ -66,9 +68,9 @@
    "name": "Mt. Charleston Road at US-95",
    "distanceKm": 35.2,
    "measured": 19.4,
-   "model": 19.864,
-   "residual": 0.464,
-   "artificialCdM2": 0.001049999467205005,
+   "model": 19.891,
+   "residual": 0.491,
+   "artificialCdM2": 0.0010201318511078423,
    "tolerance": 0.5,
    "pass": true
   },
@@ -77,9 +79,9 @@
    "name": "Tule Springs",
    "distanceKm": 24.4,
    "measured": 20.7,
-   "model": 18.092,
-   "residual": -2.608,
-   "artificialCdM2": 0.006089204915843773,
+   "model": 18.13,
+   "residual": -2.57,
+   "artificialCdM2": 0.00587301903005944,
    "tolerance": 0.5,
    "pass": false
   },
@@ -88,9 +90,9 @@
    "name": "Government Wash, Lake Mead",
    "distanceKm": 31.0,
    "measured": 20.11,
-   "model": 20.019,
-   "residual": -0.091,
-   "artificialCdM2": 0.0008877159959217654,
+   "model": 20.036,
+   "residual": -0.074,
+   "artificialCdM2": 0.0008706138425985424,
    "tolerance": 0.5,
    "pass": true
   },
@@ -99,9 +101,9 @@
    "name": "Temple Bar, Lake Mead",
    "distanceKm": 76.5,
    "measured": 21.78,
-   "model": 21.621,
-   "residual": -0.159,
-   "artificialCdM2": 6.873416104541384e-05,
+   "model": 21.627,
+   "residual": -0.153,
+   "artificialCdM2": 6.741284282041736e-05,
    "tolerance": 0.5,
    "pass": true
   },
@@ -110,9 +112,9 @@
    "name": "Sunrise Rock, Mojave National Preserve",
    "distanceKm": 102.8,
    "measured": 21.53,
-   "model": 21.843,
-   "residual": 0.313,
-   "artificialCdM2": 2.3851107402657462e-05,
+   "model": 21.845,
+   "residual": 0.315,
+   "artificialCdM2": 2.3416145414566243e-05,
    "tolerance": 0.5,
    "pass": true
   },
@@ -121,9 +123,9 @@
    "name": "Furnace Creek, Death Valley",
    "distanceKm": 156.8,
    "measured": 22.12,
-   "model": 21.95,
-   "residual": -0.17,
-   "artificialCdM2": 5.1940991616513656e-06,
+   "model": 21.951,
+   "residual": -0.169,
+   "artificialCdM2": 5.083514558897863e-06,
    "tolerance": 0.5,
    "pass": true
   },
@@ -134,76 +136,76 @@
    "measured": 21.9,
    "model": 21.982,
    "residual": 0.082,
-   "artificialCdM2": 5.092739048512789e-08,
+   "artificialCdM2": 4.976428777298427e-08,
    "tolerance": 0.5,
    "pass": true
   }
  ],
  "sitesSummary": {
-  "medianAbsResidual": 0.17,
-  "maxAbsResidual": 2.608,
+  "medianAbsResidual": 0.169,
+  "maxAbsResidual": 2.57,
   "medianLimit": 0.3,
   "siteLimit": 0.5,
   "pass": false
  },
  "secondModel": {
   "model": "Duriscoe et al. 2018 distance kernel, sum r d^-alpha, alpha = 2.3 (d/350)^0.28, one scale fitted in log",
-  "scale": 1.7311075329225808e-07,
+  "scale": 1.7137596212817915e-07,
   "sites": [
    {
     "id": "strip-east-1mi",
-    "ratio": 1.0039958086381686,
+    "ratio": 1.1241376954415034,
     "within1.5": true
    },
    {
     "id": "valley-ring",
-    "ratio": 0.7014627593087344,
+    "ratio": 0.6898924430012661,
     "within1.5": true
    },
    {
     "id": "mt-charleston-us95",
-    "ratio": 0.3097705750260709,
+    "ratio": 0.3040055631210831,
     "within1.5": false
    },
    {
     "id": "tule-springs",
-    "ratio": 0.6031998344873264,
+    "ratio": 0.587673588203975,
     "within1.5": false
    },
    {
     "id": "government-wash",
-    "ratio": 0.299787009253162,
+    "ratio": 0.2969877063110605,
     "within1.5": false
    },
    {
     "id": "temple-bar",
-    "ratio": 0.2973026873596568,
+    "ratio": 0.294539117207369,
     "within1.5": false
    },
    {
     "id": "sunrise-rock",
-    "ratio": 0.3259985214287321,
+    "ratio": 0.32329324387191705,
     "within1.5": false
    },
    {
     "id": "furnace-creek",
-    "ratio": 0.3544065315516751,
+    "ratio": 0.35037224223544056,
     "within1.5": false
    },
    {
     "id": "great-basin",
-    "ratio": 737.9604949604393,
+    "ratio": 728.4061819625422,
     "within1.5": false
    }
   ],
   "note": "the comparison is on zenith brightness; Duriscoe's kernel predicts all-sky brightness, so only its shape (a scale is fitted) is compared"
  },
  "total": {
-  "lumens": 9260012572.551216,
-  "streetLm": 2103205070.5233011,
-  "restLm": 7156807502.027914,
+  "lumens": 8885131781.209902,
+  "streetLm": 2103089052.4173226,
+  "restLm": 6782042728.79258,
   "reference": 15000000000.0,
-  "ratio": 0.6173341715034144,
+  "ratio": 0.5923421187473268,
   "tolerance": 1.5,
   "pass": false,
   "note": "with the stand-in grid this is not independent: the stand-in's total was set from the same reference's street-lamp share"
@@ -216,10 +218,10 @@
    40
   ],
   "modelMcdM2": [
-   18.53447271819377,
-   13.623055287766459,
-   4.627599367592874,
-   0.4907019670515227
+   17.760462816492534,
+   13.051454887123928,
+   4.4309916610830795,
+   0.4688816661958617
   ],
   "parkServiceMcdM2": [
    38.8,
@@ -228,10 +230,10 @@
    0.4
   ],
   "ratios": [
-   0.47769259582973633,
-   1.4161180132813367,
-   2.0567108300412773,
-   1.2267549176288066
+   0.4577438870230035,
+   1.3567000922166246,
+   1.9693296271480354,
+   1.1722041654896542
   ],
   "tolerance": 1.6,
   "pass": false
@@ -241,63 +243,63 @@
   "profile": [
    {
     "elevationDeg": 1,
-    "artificialCdM2": 0.014697552401005598,
+    "artificialCdM2": 0.014044780223082023,
     "naturalCdM2": 0.0007781516561699268,
-    "ratio": 18.887773719260785
+    "ratio": 18.04889845279084
    },
    {
     "elevationDeg": 3,
-    "artificialCdM2": 0.0072414748991715,
+    "artificialCdM2": 0.006927382094086411,
     "naturalCdM2": 0.0007781516561699268,
-    "ratio": 9.305994328681557
+    "ratio": 8.90235475200693
    },
    {
     "elevationDeg": 5,
-    "artificialCdM2": 0.004082091130298715,
+    "artificialCdM2": 0.003906736217713334,
     "naturalCdM2": 0.0007781516561699268,
-    "ratio": 5.245881182584412
+    "ratio": 5.020533191360594
    },
    {
     "elevationDeg": 10,
-    "artificialCdM2": 0.0006305781352664919,
+    "artificialCdM2": 0.0006021680775467754,
     "naturalCdM2": 0.0007268358991094485,
-    "ratio": 0.8675660297449592
+    "ratio": 0.8284787230302993
    },
    {
     "elevationDeg": 15,
-    "artificialCdM2": 0.00021877139739228052,
+    "artificialCdM2": 0.00020877608233119843,
     "naturalCdM2": 0.0005702262792263917,
-    "ratio": 0.38365716446650067
+    "ratio": 0.3661284825638665
    },
    {
     "elevationDeg": 20,
-    "artificialCdM2": 0.00010325937111184604,
+    "artificialCdM2": 9.852183443243396e-05,
     "naturalCdM2": 0.00046223267717910145,
-    "ratio": 0.22339262499140902
+    "ratio": 0.21314337842510359
    },
    {
     "elevationDeg": 25,
-    "artificialCdM2": 6.055378879886349e-05,
+    "artificialCdM2": 5.777369283410879e-05,
     "naturalCdM2": 0.0003875237821300028,
-    "ratio": 0.15625825198658252
+    "ratio": 0.14908425107888582
    },
    {
     "elevationDeg": 30,
-    "artificialCdM2": 3.8331248385901544e-05,
+    "artificialCdM2": 3.656950416446104e-05,
     "naturalCdM2": 0.00033424475642195484,
-    "ratio": 0.11468017866976404
+    "ratio": 0.10940935784881912
    },
    {
     "elevationDeg": 40,
-    "artificialCdM2": 2.0315807483992616e-05,
+    "artificialCdM2": 1.9381830185518904e-05,
     "naturalCdM2": 0.0002654688576347379,
-    "ratio": 0.07652802541511443
+    "ratio": 0.07300980747122746
    },
    {
     "elevationDeg": 50,
-    "artificialCdM2": 1.323803108162538e-05,
+    "artificialCdM2": 1.2629707554285533e-05,
     "naturalCdM2": 0.00022493445808136766,
-    "ratio": 0.05885283737557303
+    "ratio": 0.05614838945537135
    }
   ],
   "reachDeg": 30,
@@ -309,8 +311,9 @@
   "pass": true
  },
  "calibration": {
-  "k": 509.6317212734943,
+  "k": 530.9616204541179,
   "gamma": 0.25,
-  "ledFactor": 1.0
+  "ledFactor": 1.0,
+  "facadeEscape": 0.35
  }
 }

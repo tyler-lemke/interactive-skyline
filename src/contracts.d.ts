@@ -117,14 +117,49 @@ export interface LightRegistry {
   setBuildingState(buildingId: string, s: { visible: boolean; dx: number; dz: number }): void;
   readonly version: number;                                    // bumps on any change; sky glow recomputes when it moves
   totals(): { lumens: number; byBuilding: Map<string, number> };
+  // phase 4 (src/sky/lightRegistry.js)
+  current(): Emitter[];                                        // where they are now: hidden ones out, moved ones carried
+  all(): Emitter[];                                            // every registered emitter at home
+  buildingEmitters(): Emitter[];                               // the facade emitters sky glow gathers
+  satelliteShare(grid: { x0: number; y0: number; step: number; nx: number; ny: number }, k: number): Float32Array;
+  baseRadiance(radiance: Float32Array, share: Float32Array): { base: Float32Array; capped: number };
+  on(fn: (version: number) => void): () => void;
+}
+/** Facade emitters (buildings) carry these too (phase 4). */
+export interface FacadeEmitter extends Emitter { distribution: 'facade'; upCd?: number; lumens?: number; facadeArea?: number }
+
+// src/sky/skyglow.js (as built in phase 4: the volume and the view tables on the CPU, in a worker; the GPU reads them)
+export interface Skyglow {
+  nodes: {
+    sky(o: { dir: Node }): Node;                               // vec3 pre-exposed artificial sky toward a world direction
+    haze(o: { view: Node; dist: Node }): Node;                 // vec3 pre-exposed light the haze adds in front of a surface
+    /** section 11.7's fluence at a world position for T6.5: vec4(net flux xyz, scalar illuminance), lux, with the
+     *  lights-out factor and switch-on states; not pre-exposed; zero outside the volume (+-100 km, 0..20 km). */
+    fluence(posWorld: Node): Node;
+  };
+  fluence(pos: Vector3 | [number, number, number]): { E: number; F: [number, number, number] } | null;   // the CPU twin
+  luminance(pos: Vector3, dir: Vector3): { cdM2: number; channels: number[] } | null;   // cd/m2, artificial part only
+  zenith(pos?: Vector3): { cdM2: number; magArcsec2: number; channels: number[] } | null;
+  tableLuminance(dir: Vector3): number;
+  emittersZenith(emitters: Emitter[], pos: Vector3): number;
+  setWeights(street: number, rest: number, buildings: number): void;
+  readonly weights: [number, number, number];
+  settled(): Promise<void>;
+  readonly stats: { results: number; volumeBuilds: number; tables: number; pending: boolean; volumeVersion: number; camera: number[] | null };
 }
 
-// src/sky/skyglow.js
-export declare function createSkyglow(ctx: AppContext): Subsystem & {
-  fluence: Texture;                                            // rgb: flux vector, a: scalar fluence (lux at cityFactor = 1)
-  cpu: { luminance(posWorld: Vector3, dir: Vector3): number;   // cd/m2, artificial part only
-         zenith(posWorld: Vector3): { cdM2: number; magArcsec2: number } };
-};
+// src/sky/nightSky.js: window.__skyline.night (phase 4)
+export interface NightSky {
+  skyglow: Skyglow; registry: LightRegistry; nightlights: NightLights & { readonly source: string | null };
+  stars: { readonly loaded: boolean; count(o: object): { count: number; limitZenith: number } };
+  milky: { readonly loaded: '2k' | '4k' | null };
+  readout(): { zenithCdM2: number; naturalCdM2: number; artificialCdM2: number; magArcsec2: number; limitingMag: number;
+               bortle: number; stars: number; milkyWay: boolean; cityFactor: number; adaptationCdM2: number } | null;
+  cityTerms(): { cityLux: number; emissionLux: number } | null;
+  glowShareOf(buildingIds: string[], pos?: Vector3): number | null;   // the share of the glow overhead those buildings make
+  ready(): Promise<boolean>;
+  settled(): Promise<void>;
+}
 
 // src/weather/service.js
 export interface WeatherService extends Subsystem {
@@ -209,6 +244,8 @@ export interface Environment {
                on(type: 'strike', fn: (s: Strike) => void): () => void };
   precipitation: { setShelter(v: { matrixWorld: Matrix4; halfSize: Vector3 } | null): void;   // no rain drawn inside this box (car, cabin)
                    setIlluminators(spots: { position: Vector3; direction: Vector3; coneDeg: number; candela: number; color: Color }[]): void };  // up to 4; lights rain in headlights
+  setCityFactor(f: number): void;       // phase 4: the lights-out slider, 0..1; not persisted; freeze({ lights }) wins over it
+  readonly cityFactor: number;
   freeze(o: { time?: string | number; weather?: string | WeatherSample; seed?: number; ev100?: number;
               lights?: number; sunAzAlt?: [number, number] }): void;       // pin anything for tests and screenshots
   unfreeze(): void;

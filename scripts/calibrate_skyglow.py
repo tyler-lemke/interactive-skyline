@@ -13,9 +13,12 @@ and street-lamp cells, fitted to measured zenith brightness by least squares in 
   gamma       the multiple-scattering factor: each source's light is multiplied by (1 + gamma tau) along its path
   ledFactor   the LED correction: the satellite's band starts at 500 nm and under-reports white LED light; street LED
               lumens are raised by it
+  facadeEscape  the share of the registry's towers' facade light that leaves the street canyon for the sky (0 to 1; the
+              rest strikes neighbouring walls and ground, where most of it is absorbed)
 
 The model is linear in emission, so each site's zenith is a sum of precomputed responses:
-  art = (1 + gamma tau) [ Z(base as the rest) / k - Z(street lamps as the rest) + Z(street lamps) + (ledFactor - 1) Z(LED) ]
+  art = (1 + gamma tau) [ Z(base as the rest) / k - Z(street lamps as the rest) + Z(street lamps) + (ledFactor - 1) Z(LED)
+                          + Z(the registry's buildings) ]
 with Z the direct sum for unit coefficients (the street lamps' satellite share is taken out of the rest and put back
 with the street lamps' own distribution). Then the shape checks of section 8.2: the fall-off with distance against the
 Park Service's Garstang run, the total emission against Duriscoe, Luginbuhl and Elvidge (2014), a second model
@@ -52,9 +55,11 @@ SAMPLES = 48
 # on the stand-in grid (k and gamma trade along a valley to the bounds; the LED correction is undetermined because the
 # stand-in's LED share hardly varies between the sites' directions), so gamma and the LED correction are held at
 # priors and k alone is fitted. Free them with --free once the real grid is in.
-DEFAULT_FIXED = {"gamma": 0.25, "ledFactor": 1.0}
+DEFAULT_FIXED = {"gamma": 0.25, "ledFactor": 1.0, "facadeEscape": 0.35}
 FIXED_WHY = ("gamma 0.25: second-order scattering adds 15 to 30 % to the first order near a city at these optical depths "
-             "(Kocifaj 2007; Aube's ILLUMINA runs); ledFactor 1: the stand-in carries no information on it")
+             "(Kocifaj 2007; Aube's ILLUMINA runs); ledFactor 1: the stand-in carries no information on it; facadeEscape 0.35: "
+             "the sky-view factor half way up a facade in a dense core of towers is about a third (fitted freely it went to 0 "
+             "on the stand-in, which would leave the towers no part in the sky glow, against the physics)")
 DEFAULT_EXCLUDE = ["tule-springs"]
 EXCLUDE_WHY = {"tule-springs": ("its coordinates are approximate and its reading (20.7) is 1.3 mag darker than Mt. Charleston Road "
                                 "(19.4) at about the same distance; with the approximate place no distance model reproduces both. "
@@ -198,6 +203,106 @@ def direct_luminance(grid, A, B, m, pos, view=(0.0, 1.0, 0.0), gamma=0.0, sample
     return (L, LT) if tau_moment else L
 
 
+# ---------------------------------------------------------------- the registry's buildings (skyglow.cpu.js addEmitter,
+# phaseTable, inscatter; skyglow.js emitterZenith): facade emitters as points softened over EMITTER_SOFT_M, their
+# light at each height summed and scattered down with the one-sided lobe of the app
+EMITTER_SOFT_M = 150.0
+PT = {"g": 17, "mu": 33, "th": 96, "ph": 24}
+_phase_tables = {}
+
+
+def phase_table(g):
+    key = round(g, 4)
+    if key in _phase_tables:
+        return _phase_tables[key]
+    ray = np.zeros((PT["g"], PT["mu"]))
+    mie = np.zeros((PT["g"], PT["mu"]))
+    i = np.arange(PT["th"])
+    ct = 1 - 2 * (i + 0.5) / PT["th"]
+    st = np.sqrt(1 - ct * ct)
+    ph = 2 * math.pi * (np.arange(PT["ph"]) + 0.5) / PT["ph"]
+    for a in range(PT["g"]):
+        g_in = min(a / (PT["g"] - 1), 0.995)
+        n = (2 * max(g_in, 0.01) - 1) / max(1 - g_in, 1e-3)
+        w = np.where(ct > 0, np.power(np.maximum(ct, 1e-300), n), 0.0)
+        keep = w > 0
+        x = (st[keep][:, None] * np.cos(ph)[None, :]).ravel()
+        z = np.repeat(ct[keep], PT["ph"])
+        ww = np.repeat(w[keep], PT["ph"])
+        for b in range(PT["mu"]):
+            mu = -1 + 2 * b / (PT["mu"] - 1)
+            sv = math.sqrt(max(0.0, 1 - mu * mu))
+            c = x * sv + z * mu
+            ray[a, b] = float((ww * rayleigh_phase(c)).sum() / ww.sum())
+            mie[a, b] = float((ww * mie_phase(c, g)).sum() / ww.sum())
+    _phase_tables[key] = (ray, mie)
+    return ray, mie
+
+
+def lookup_phase(t, g_in, mu):
+    fa = min(max(g_in, 0.0), 1.0) * (PT["g"] - 1)
+    fb = (min(max(mu, -1.0), 1.0) + 1) * 0.5 * (PT["mu"] - 1)
+    a0, b0 = min(int(math.floor(fa)), PT["g"] - 2), min(int(math.floor(fb)), PT["mu"] - 2)
+    ta, tb = fa - a0, fb - b0
+    out = []
+    for arr in t:
+        out.append((arr[a0, b0] * (1 - tb) + arr[a0, b0 + 1] * tb) * (1 - ta) + (arr[a0 + 1, b0] * (1 - tb) + arr[a0 + 1, b0 + 1] * tb) * ta)
+    return out
+
+
+def facade_intensity(ipk, c):
+    s = np.sqrt(np.maximum(0, 1 - c * c))
+    return ipk * (s + np.where(c > 0, (G_GROUND * math.pi / 2) * c, 0))
+
+
+def emitters_zenith(emitters, m, pos, gamma=0.0, samples=96, top_m=20000.0, tau_moment=False):
+    """skyglow.js emitterZenith: the zenith luminance (cd/m2) the facade emitters put over `pos`."""
+    if not emitters:
+        return (0.0, 0.0) if tau_moment else 0.0
+    E = np.array([e["position"] for e in emitters], np.float64)
+    ipk = np.array([e["intensityCd"] for e in emitters], np.float64)
+    up = np.array([e.get("upCd", 0) for e in emitters], np.float64)
+    ex, ey, ez = E[:, 0], np.maximum(E[:, 1], 0), E[:, 2]
+    p = (pos[0], max(pos[1], 1.0), pos[2])
+    t = phase_table(m["g"])
+    L = LT = 0.0
+    tauV, prev_h = 0.0, p[1]
+    for s in range(samples):
+        a, b = s / samples, (s + 1) / samples
+        h0, h1 = p[1] + (top_m - p[1]) * a * a, p[1] + (top_m - p[1]) * b * b
+        h, dt = 0.5 * (h0 + h1), h1 - h0
+        tauV += float(slant_depth(m, prev_h, h, h - prev_h))
+        prev_h = h
+        dx, dz = p[0] - ex, p[2] - ez
+        s2 = dx * dx + dz * dz
+        dh = h - ey - s2 / (2 * EFFECTIVE_RADIUS)
+        ok = (h - s2 / (2 * EFFECTIVE_RADIUS)) > 0
+        r2 = s2 + dh * dh + EMITTER_SOFT_M ** 2
+        r = np.sqrt(r2)
+        c = dh / r
+        I = facade_intensity(ipk, c) + np.where(c > 0, up * c, 0)
+        tau = slant_depth(m, ey, ey + dh, r)
+        Eh = np.where(ok, I * np.exp(-tau) / r2, 0)
+        moments = []
+        for weight in (1 + gamma * tau, tau):
+            e_ = Eh * weight
+            F = np.array([(e_ * dx / r).sum(), (e_ * dh / r).sum(), (e_ * dz / r).sum()])
+            Es = float(e_.sum())
+            if Es <= 0:
+                moments.append(0.0)
+                continue
+            Fl = float(np.linalg.norm(F))
+            mu = -(F[1]) / Fl if Fl > 0 else 0.0  # the viewer looks up: -v = (0, -1, 0)
+            pr, pm = lookup_phase(t, Fl / Es, mu)
+            ray = m["ray"] * m["rayBase"] * math.exp(-h / m["rayH"])
+            mie = m["mieSca"] * math.exp(-h / m["mieH"]) + m["bgSca"] * math.exp(-h / m["bgH"])
+            moments.append(Es * (ray * pr + mie * pm))
+        Tv = math.exp(-tauV)
+        L += moments[0] * Tv * dt
+        LT += moments[1] * Tv * dt
+    return (L, LT) if tau_moment else L
+
+
 # ---------------------------------------------------------------- data
 def load_city(city):
     pub = ROOT / "public" / "data" / city
@@ -215,8 +320,10 @@ def load_city(city):
     assert (lmeta["nx"], lmeta["ny"]) == (g["nx"], g["ny"])
     terrain = json.loads((pub / "terrain.json").read_text())
     cities = json.loads((ROOT / "data" / "cities.json").read_text())
+    em_path = ROOT / "data" / "derived" / city / "emitters.json"
+    emitters = json.loads(em_path.read_text())["emitters"] if em_path.exists() else []
     return {"meta": meta, "grid": grid, "radiance": radiance, "ratio": ratio, "lamps": lamps, "proj": terrain["projection"],
-            "base": cities[city]["base"], "standIn": meta.get("source") == "stand-in"}
+            "base": cities[city]["base"], "standIn": meta.get("source") == "stand-in", "emitters": emitters}
 
 
 def site_points(sites, proj):
@@ -256,13 +363,17 @@ def responses(d, m, points):
         for name, (A, B) in comps.items():
             vals = [direct_luminance(g, A, B, m, p, tau_moment=True) for p in pts]
             r[name] = (float(np.mean([v[0] for v in vals])), float(np.mean([v[1] for v in vals])))
+        # the registry's buildings (the app adds them to the base's light; their satellite share is taken out of the base,
+        # a small correction left out here)
+        vals = [emitters_zenith(d["emitters"], m, p, tau_moment=True) for p in pts]
+        r["buildings"] = (float(np.mean([v[0] for v in vals])), float(np.mean([v[1] for v in vals])))
         out.append(r)
     return out
 
 
-def artificial(R, k, gamma, led):
+def artificial(R, k, gamma, led, escape=1.0):
     z = lambda c: R[c][0] + gamma * R[c][1]  # noqa: E731
-    return z("baseRest") / k - z("streetRest") + z("street") + (led - 1) * z("led")
+    return z("baseRest") / k - z("streetRest") + z("street") + (led - 1) * z("led") + (escape * z("buildings") if "buildings" in R else 0)
 
 
 def mag_of(cd):
@@ -274,12 +385,14 @@ def fit(Rs, measured, natural, fixed=None):
     from scipy.optimize import least_squares
     fixed = fixed or {}
     if fixed.get("gamma") is not None and fixed.get("ledFactor") is not None:
+        esc = fixed.get("facadeEscape", 1.0)
+
         def res1(p):
-            return [mag_of(natural + max(artificial(R, math.exp(p[0]), fixed["gamma"], fixed["ledFactor"]), 0)) - mm for R, mm in zip(Rs, measured)]
+            return [mag_of(natural + max(artificial(R, math.exp(p[0]), fixed["gamma"], fixed["ledFactor"], esc), 0)) - mm for R, mm in zip(Rs, measured)]
         r = least_squares(res1, x0=[math.log(371)], bounds=([math.log(100)], [math.log(3000)]))
         sv = np.linalg.svd(r.jac, compute_uv=False).tolist()
-        return {"k": math.exp(r.x[0]), "gamma": fixed["gamma"], "ledFactor": fixed["ledFactor"], "residuals": list(map(float, r.fun)),
-                "cost": float(r.cost), "jacobianSingularValues": sv}
+        return {"k": math.exp(r.x[0]), "gamma": fixed["gamma"], "ledFactor": fixed["ledFactor"], "facadeEscape": esc,
+                "residuals": list(map(float, r.fun)), "cost": float(r.cost), "jacobianSingularValues": sv}
 
     def unpack(p):
         k = math.exp(p[0])
@@ -334,7 +447,7 @@ def main():
               "medium": m, "natural": natural}
     if a.from_city:
         src = json.loads((ROOT / "public" / "data" / a.from_city / "lights.json").read_text())["calibration"]
-        cal = {"k": src["k"], "gamma": src["gamma"], "ledFactor": src["ledFactor"], "from": a.from_city}
+        cal = {"k": src["k"], "gamma": src["gamma"], "ledFactor": src["ledFactor"], "facadeEscape": src.get("facadeEscape", 1.0), "from": a.from_city}
         report["fit"] = {**cal, "note": f"no measured sites for {city}: {a.from_city}'s constants (k, gamma, the LED correction are properties of the product and the model, not of a city)"}
     else:
         sites = ref["sites"]
@@ -346,10 +459,10 @@ def main():
         use = [i for i, s_ in enumerate(sites) if s_["id"] not in exclude]
         f = fit([Rs[i] for i in use], [measured[i] for i in use], natural, fixed)
         report["fitChoices"] = {"excluded": {x: EXCLUDE_WHY.get(x, "") for x in exclude}, "fixed": fixed or {}, "fixedWhy": FIXED_WHY if fixed else None}
-        cal = {"k": f["k"], "gamma": f["gamma"], "ledFactor": f["ledFactor"]}
+        cal = {"k": f["k"], "gamma": f["gamma"], "ledFactor": f["ledFactor"], "facadeEscape": f.get("facadeEscape", 1.0)}
         rows = []
         for s, R, mm, p in zip(sites, Rs, measured, pts):
-            art = artificial(R, cal["k"], cal["gamma"], cal["ledFactor"])
+            art = artificial(R, cal["k"], cal["gamma"], cal["ledFactor"], cal["facadeEscape"])
             model = mag_of(natural + art)
             dist = float(np.mean([math.hypot(q[0], q[2]) for q in p])) / 1000
             rows.append({"id": s["id"], "name": s["name"], "distanceKm": round(dist, 1), "measured": mm, "model": round(model, 3),
@@ -413,6 +526,7 @@ def main():
         p = ROOT / "public" / "data" / city / "lights.json"
         lights = json.loads(p.read_text())
         lights["calibration"] = {"k": round(cal["k"], 2), "gamma": round(cal["gamma"], 4), "ledFactor": round(cal["ledFactor"], 4),
+                                 "facadeEscape": round(cal["facadeEscape"], 4),
                                  "source": f"scripts/calibrate_skyglow.py on {date.today().isoformat()}; report data/skyglow_report-{city}.json",
                                  "provisional": d["standIn"], **({"from": cal["from"]} if "from" in cal else {})}
         p.write_text(json.dumps(lights, indent=1) + "\n")

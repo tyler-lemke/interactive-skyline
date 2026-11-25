@@ -19,16 +19,17 @@
  },
  "natural": 0.000174,
  "fit": {
-  "k": 509.63,
+  "k": 530.96,
   "gamma": 0.25,
   "ledFactor": 1.0,
+  "facadeEscape": 0.35,
   "from": "lv",
   "note": "no measured sites for slc: lv's constants (k, gamma, the LED correction are properties of the product and the model, not of a city)"
  },
  "total": {
-  "lumens": 5200273280.522776,
-  "streetLm": 2188382660.7578583,
-  "restLm": 3011890619.7649174
+  "lumens": 4988804454.492786,
+  "streetLm": 2179677229.9967995,
+  "restLm": 2809127224.4959865
  },
  "fallOff": {
   "km": [
@@ -38,20 +39,21 @@
    40
   ],
   "modelMcdM2": [
-   4.241041560280356,
-   2.684832065355155,
-   1.5214916843102895,
-   0.7200191607230849
+   4.059226048991231,
+   2.568094262999875,
+   1.4546732800144604,
+   0.6883100785341826
   ],
   "note": "no published run for this city"
  },
  "predictions": {
-  "zenithAtOriginMag": 17.197298631292334
+  "zenithAtOriginMag": 17.243043219312547
  },
  "calibration": {
-  "k": 509.63,
+  "k": 530.96,
   "gamma": 0.25,
   "ledFactor": 1.0,
+  "facadeEscape": 0.35,
   "from": "lv"
  }
 }

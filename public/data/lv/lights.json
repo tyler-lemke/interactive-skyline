@@ -7,9 +7,10 @@
   "ledNightDim": 0.03
  },
  "calibration": {
-  "k": 509.63,
+  "k": 530.96,
   "gamma": 0.25,
   "ledFactor": 1.0,
+  "facadeEscape": 0.35,
   "source": "scripts/calibrate_skyglow.py on 2026-11-25; report data/skyglow_report-lv.json",
   "provisional": true
  },
