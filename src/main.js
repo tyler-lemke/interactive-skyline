@@ -36,6 +36,7 @@ import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosp
 import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
 import { initDrive } from './drive/index.js'; // drive seam
 import { createNightSky } from './sky/nightSky.js'; // phase 4, the honest night
+import { initNightRows } from './ui/nightRows.js'; // phase 4
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -100,6 +101,7 @@ initCityMenu(app);
 initSkyPopover(app);
 initTransport(app);
 initWeather(app);
+initNightRows(app); // phase 4: the lights-out slider and the readout in #sky
 
 // ------------------------------------------------------------------ go
 app.views.resize();
@@ -144,8 +146,8 @@ if (new URLSearchParams(location.search).get('bench') === '1') {
 
 // extras, the fountain show and animated LED surfaces (skyline-integration v7, src/attractions.js): a subsystem of
 // the frame loop, its show time from the simulation clock (plan 01, T2.11)
-const attractions = initAttractions({ cityId, scene, camera, renderer, settings, invalidate, groundY, tall, loop, clock: app.clock, env: app.env });
-if (app.nightSky) app.nightSky.attachBeam(attractions); // phase 4: the Luxor beam as scattered light (src/sky/beam.js)
+initAttractions({ cityId, scene, camera, renderer, settings, invalidate, groundY, tall, loop, clock: app.clock, env: app.env });
+if (app.nightSky) app.nightSky.attachBeam(window.__skyline.attractions); // phase 4: the Luxor beam as scattered light (src/sky/beam.js)
 
 // drive seam: Drive mode, offered for cities with routes; it adds window.__skyline.drive and .terrain
 initDrive(app, { terrainData });

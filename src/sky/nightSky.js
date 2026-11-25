@@ -165,6 +165,8 @@ export function createNightSky(app) {
     const streetLumens = cells ? sums(cells) : null;
     skyglow.setSources({ emission: em, emitters: glowEmitters(), medium: G.glowMedium(atm.params), gamma: city.gamma, streetLumens });
     city.terms = cityTermsFrom(em);
+    // the anchor: this city as built, nothing hidden (a rebuild after an edit or a new cutoff keeps the first one)
+    if (!city.anchor) city.anchor = { ...city.terms, buildingLm: city.terms.allBuildingLm };
     invalidate();
   }
   const sums = (c) => ({ sodium: sum(c.sodiumLm), led: sum(c.ledLm), other: sum(c.otherLm) });
@@ -209,17 +211,28 @@ export function createNightSky(app) {
     const all = registry.all().filter((e) => e.distribution === 'facade');
     let allLm = 0;
     for (const e of all) allLm += e.lumens || 0;
-    return { streetGle: mean(em.street.a, G.GARSTANG.F_STREET), restGle: mean(em.rest.a, 0.1), buildingLm: totals.lumens, allBuildingLm: allLm };
+    // the ground's emission-weighted mean upward luminance (cd/m2) per channel, for the prior's ground term
+    const meanA = (a) => { let s1 = 0, s2 = 0; for (let i = 0; i < a.length; i++) { s1 += a[i]; s2 += a[i] * a[i]; } return s1 > 0 ? s2 / s1 : 0; };
+    return { streetGle: mean(em.street.a, G.GARSTANG.F_STREET), restGle: mean(em.rest.a, 0.1), buildingLm: totals.lumens, allBuildingLm: allLm,
+      streetCdM2: meanA(em.street.a), restCdM2: meanA(em.rest.a) };
   }
-  /** { cityLux, emissionLux } now (switch-on, the hour, cityFactor applied), for the look's prior. */
+  /**
+   * { cityLux, emissionLux } now (switch-on, the hour, cityFactor applied), for the look's prior. Each city's own
+   * reference night (every light on at 22:00, nothing hidden) gives the phase 2-3 values (PHOTOMETRY.cityPrior: 1 lux
+   * each); from there they move in proportion to the data: an edit, the slider, the switch-on, the hour. The anchor is
+   * the city's own (measured at its first build here), so no city reads another's numbers, and the night keeps the
+   * exposure it was tuned for while every change of the lights moves it.
+   */
   function cityTerms() {
     const s = env.state;
     if (!city.terms || !s) return null;
     const cf = s.lights.cityFactor ?? 1;
     const w = skyglow.weights;
-    const T = city.terms, P = PHOTOMETRY.cityPrior;
-    const cityLux = P.luxPerGle * (T.streetGle * w[0] + T.restGle * w[1]);
-    const emissionLux = P.emissionLuxPerLm * T.buildingLm * cf * (s.lights.windows || 0);
+    const T = city.terms, A = city.anchor, P = PHOTOMETRY.cityPrior;
+    const ground = T.streetGle * w[0] + T.restGle * w[1];
+    const groundRef = A.streetGle + A.restGle * restHourCurve(22);
+    const cityLux = P.lux * (groundRef > 0 ? ground / groundRef : 0);
+    const emissionLux = P.emissionLux * (A.buildingLm > 0 ? (T.buildingLm / A.buildingLm) : 0) * cf * (s.lights.windows || 0);
     return { cityLux, emissionLux };
   }
 

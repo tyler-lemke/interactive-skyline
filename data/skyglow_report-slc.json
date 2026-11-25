@@ -1,0 +1,57 @@
+{
+ "city": "slc",
+ "built": "2026-11-25",
+ "nightLights": "stand-in",
+ "provisional": true,
+ "provisionalNote": "PROVISIONAL: fitted on the labelled stand-in night-lights grid (scripts/lib/nightlights_standin.py), not on VNP46A4. k, gamma and the LED correction must be fitted again on the real grid: uv run scripts/build_nightlights.py <city> --raw <dir>, then this script.",
+ "model": "src/sky/skyglow.cpu.js directZenith (direct sums, single scattering x (1 + gamma tau)); medium: the city's clear air (decision 18)",
+ "medium": {
+  "ray": 1.16e-05,
+  "rayH": 8434.0,
+  "rayBase": 0.8571537146590059,
+  "mieSca": 3.1e-05,
+  "mieExt": 3.3333333333333335e-05,
+  "mieH": 1800,
+  "bgSca": 2.325e-06,
+  "bgExt": 2.5e-06,
+  "bgH": 8000.0,
+  "g": 0.76
+ },
+ "natural": 0.000174,
+ "fit": {
+  "k": 509.63,
+  "gamma": 0.25,
+  "ledFactor": 1.0,
+  "from": "lv",
+  "note": "no measured sites for slc: lv's constants (k, gamma, the LED correction are properties of the product and the model, not of a city)"
+ },
+ "total": {
+  "lumens": 5200273280.522776,
+  "streetLm": 2188382660.7578583,
+  "restLm": 3011890619.7649174
+ },
+ "fallOff": {
+  "km": [
+   5,
+   10,
+   20,
+   40
+  ],
+  "modelMcdM2": [
+   4.241041560280356,
+   2.684832065355155,
+   1.5214916843102895,
+   0.7200191607230849
+  ],
+  "note": "no published run for this city"
+ },
+ "predictions": {
+  "zenithAtOriginMag": 17.197298631292334
+ },
+ "calibration": {
+  "k": 509.63,
+  "gamma": 0.25,
+  "ledFactor": 1.0,
+  "from": "lv"
+ }
+}

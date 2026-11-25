@@ -3,9 +3,9 @@
  "standInNote": "STAND-IN, not a measurement: built by scripts/lib/nightlights_standin.py from the street-lamp inventories (lamp-cells.bin) and building footprints and heights (buildings.json), because the VNP46A4 tiles need a NASA Earthdata token this project does not have. `uv run scripts/build_nightlights.py <city> --raw <dir>` with the real tiles replaces it with no other change. Every constant fitted on it (calibrate_skyglow.py: k, the multiple-scattering factor, the LED correction) must be fitted again on the real grid.",
  "standIn": {
   "streetLm": 2222502369.5,
-  "restLm": 11247208960.803032,
-  "totalLm": 13469711330.303032,
-  "streetShare": 0.165,
+  "restLm": 4946860112.758066,
+  "totalLm": 7169362482.258066,
+  "streetShare": 0.31,
   "coreLmPerM2": 60.0,
   "coreLm": 398565072.70077175,
   "sensorSigmaM": 315.0,
@@ -54,8 +54,8 @@
      "decode": "ratio = v / 64"
     }
    ],
-   "maxRadiance": 864.4939527218689,
-   "sumRadiance": 910392.2097433372
+   "maxRadiance": 734.0332745986394,
+   "sumRadiance": 486556.0384129434
   },
   "region": {
    "file": "nightlights-region.bin",
@@ -79,8 +79,8 @@
      "decode": "ratio = v / 64"
     }
    ],
-   "maxRadiance": 794.0131215341623,
-   "sumRadiance": 227598.0524358343
+   "maxRadiance": 660.4061433640195,
+   "sumRadiance": 121639.00960323584
   }
  },
  "calibration": {

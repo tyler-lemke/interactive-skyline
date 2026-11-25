@@ -169,7 +169,7 @@ def test_standin_keeps_the_street_lamps_share_and_conserves_light():
         cfg = json.loads((ROOT / "data" / "cities.json").read_text())[city]["nightlights"]
         g = bn.grid_of(cfg["metro"])
         r, ratio, d = S.build_standin(ROOT / "public" / "data" / city, g)
-        assert abs(d["streetLm"] / d["totalLm"] - S.STREET_SHARE) < 1e-6
+        assert abs(d["streetLm"] / d["totalLm"] - S.STREET_SHARE_BY_CITY[city]) < 1e-6
         assert (ratio >= 1).all() and (ratio <= S.RATIO_MAX).all()
         # the region grid holds the metro grid's light (radiance x area is kept)
         rr, _ = S.to_region(r, ratio, g, bn.grid_of(cfg["region"]))

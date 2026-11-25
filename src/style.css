@@ -462,3 +462,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   #sky { max-height: calc(100vh - 28px - 2 * var(--gap) - 54px); }
   .selecting #sky { max-height: calc(100vh - 190px - 2 * var(--gap) - 54px); }
 }
+
+/* ---- the lights-out slider and the night's readout in #sky (plan 01, phase 4) */
+.sky-night { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.sky-night label { font-size: 13px; }
+#sky-readout { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+#sky-readout:empty { display: none; }

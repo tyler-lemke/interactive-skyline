@@ -40,7 +40,13 @@ import numpy as np
 K_STANDIN = 371.0  # nW cm-2 sr-1 per cd/m2 toward the zenith (Otus 3, Buhler et al. 2025)
 G = 0.15  # ground reflectance (Garstang's default)
 F_STREET = 0.02  # direct-upward fraction of street luminaires
-STREET_SHARE = 0.165  # street lamps' share of the city's emission (see above)
+# street lamps' share of the city's emission, per city: Las Vegas' from its inventory (2.47e9 lm) over Duriscoe,
+# Luginbuhl and Elvidge's total (1.5e10 lm); Salt Lake City has no published total, so its share is what an ASSUMED
+# 3,000 lm per person over the Wasatch Front's 2.4 million people (the metro grid holds Ogden to Provo) gives against
+# its 2.2e9 lm of lamps (OSM and the rule): Las Vegas' 7,680 lm per person is the brightest in the West, and the same
+# street share gave Salt Lake City about 6,000. A stand-in assumption, replaced by the real grid
+STREET_SHARE_BY_CITY = {"lv": 0.165, "slc": 0.31}
+STREET_SHARE = STREET_SHARE_BY_CITY["lv"]
 # lumens per m2 of built area (footprint raised with height, floor_area_grid) for the light that follows buildings
 # rather than developed land: the same in both cities, so a small downtown is not handed a fixed share of the city's
 # light. 60 makes the Strip (Flamingo Road) the brightest Las Vegas cell, at about 1,200 nW cm-2 sr-1 after the
@@ -106,15 +112,16 @@ def gaussian_smooth(a, sigma_cells):
     return np.apply_along_axis(lambda m: np.convolve(m, k, mode="same"), 0, out)
 
 
-def build_standin(public_dir, grid):
+def build_standin(public_dir, grid, street_share=None):
     """(radiance, off-nadir ratio, details) on the metro grid, row 0 = south. `grid`: x0, y0, cell, nx, ny."""
+    street_share = street_share or STREET_SHARE_BY_CITY.get(public_dir.name, STREET_SHARE)
     meta, lamps = read_lamp_cells(public_dir)
     assert (meta["nx"], meta["ny"], meta["step"], meta["x0"], meta["y0"]) == (grid["nx"], grid["ny"], grid["cell"], grid["x0"], grid["y0"]), \
         "lamp-cells.bin is not on the metro grid of cities.json"
     cell_area = grid["cell"] ** 2
     street_lm = lamps.sum(axis=0) * LUMINAIRE_EFFICIENCY
     total_street = street_lm.sum()
-    rest_total = total_street * (1 - STREET_SHARE) / STREET_SHARE
+    rest_total = total_street * (1 - street_share) / street_share
 
     developed = gaussian_smooth(street_lm, SMOOTH_M / grid["cell"])
     developed *= street_lm.sum() / max(developed.sum(), 1e-9)
@@ -130,7 +137,7 @@ def build_standin(public_dir, grid):
     radiance = K_STANDIN * gaussian_smooth(i0, SENSOR_SIGMA_M / grid["cell"])
     details = {
         "streetLm": float(total_street), "restLm": float(rest_lm.sum()), "totalLm": float(total_street + rest_lm.sum()),
-        "streetShare": STREET_SHARE, "coreLmPerM2": CORE_LM_PER_M2, "coreLm": float(core_lm.sum()), "sensorSigmaM": SENSOR_SIGMA_M, "kStandIn": K_STANDIN, "G": G, "fStreet": F_STREET,
+        "streetShare": street_share, "coreLmPerM2": CORE_LM_PER_M2, "coreLm": float(core_lm.sum()), "sensorSigmaM": SENSOR_SIGMA_M, "kStandIn": K_STANDIN, "G": G, "fStreet": F_STREET,
         "luminaireEfficiency": LUMINAIRE_EFFICIENCY, "smoothM": SMOOTH_M, "floorAreaM2": float(floor.sum()),
         "buildingsCounted": len(buildings),
     }

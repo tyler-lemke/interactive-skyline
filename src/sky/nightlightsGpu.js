@@ -13,15 +13,26 @@ import { toHalf } from './skyglow.js';
 
 const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 
-/** The detail pattern of a photo colour (linear rgb): bright and unsaturated glows; a floor keeps no pixel black. */
+/**
+ * The detail pattern of a photo colour (linear rgb): paved surfaces glow, the rest less. By day pavement is mid to dark
+ * grey and unsaturated (asphalt, concrete); roofs are the brightest pixels, desert and vegetation the most saturated:
+ * so unsaturated pixels of low to middle brightness weigh most, bright and saturated ones least; a floor keeps no pixel
+ * black. Unit mean per cell comes from dividing by the cell's mean (patternMeans).
+ */
 export function detailPattern(r, g, b) {
   const y = 0.2126 * r + 0.7152 * g + 0.0722 * b, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
   const sat = mx > 1e-4 ? (mx - mn) / mx : 0;
   const ss = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-  return 0.05 + ss(0.03, 0.2, y) * (1 - 0.8 * ss(0.15, 0.45, sat));
+  return (0.08 + ss(0.01, 0.06, y) * (1 - 0.6 * ss(0.25, 0.55, y)) * (1 - 0.85 * ss(0.12, 0.35, sat))) ** PATTERN_POWER;
 }
+/**
+ * The pattern is raised to this power (then divided by its cell mean): a city's light from above is concentrated in its
+ * lit streets and lots, dark between them; an even wash of the same mean read as a brown fog. Higher contrast at the
+ * same mean also keeps the tone-mapped picture as dark as the night was (phase 4's night-look check).
+ */
+export const PATTERN_POWER = 3;
 /** Until the photo's per-cell means are measured: the pattern's mean over a typical city cell. */
-export const DEFAULT_PATTERN_MEAN = 0.45;
+export const DEFAULT_PATTERN_MEAN = 0.15;
 
 const black = (() => { const t = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType); t.needsUpdate = true; return t; })();
 const white = (() => { const t = new DataTexture(new Float32Array([1, 1, 1, 1]), 1, 1, RGBAFormat, FloatType); t.needsUpdate = true; return t; })();
@@ -55,7 +66,8 @@ export function groundEmissionNode(mapNode, { street = vec3(1.3, 0.95, 0.62), re
     const y = dot(c, vec3(0.2126, 0.7152, 0.0722));
     const mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
     const sat = mx.sub(mn).div(max(mx, 1e-4));
-    pattern = smoothstep(0.03, 0.2, y).mul(float(1).sub(smoothstep(0.15, 0.45, sat).mul(0.8))).add(0.05);
+    // the same as detailPattern() on the CPU
+    pattern = smoothstep(0.01, 0.06, y).mul(float(1).sub(smoothstep(0.25, 0.55, y).mul(0.6))).mul(float(1).sub(smoothstep(0.12, 0.35, sat).mul(0.85))).add(0.08).pow(PATTERN_POWER);
   }
   const mask = ground.mask.sample(clamp(uv, 0, 1)).level(0).r;
   const L = street.mul(e.r.mul(ground.weights.x)).add(rest.mul(e.g.mul(ground.weights.y)));
@@ -70,7 +82,7 @@ export function setGroundEmission(em, patternMean = null) {
   const n = em.nx * em.ny;
   const data = new Uint16Array(n * 4);
   for (let i = 0; i < n; i++) {
-    const m = Math.max(patternMean ? patternMean[i] : DEFAULT_PATTERN_MEAN, 0.05);
+    const m = Math.max(patternMean ? patternMean[i] : DEFAULT_PATTERN_MEAN, 0.08 ** PATTERN_POWER);
     data[i * 4] = toHalf(em.street.a[i] / m);
     data[i * 4 + 1] = toHalf(em.rest.a[i] / m);
     data[i * 4 + 3] = toHalf(1);
