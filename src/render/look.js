@@ -79,6 +79,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     const s = env.state, c = sky.classic;
     if (physicalSky) {
       const L = skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) });
+      current.light = L; // phase 6: the cloud renderers read the light from here
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
       current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
       atm.keyLight.dir.value.copy(L.key.dir);
@@ -159,6 +160,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
 
   const look = {
     display, exposure, current, cityLight,
+    /** phase 6: the sky's light (src/sky/lighting.js); the cloud system gives it the clouds (setClouds) */
+    skyLight,
     update(frame) {
       if (env.mode === 'pinned') env.update(); // the pinned state follows settings.night (cached; cheap)
       env.nodes.sync();

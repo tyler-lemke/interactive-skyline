@@ -65,6 +65,7 @@ export function createEnvNodes(env) {
     applyWetSurface: () => {},
     cpu: { emissive: emissiveCpu, pointSource: pointSourceCpu },
   };
+  nodes.artificialLight.stub = true; // phase 6: the clouds use their stand-in while this is the stub (src/weather/clouds/cityLight.js)
   // the stubs above that depend on the state follow it each frame (env.update calls sync)
   nodes.sync = () => {
     const s = env.state;

@@ -4,7 +4,7 @@
 // Pure; area-averaged over the layers' cover, so it depends on the weather and the light, never on the view.
 //
 // Each layer of cover c and mean vertical optical depth tau (over its footprint) scatters conservatively with
-// asymmetry g = 0.85. Direct beam: exp(-tau / muS). Total transmission of a beam (direct plus diffuse), the
+// asymmetry g = 0.85. Direct beam: exp(-(1 - g^2) tau / muS) (DIRECT_SCALE). Total transmission of a beam (direct plus diffuse), the
 // two-stream (Eddington, delta-scaled) result for a conservative layer, tau' = (1 - g) tau:
 //   T(mu) = ((1/2 + 3/4 mu) + (1/2 - 3/4 mu) exp(-tau' / mu)) / (1 + 3/4 tau')
 // Diffuse light from above is a beam at mu = 1/2 for this purpose. The layers are taken top-down; the ground's
@@ -12,6 +12,12 @@
 // CIE overcast distribution, L(zenith angle) = Lz (1 + 2 cos) / 3, whose horizontal illuminance is Lz 7 pi / 9.
 
 export const CLOUD_G = 0.85;
+/**
+ * The direct beam through cloud keeps its forward peak (delta-M scaling, f = g^2): what crosses a layer within a few
+ * degrees of the Sun still lights and shades like the Sun, so the beam's optical depth is tau (1 - g^2). Thin cirrus
+ * then dims the Sun a little instead of turning a third of it into sky light; an overcast still lets none through.
+ */
+export const DIRECT_SCALE = 1 - CLOUD_G * CLOUD_G;
 
 /** Total transmission (direct + diffuse) of a beam at zenith cosine mu through a conservative layer. */
 export function totalTransmission(tau, mu) {
@@ -53,7 +59,7 @@ export function cloudLight({ layers, muS, beamRgb, skyRgb, albedo = 0.25 }) {
     perLayer[l.i].beamIn = B.slice();
     perLayer[l.i].diffuseIn = D.slice();
     const c = Math.min(Math.max(l.cover, 0), 1);
-    const direct = muS > 0 ? Math.exp(-l.tau / Math.max(muS, 0.02)) : 0;
+    const direct = muS > 0 ? Math.exp((-DIRECT_SCALE * l.tau) / Math.max(muS, 0.02)) : 0;
     const total = muS > 0 ? totalTransmission(l.tau, muS) : 0;
     const Td = diffuseTransmission(l.tau);
     const scattered = mul(B, c * Math.max(total - direct, 0));

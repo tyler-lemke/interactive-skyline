@@ -35,6 +35,7 @@ import { warmUp } from './render/warmup.js';
 import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
 import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
 import { initDrive } from './drive/index.js'; // drive seam
+import { initClouds } from './weather/clouds/index.js'; // phase 6
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -95,6 +96,7 @@ initCityMenu(app);
 initSkyPopover(app);
 initTransport(app);
 initWeather(app);
+initClouds(app); // phase 6: clouds, loaded the first time the weather has any
 
 // ------------------------------------------------------------------ go
 app.views.resize();

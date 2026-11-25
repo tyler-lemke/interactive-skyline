@@ -28,6 +28,8 @@ const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); retu
 const rnd = (seed, ...k) => hash32(seed, ...k) / 4294967296;
 const H = 3600000;
 const DEG = Math.PI / 180;
+/** light.js DIRECT_SCALE (repeated: the field has no import of the light model). */
+export const SUN_DIRECT_SCALE = 1 - 0.85 * 0.85;
 
 /** Weather-map size, texels a side. */
 export const MAP_SIZE = 512;
@@ -432,8 +434,10 @@ export function createCloudField({ groundM, seed = 1, maps = null }) {
       }
       return tau;
     },
-    /** Direct-beam transmittance from a world position toward a light (unit direction). */
+    /** Direct-beam transmittance from a world position toward a light (unit direction): extinction alone. */
     transmittanceToLight(p, dir, o = {}) { return Math.exp(-field.opticalDepth(p, dir, Infinity, o)); },
+    /** The key light at a world position through cloud, as the renderers light the scene: the beam's depth delta-scaled (light.js DIRECT_SCALE, 1 - 0.85^2). */
+    sunTransmittance(p, dir, o = {}) { return Math.exp(-SUN_DIRECT_SCALE * field.opticalDepth(p, dir, Infinity, o)); },
     /** 0..1: the opacity of the cloud overhead (1 - the product of each layer's vertical transmittance above p). */
     coverAbove(p) {
       const alt = field.altitudeOf(p);

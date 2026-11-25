@@ -28,7 +28,8 @@ export function createKeyLight({ sun, renderer, shade }) {
 
 // ------------------------------------------------------------------ the atmosphere's light (phase 3, T3.4 and T3.5)
 import { SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf, atmosphereLightDir } from './atmosphere/params.js';
-import { skySH, transmittanceToLight } from './atmosphere/cpu.js';
+import { skySH, transmittanceToLight, shBasis } from './atmosphere/cpu.js';
+import { cloudLight } from '../weather/clouds/light.js'; // phase 6
 import { naturalSkyCdM2, ECLIPTIC_POLE_EQJ, AIRGLOW_RGB } from './naturalSky.js';
 import { MOON_RGB, oppositionSurge } from './atmosphere/index.js';
 import { luxFromMagnitude } from '../core/units.js';
@@ -53,9 +54,16 @@ const q = (v) => `${Math.round(v.x * 600)},${Math.round(v.y * 600)},${Math.round
  */
 const HORIZON_ELEVATIONS = [2, 5, 9];
 export function createSkyLight(atm) {
-  let cacheKey = '', cached = null;
+  let cacheKey = '', cached = null, clouds = null;
   const v = new THREE.Vector3();
   return {
+    /**
+     * Phase 6: the clouds over the scene ({ key, layers: [{ cover, tau, baseM }] } from the cloud field's summary, each
+     * cover already times the clouds' fade), or null. Area-averaged: a function of the weather, not of the view
+     * (decision 24 and the orchestrator's decision C5).
+     */
+    setClouds(c) { clouds = c && c.layers && c.layers.length ? c : null; },
+    get clouds() { return clouds; },
     compute(state, celestial) {
       const sun = state.sun, moon = state.moon, cm = celestial && celestial.moon ? celestial.moon : moon;
       const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
@@ -99,6 +107,8 @@ export function createSkyLight(atm) {
         }
         cached = {
           sh, skyLux: luminanceOf(sky), zenithCdM2: zenith, skyHorizonCdM2: horizon,
+          // phase 6: what the cloud terms need (the clear sky's horizontal light, rgb; the ground's albedo)
+          skyRgb: sky.slice(), albedo: A.params.groundAlbedo.slice(),
           directLux: sunDirect.lux * Math.max(Math.sin(sun.altDeg * DEG), 0) + moonDirect.lux * Math.max(Math.sin(moon.altDeg * DEG), 0),
           sunDirect, moonDirect,
           // above the atmosphere, for the key light's node (src/sky/atmosphere/lightNode.js multiplies by the
@@ -107,14 +117,77 @@ export function createSkyLight(atm) {
           moonToa: { lux: moonLux, rgb: MOON_RGB.slice() },
         };
       }
+      // phase 6: the clouds' terms on the clear sky's light (src/weather/clouds/light.js), when there are clouds
+      const lit = clouds && clouds.layers.length ? withClouds(cached, clouds, sun, moon) : cached;
       // the key light: whichever body env.state.key names, at its weight (the cross-fade of section 7.6)
       const k = state.key;
-      const body = k.body === 'sun' ? cached.sunDirect : k.body === 'moon' ? cached.moonDirect : null;
+      const body = k.body === 'sun' ? lit.sunDirect : k.body === 'moon' ? lit.moonDirect : null;
       const lux = body ? body.lux * k.weight : 0;
       const rgb = body && body.lux > 0 ? body.rgb.map((x) => x / body.lux) : [1, 1, 1];
       const toa = k.body === 'sun' ? cached.sunToa : k.body === 'moon' ? cached.moonToa : { lux: 0, rgb: [1, 1, 1] };
       v.copy(k.dir);
-      return { ...cached, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG, toaLux: toa.lux * (k.weight || 0), toaRgb: toa.rgb, dir: v.clone() } };
+      return { ...lit, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG, toaLux: toa.lux * (k.weight || 0), toaRgb: toa.rgb, dir: v.clone() } };
     },
   };
 }
+
+// ------------------------------------------------------------------ phase 6: the clouds' terms
+
+/** The CIE overcast sky (radiance 1 at the zenith) and a uniform lower hemisphere (radiance 1), as harmonics, by the
+ * same quadrature as skySH. */
+const SH_UNITS = (() => {
+  const cie = new Array(9).fill(0), ground = new Array(9).fill(0);
+  const nTheta = 8, nPhi = 16;
+  for (let j = 0; j < nTheta; j++) {
+    const s0 = j / nTheta, s1 = (j + 1) / nTheta, sm = (s0 + s1) / 2, cm = Math.sqrt(1 - sm * sm);
+    const dOmega = (2 * Math.PI * (s1 - s0)) / nPhi;
+    for (let k = 0; k < nPhi; k++) {
+      const az = (2 * Math.PI * (k + 0.5)) / nPhi;
+      const up = shBasis([cm * Math.cos(az), sm, cm * Math.sin(az)]), down = shBasis([cm * Math.cos(az), -sm, cm * Math.sin(az)]);
+      for (let i = 0; i < 9; i++) { cie[i] += ((1 + 2 * sm) / 3) * up[i] * dOmega; ground[i] += down[i] * dOmega; }
+    }
+  }
+  return { cie, ground };
+})();
+const lumRgb = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+/**
+ * The clear sky's light (createSkyLight's cache) under clouds: the direct beams by the clouds' mean transmission, the
+ * sky's light as the clear sky through the gaps plus the CIE overcast sky of the light the clouds pass on, the ground's
+ * return from what reaches it. Also { clouds: { sun, moon, perLayer } } for the cloud renderers' uniforms.
+ */
+function withClouds(c, clouds, sun, moon) {
+  const muS = Math.sin(sun.altDeg * DEG), muM = Math.sin(moon.altDeg * DEG);
+  const horiz = (d, mu) => d.rgb.map((x) => x * Math.max(mu, 0));
+  const S = cloudLight({ layers: clouds.layers, muS, beamRgb: horiz(c.sunDirect, muS), skyRgb: c.skyRgb, albedo: lumRgb(c.albedo) });
+  const M = cloudLight({ layers: clouds.layers, muS: muM, beamRgb: horiz(c.moonDirect, muM), skyRgb: [0, 0, 0], albedo: lumRgb(c.albedo) });
+  const sum = (a, b) => a.map((x, i) => x + b[i]);
+  const diffuse = sum(S.diffuseRgb, M.diffuseRgb), ground = sum(S.groundRgb, M.groundRgb), lz = sum(S.overcastZenithRgb, M.overcastZenithRgb);
+  const gap = S.gap;
+  // the harmonics: the clear sky's own (its ground term taken out) through the gaps, the overcast sky, the new ground
+  const groundClear = c.albedo.map((a, i) => (a * (c.skyRgb[i] + horiz(c.sunDirect, muS)[i] + horiz(c.moonDirect, muM)[i])) / Math.PI);
+  const groundNew = c.albedo.map((a, i) => (a * ground[i]) / Math.PI);
+  const sh = c.sh.map((v, n) => {
+    const i = Math.floor(n / 3), ch = n % 3;
+    return (v - SH_UNITS.ground[i] * groundClear[ch]) * gap + SH_UNITS.cie[i] * lz[ch] + SH_UNITS.ground[i] * groundNew[ch];
+  });
+  const lzLum = lumRgb(lz);
+  const gapLow = gap ** 3; // near the horizon a view passes under more cloud
+  const cloudyPart = gap < 1 ? lzLum / Math.max(1 - gap, 1e-3) : 0; // the radiance of the cloud-covered part at the zenith
+  const scaleBeam = (d, T) => ({ lux: d.lux * T, rgb: d.rgb.map((x) => x * T) });
+  return {
+    ...c, sh,
+    skyLux: lumRgb(diffuse),
+    zenithCdM2: c.zenithCdM2 * gap + lzLum,
+    skyHorizonCdM2: c.skyHorizonCdM2 * gapLow + (1 - gapLow) * 0.395 * cloudyPart,
+    directLux: lumRgb(S.beamRgb) + lumRgb(M.beamRgb),
+    sunDirect: scaleBeam(c.sunDirect, S.beamT), moonDirect: scaleBeam(c.moonDirect, M.beamT),
+    clouds: {
+      key: clouds.key, beamT: { sun: S.beamT, moon: M.beamT }, gap, cloudFraction: S.cloudFraction,
+      /** the ground's light under the clouds over the clear sky's (the interim scale of the haze's light, phase 6) */
+      lightRatio: (lumRgb(ground)) / Math.max(lumRgb(c.skyRgb) + lumRgb(horiz(c.sunDirect, muS)) + lumRgb(horiz(c.moonDirect, muM)), 1e-9),
+      perLayer: S.perLayer.map((p, i) => ({ diffuseIn: sum(p.diffuseIn, M.perLayer[i].diffuseIn), upIn: sum(p.upIn, M.perLayer[i].upIn) })),
+    },
+  };
+}
+export const _cloudTest = { withClouds, SH_UNITS };

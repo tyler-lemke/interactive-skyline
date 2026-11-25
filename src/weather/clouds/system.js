@@ -1,0 +1,242 @@
+// The clouds in the app (plan 01, phase 6): loaded the first time the weather has cloud (src/weather/clouds/index.js),
+// so a clear sky never loads, compiles or allocates any of it (the orchestrator's decision C1).
+//
+// Each frame (step 43, before the look): the cloud field at the clock's time (cloudField.js), its summary to the sky's
+// light (the key light's mean transmission, the overcast sky's ambient light and the exposure prior: src/sky/lighting.js),
+// the layers' uniforms, the fade. Before each draw (pipeline.prepare, for the camera that draws): the camera-relative
+// uniforms, the cloud shadow map if anything it depends on moved, which meshes show.
+//
+// The first cloudy frame does not wait: the renderer's programs are compiled asynchronously for the scene pass's
+// target (renderer.compileAsync, the WebGL2 backend's parallel linking), the weather maps are made in a worker, and the
+// clouds then fade in over a second and a half. With the clock paused nothing moves and nothing asks for a frame;
+// while it plays, drifting cloud asks for frames at the slowest tier that keeps its motion continuous (demand()).
+import { Vector3 } from 'three';
+import { EFFECTIVE_RADIUS } from '../../core/earth.js';
+import { createCloudField, createAdvection, weatherMaps, MAP_SIZE, DEFAULT_CLOUD_SEED } from '../cloudField.js';
+import { createCloudNodes, layerState, fillLayerState, mapTexture } from './nodes.js';
+import { createCloudShadowMap } from './shadowMap.js';
+import { createShells, capDistance } from './shells.js';
+import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
+
+/** Fade in and out over this long (wall time). */
+export const FADE_MS = 1500;
+/** Optical depth per metre above which a point counts as inside cloud (env.at().inCloud): visibility under 1.3 km. */
+export const IN_CLOUD_PER_M = 0.003;
+
+const seedFromSearch = () => {
+  try { const v = new URLSearchParams(location.search).get('seed'); return v !== null && Number.isFinite(Number(v)) ? Number(v) : null; } catch { return null; }
+};
+
+/** Weather maps from the worker (or made here where workers cannot be). Resolves with the maps object. */
+function mapsFor(seed) {
+  return new Promise((resolve) => {
+    let worker;
+    try { worker = new Worker(new URL('./mapWorker.js', import.meta.url), { type: 'module' }); } catch { resolve(weatherMaps(seed)); return; }
+    worker.onmessage = (e) => { worker.terminate(); resolve(e.data); };
+    worker.onerror = () => { worker.terminate(); resolve(weatherMaps(seed)); };
+    worker.postMessage({ seed, N: MAP_SIZE });
+  });
+}
+
+export function createCloudSystem(app) {
+  const { env, renderer, scene, pipeline, city, cityId } = app;
+  const atm = app.atmosphere;
+  const groundM = city.base;
+  const groundR = EFFECTIVE_RADIUS + groundM;
+  const centre = new Vector3(0, -groundR, 0);
+  const cn = createCloudNodes();
+  const U = cn.U;
+  U.seaR.value = EFFECTIVE_RADIUS;
+  const states = [0, 1, 2, 3].map(() => layerState());
+  const stats = { shadowDraws: 0, frames: 0, compiled: false, mapsMs: 0, compileMs: 0, firstShownAt: null, renderer: null };
+  let field = null, seed = null, mapsPromise = null, ready = null, fade = 0, want = false, summaryKey = '', weatherKey = '', summary = [];
+  let lastWall = null, shadow = null, shells = null, attached = false;
+  const advection = createAdvection({ sampleAt: (t) => env.weatherAt(t), groundM, zone: city.tz });
+  env.on('weather', () => { advection.reset(); weatherKey = ''; });
+
+  const seedNow = () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED;
+
+  /** Make the maps, the renderers and their programs. Resolves when the clouds can be shown. */
+  function prepare() {
+    if (ready) return ready;
+    seed = seedNow();
+    mapsPromise = mapsFor(seed);
+    ready = mapsPromise.then(async (maps) => {
+      stats.mapsMs = maps.ms;
+      field = createCloudField({ groundM, seed, maps });
+      U.map.value = mapTexture(maps);
+      build(app.quality ? app.quality.level : 'high');
+      attach();
+      env.setCloudQuery((pos) => {
+        if (!field || fade <= 0) return null;
+        const d = field.densityAt(pos) * fade;
+        return { cloudDensity: d, inCloud: d > IN_CLOUD_PER_M, visibilityM: d > 0 ? 3.912 / d : undefined };
+      });
+      app.invalidate();
+      return true;
+    });
+    return ready;
+  }
+
+  function build(level) {
+    shadow = createCloudShadowMap(cn, { level });
+    shells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
+    stats.renderer = 'shells';
+  }
+
+  /**
+   * Compile without blocking (the technique of src/render/warmup.js): for one ordinary frame, the renderer is asked for
+   * each object's pipeline with a list to put its promises in, so a pipeline that is not ready is started
+   * asynchronously (WebGPU's createRenderPipelineAsync, the WebGL2 backend's parallel linking) and its object skipped.
+   * The clouds are in that frame at zero opacity; when the promises resolve they fade in. (renderer.compileAsync with
+   * the scene pass's target, or a copy of it, left the renderer drawing into that target afterwards.)
+   */
+  let compile = null; // { promises, done } while a frame collects
+  function hookCompile() {
+    const pipelines = renderer._pipelines;
+    if (!pipelines || compile) return;
+    const promises = [];
+    const original = pipelines.updateForRender;
+    pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, promises);
+    compile = { promises, restore: () => { pipelines.updateForRender = original; } };
+  }
+  function unhookCompile() {
+    if (!compile || compile.waiting) return;
+    compile.restore();
+    compile.waiting = true;
+    const t0 = performance.now();
+    Promise.all(compile.promises).then(() => {
+      stats.compileMs = performance.now() - t0;
+      stats.compiled = true;
+      compile = null;
+      if (shadow) shadow.invalidate();
+      app.invalidate();
+    });
+  }
+  pipeline.around.push((on) => { if (!on) unhookCompile(); });
+
+  function attach() {
+    if (attached) return;
+    attached = true;
+    for (const m of shells.meshes) scene.add(m);
+  }
+
+  /** The weather's clouds as a key (layers, seed). */
+  const keyOf = (w) => `${seed}|${(w.clouds || []).map((c) => `${c.genus}:${c.baseM.toFixed(0)}:${c.topM.toFixed(0)}:${c.cover.toFixed(3)}`).join(',')}`;
+
+  const system = {
+    stats, cn,
+    get field() { return field; },
+    get fade() { return fade; },
+    get ready() { return ready; },
+    get shadow() { return shadow; },
+    get shells() { return shells; },
+    get states() { return states; },
+    prepare,
+
+    /** Frame step 43. */
+    update(frame) {
+      const s = env.state;
+      const cloudy = env.mode === 'clock' && !!s && s.weather.clouds.length > 0;
+      if (cloudy && !ready) prepare();
+      const now = frame && frame.nowMs !== undefined ? frame.nowMs : performance.now();
+      const dt = lastWall === null ? 0 : Math.min(now - lastWall, 250);
+      lastWall = now;
+      want = cloudy && stats.compiled;
+      if (!field) return;
+      const target = want ? 1 : 0;
+      if (fade !== target) {
+        fade = target > fade ? Math.min(1, fade + dt / FADE_MS) : Math.max(0, fade - dt / FADE_MS);
+        if (fade > 0 && stats.firstShownAt === null) stats.firstShownAt = now;
+      }
+      U.fade.value = fade;
+      if (fade <= 0 && !want) {
+        if (app.look && app.look.skyLight) app.look.skyLight.setClouds(null);
+        atm.cloudLight = 1;
+        if (stats.compiled) for (const m of shells.meshes) m.visible = false;
+        if (stats.compiled || !cloudy) return;
+      }
+      // the field at the clock's time (with no cloud in the weather now, keep the last layers while they fade out)
+      if (cloudy) {
+        const k = keyOf(s.weather);
+        if (k !== weatherKey) { weatherKey = k; }
+        field.set(s.weather, s.timeMs, advection);
+        if (k !== summaryKey) { summaryKey = k; summary = field.summary(); }
+      }
+      if (app.look && app.look.skyLight) app.look.skyLight.setClouds({ key: `${summaryKey}|${fade.toFixed(3)}`, layers: summary.map((l) => ({ ...l, cover: l.cover * fade })) });
+      // storm cells
+      for (let i = 0; i < 4; i++) {
+        const c = field.cells[i];
+        U.cells[i].value.set(c ? c.x : 0, c ? c.z : 0, c ? c.radiusM : 1, c ? c.strength : 0);
+      }
+      U.cityLux.value = cityBaseLux(cityId, s.lights.street || 0, s.lights.cityFactor ?? 1);
+    },
+
+    /** Before each draw, for the camera that draws. */
+    prepareCamera(camera) {
+      if (!field || !shells) return;
+      // not compiled yet and cloudy: this frame starts the pipelines (the clouds at zero opacity)
+      const compiling = !stats.compiled && env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
+      if (compiling) hookCompile();
+      if (!compiling && fade <= 0 && !want) return;
+      const cam = camera.getWorldPosition(new Vector3());
+      U.centreRel.value.copy(centre).sub(cam);
+      const camAlt = cam.distanceTo(centre) - EFFECTIVE_RADIUS;
+      U.camAlt.value = camAlt;
+      // the light, from the look (the clear sky's light: the clouds attenuate it themselves)
+      const L = app.look && app.look.current.light;
+      if (L) {
+        U.sunToa.value.setRGB(...L.sunToa.rgb.map((x) => x * L.sunToa.lux));
+        U.moonToa.value.setRGB(...L.moonToa.rgb.map((x) => x * L.moonToa.lux));
+      }
+      U.sunDir.value.copy(atm.sky.sunAtm.value);
+      U.moonDir.value.copy(atm.sky.moonAtm.value);
+      const perLayer = L && L.clouds ? L.clouds.perLayer : [];
+      atm.cloudLight = L && L.clouds ? Math.min(1, L.clouds.lightRatio) : 1;
+      const layers = field.layers;
+      for (let i = 0; i < 4; i++) {
+        const Lr = layers[i];
+        if (!Lr) { states[i].on = 0; continue; }
+        const mid = (Lr.baseM + Lr.topM) / 2;
+        const above = [0, 1, 2, 3].map((j) => (layers[j] && j !== i && (layers[j].baseM + layers[j].topM) / 2 > mid ? 1 : 0));
+        fillLayerState(states[i], Lr, { rKm: atm.params.bottomRadius + (mid - groundM) / 1000, light: perLayer[i] || { diffuseIn: [0, 0, 0], upIn: [0, 0, 0] }, above });
+        states[i].shellR = EFFECTIVE_RADIUS + mid;
+        states[i].cap = capDistance(mid - groundM, Math.max(camAlt - groundM, 1));
+        U.layerSets[i].copy(states[i]);
+      }
+      for (let i = layers.length; i < 4; i++) U.layerSets[i].copy(states[i]);
+      shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
+      if (compiling) for (const m of shells.meshes) m.visible = true; // every mesh, so the shared program is started
+      // the cloud shadow, from the key light (the Sun through twilight)
+      const keyDir = atm.keyLight.dir.value;
+      const mu = keyDir.y;
+      shadow.setMeans(summary, mu);
+      if (shadow.update(renderer, { camPos: cam, light: keyDir, layers, key: `${summaryKey}`, groundR })) stats.shadowDraws++;
+      stats.frames++;
+    },
+
+    /**
+     * The tier drifting cloud needs (section 5.5): paused, nothing; playing, the slowest rate at which the nearest
+     * layer's drift across the sky stays under about a fifth of a degree a frame; fading, every frame.
+     */
+    demand() {
+      if (!field || (fade <= 0 && !want)) return 'idle';
+      if ((want && fade < 1) || (!want && fade > 0)) return 'continuous';
+      const clock = app.clock;
+      if (!clock.playing && !clock.live) return 'idle';
+      const camAlt = U.camAlt.value;
+      let rate = 0;
+      for (const L of field.layers) {
+        const dist = Math.max(Math.abs((L.baseM + L.topM) / 2 - camAlt), 500);
+        rate = Math.max(rate, (L.speedMs * Math.abs(clock.live ? 1 : clock.rate)) / dist);
+      }
+      const degPerS = (rate * 180) / Math.PI;
+      if (degPerS > 6) return 'continuous';
+      if (degPerS > 0.4) return 'animated';
+      return 'ambient';
+    },
+    /** CPU: the city's light from below at world (x, z), lux (stand-in, cityLight.js). */
+    cityLux: (x, z) => cityLuxCpu(U.cityLux.value, x, z),
+  };
+  return system;
+}

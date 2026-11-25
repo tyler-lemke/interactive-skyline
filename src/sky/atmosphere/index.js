@@ -153,6 +153,11 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      */
     /** How near the main camera is to the city (1 at its centre, half at 20 km), for the interim glow. */
     nearness: 1,
+    /**
+     * phase 6: the clouds' area-mean dimming of the light in the haze (the ground's light under them over the clear
+     * sky's; 1 with no cloud). Interim, until the froxel march samples the cloud shadow per sample (T6.7).
+     */
+    cloudLight: 1,
     setLights(state, exposure, celestial = null) {
       const sun = state.sun, moon = state.moon;
       const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
@@ -256,11 +261,12 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
   function prepareFroxels(camera) {
     const moonOn = lights.moon.active ? lights.moon.weight : 0;
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}`;
+    const cl = atm.cloudLight; // phase 6
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}`;
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,
-      sunWeight: luts.skyLux.map((x) => x * lights.sun.weight),
-      moonWeight: luts.skyLux.map((x, i) => x * moonOn * MOON_TINT[i]),
+      sunWeight: luts.skyLux.map((x) => x * lights.sun.weight * cl),
+      moonWeight: luts.skyLux.map((x, i) => x * moonOn * MOON_TINT[i] * cl),
       radiusShiftKm: params.bottomRadius - (EFFECTIVE_RADIUS + groundAltitudeM) / 1000,
     });
     if (drew) stats.froxels++;
