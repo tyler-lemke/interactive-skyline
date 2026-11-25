@@ -1430,6 +1430,53 @@ Visible result: a physically based sky from dawn to deep night, haze that thicke
 
 **T3.9 Dusk and reflections.** *Files:* `buildingMaterial.js`, `src/env/environment.js`. *Steps:* `switchOn.windows / street / signs` from solar altitude and local hour (street lights on at −1°, signs at +2°, windows ramping from 0° to −8° with per-window thresholds, then the hour-of-night occupancy curve); `skyReflection` from the sky cube. *Accept:* scrubbing dusk shows windows appearing over about 40 minutes, not at once; west-facing glass shows the sunset. *Tests:* count of lit window texels at −2°, −5°, −9° increases monotonically; a reflection probe on a west façade at sunset is at least three times brighter than on an east façade.
 
+**Phase 3 outcome (shadows, T3.6; 23 to 25 November 2026).** Built on its own branch beside the atmosphere work, in `src/render/shadows.js` (the cascades, the far terrain shadow, local cascades and the 11.6 contract, reachable as `app.shadows` and `window.__skyline.shadows`), `shadowMath.js` (the pure arithmetic, unit-tested), `terrainShadowNode.js` (the fixed node graph behind `env.nodes.terrainShadow`), `shadowCompat.js` (`renderer.shadowMap.needsUpdate` now reaches the cascades) and the `shadows` entries of the profiles; the corrections are beside T3.6 above. **The classic renderer** keeps its single map (`shadows.spec.js`). **Acceptance, on the reference Apple M4:**
+- **The Strat's shadow tip** lies within 0.02 %, 0.14 %, 0.01 % and 0.23 % of the projection of its top along the light, and within 0.1° of the anti-solar azimuth, on 21 June at 09:00 and 17:00 and on 21 December at 09:00 and 15:00.
+- **Render counters.** With the clock paused and the camera still, the view draws no frame and no shadow pass in 5 s, pinned or in the clock state. A 0.01° turn redraws nothing. Moves of 3, 40 and 400 m redraw exactly the cascades whose map they left. Hiding a building and undoing it redraws exactly the cascades whose map holds it; `needsUpdate` alone redraws all.
+- **The test journey.** Its ends look over empty land, so each of seven samples stands a box halfway to the view's target; its shadow is there at every sample (3,100 to 5,000 darkened pixels).
+- **The far terrain shadow.** At 19:40 on 21 June (Sun 3°) the probe 9 km west of the Strip reads 0.00 and the Strip 1.00; at 18:30 both read 1.00.
+- **A scrub** of 1.86° draws 14 shadow frames in 40, one settling frame when it stops, and then nothing.
+
+Ray-cast ground truth over a 1 km view agrees at 189 of 195 points (the phase 2 map at 185); building faces and shadows on GPU and software are in the contact sheets.
+
+**Stability:**
+- **Pose path** (24 November, on WebGPU, at a load of 200 to 300 just after a reboot). The median nudge flip is 0.000 % as before. The worst pose (12, grazing) flips 3.12 % against 2.57 % before in Las Vegas, and 1.43 % against 1.42 % in Salt Lake City; the extra flips are the parallax of the small houses' shadows, which the 3 m-texel map never resolved.
+- **Survey.** Las Vegas has 2 buildings above 40 flipping blocks against 2 before (476 blocks against 490 over the listed ones). Salt Lake City has 6 against 3 (795 against 724); `pair.mjs` finds 0 flipping blocks for two of the buildings that rose, on both builds.
+- **The filter.** Three's PCF rotates its taps by screen-space noise; it was replaced by a 4-tap filter locked to the map.
+
+**Speed**, against the base build (`03bfa90`) on the same machine:
+
+| Measure | New against base | Load |
+|---|---|---|
+| Frame, WebGL2 at High, interleaved (direct throughput) | 1.035 overall, worst scene 1.081 | 12 |
+| Frame, WebGPU at High, interleaved | 0.986 overall, worst scene 1.022 | 8.5 |
+| `pnpm test:perf:ab` (new renderer against the classic one) | 0.935 overall, worst scene 1.099 (gate 1.10 / 1.20) | 29 |
+| CPU per submitted frame (`boot-ab --cpu`), WebGL2 | 3.75 to 8.20 ms against 3.75 to 7.60 ms; no scene more than 0.6 ms above | 8 to 30 |
+| First frame (8 alternating rounds), WebGL2, Las Vegas / Salt Lake City | +24 / +126 ms | 8 to 12 |
+| First frame, WebGPU, Las Vegas / Salt Lake City | +61 / −6 ms | 8 to 12 |
+
+The far terrain shadow is never drawn inside a frame. It runs in bands of 24 million texel-steps between frames, double-buffered, and its first pass starts while the app is still loading. A whole recompute of Las Vegas' two grids (14 bands) takes 1.9 to 3.3 ms on the WebGL2 backend and 6.9 to 8.8 ms on WebGPU, each with a readback to finish it (load 23), so one band is well under the 2 ms of section 9.1.
+
+**Software rendering** (SwiftShader) uses at most Low's 2 cascades, one hardware-filtered tap, and a far terrain march over the coarse field only (an eighth of its texels, 64 steps from 200 m, bands of 1e5 texel-steps). Two things were found and fixed on the way:
+- the full march took 20 to 27 s to compile there;
+- a `compileAsync` pre-compile kept the renderer in its precompilation state across frames, and every frame came out empty.
+
+Las Vegas at 1280 × 800, 25 November, load 13 to 19, timed with a readback: a still frame takes 2.2 to 4.0 s against 2.2 to 4.5 s for the base, and a frame of a time-of-day scrub (shadow passes) about 1.3 to 1.4 times the base's (7 to 28 s against 12.5 to 22 s; very noisy).
+
+**Drive.**
+- **Camera.** The cascades follow `pipeline.setCamera`: the drive camera while driving, the map camera again after `drive.exit()`. Over 126 m at 70 mph (241 frames) the road 30 m ahead stayed inside the first cascade, with its centre on its texel grid; the first cascade was redrawn 14 times and the others 4 (`drive-shadows.spec.js`).
+- **Cost.** While driving at a low Sun, `pipeline.render()` costs 4.30 ms of CPU against 3.90 (p95 9.0 against 8.2 ms), at 60 fps on both, and the paused GPU frame 8.3 against 10.1 ms. Drive's own per-frame JavaScript (`pnpm test:perf:drive`) read 4.0 and 3.7 ms on this build against 3.3 and 5.3 ms on the base, at a load of 6 to 9; that is noise around the 4 ms line, and the shadows do not run in it.
+- **The one Drive test changed.** The route round trip in `routes.spec.js` now measures GPU memory after one warm-up trip. The cascades draw only what is near the view, so geometries upload when first seen, and the first visit counted 21 fewer (419 against 440, ending at 441 on both).
+
+**Budget counts** (`renderer.info` on the WebGL2 backend, the ten scenes, 23 November, before the merge with Drive). Draw calls, programs and triangles are unchanged. Textures go from 7 to 21 (the cascade, local and terrain maps and the heights). Geometries go from 371 or 372 to 337 or 338 in Las Vegas and from 152 to 149 in Salt Lake City. Every day picture changes on purpose: sharper and more shadows, mountain shadows near sunset, the far grid receiving.
+
+**Not done or not met:**
+- The software run of the whole e2e suite and the budget file (recorded by the orchestrator after the merge).
+- Ultra's soft filtering is untested: no Pro or Max GPU here.
+- Local cascades are unused by Drive, whose cabin lights itself.
+- Salt Lake City's survey count is up (above).
+- `skyLight.spec.js`'s pixel tests cannot run on the WebGPU backend (`gl.readPixels`, as on the base), and its reference-night golden now differs by more than 2 % on the GPU because the Moon's shadows come from the cascades.
+
 ### Phase 4 — The honest night (about two and a half weeks)
 
 Visible result: on the Strip, a handful of stars and the planets; at Primm or with the lights-out slider, thousands, and the Milky Way. Sky glow is a volumetric dome that changes when buildings are hidden.
