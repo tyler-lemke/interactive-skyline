@@ -225,6 +225,12 @@ export function createCloudSystem(app) {
       }
       for (let i = layers.length; i < 4; i++) U.layerSets[i].copy(states[i]);
       shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
+      if (shells.setFog) {
+        // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
+        const sigma = field.densityAt(cam) * fade;
+        const z = L ? L.zenithCdM2 : 0;
+        shells.setFog(sigma, [z, z, z]);
+      }
       if (compiling) for (const m of shells.meshes) m.visible = true; // every mesh, so the shared program is started
       // the cloud shadow, from the key light (the Sun through twilight)
       const keyDir = atm.keyLight.dir.value;

@@ -17,7 +17,7 @@
 // the sky's light from above and the ground's and the city's from below, mixed by height in the layer. Each step
 // integrates its segment's overlap with the column's occupied height range (no terraces between the slices); the
 // density in the core is the profile's mean (0.85 of its peak).
-import { BufferGeometry, Mesh, DoubleSide } from 'three';
+import { BufferGeometry, Mesh, DoubleSide, BackSide, SphereGeometry } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, float, vec3, vec4, dot, normalize, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, log2, clamp, pow, mix,
@@ -35,6 +35,8 @@ export const SLAB_STEPS = 8;
 export const SLAB_STEP_M = 400, SLAB_MAX_STEPS = 32;
 /** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
 export const SLAB_MAX_PATH_M = 60000;
+/** The sphere about the camera that carries the march from inside a layer (nearer than this, nothing is covered). */
+export const INSIDE_RADIUS_M = 20;
 
 /** The two crossings (near, far) of a view ray (camera-relative, unit `dir`) with the sphere at height `hs` above sea
  * level, and whether it meets it; stable for a camera near the sphere. */
@@ -55,24 +57,25 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
   const { U } = cn;
   const L = U.active;
   const { A, luts } = atm;
-  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, fog: false });
-  material.name = 'cloud slabs';
-  material.positionNode = shellPosition(U, L);
-  const shaded = Fn(() => {
+  /** The slab's colour and opacity toward this fragment; `inside`: the march starts at the camera, in the layer. */
+  const shade = (inside) => Fn(() => {
     const dir = normalize(positionWorld.sub(cameraPosition));
     const below = U.camAlt.lessThan(L.base);
     const base = sphereRoots(U, dir, L.base), top = sphereRoots(U, dir, L.top);
     // from below: in through the base (its far crossing), out through the top; from above: in through the top, out
-    // through the base where the ray meets it, else back out through the top
-    const tIn = select(below, base.far, top.near);
+    // through the base where the ray meets it, else back out through the top; from inside: from the camera, out
+    // through the base looking down at it, else through the top
     const meetsBase = base.hit.and(base.near.greaterThan(0));
-    const tOut = select(below, top.far, select(meetsBase, base.near, top.far));
+    const tIn = inside ? float(1) : select(below, base.far, top.near);
+    const tOut = inside ? select(meetsBase, base.near, top.far) : select(below, top.far, select(meetsBase, base.near, top.far));
     const valid = tIn.greaterThan(0).and(tOut.greaterThan(tIn));
     const len = min(tOut.sub(tIn), SLAB_MAX_PATH_M);
     // eight steps through a slab seen steeply; along a grazing ray one per 400 m (or per pixel footprint far away)
     const pixelAt = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const stepM = max(float(SLAB_STEP_M), tIn.mul(pixelAt).mul(4));
-    const n = clamp(len.div(stepM).ceil(), steps, SLAB_MAX_STEPS);
+    // beyond about 100 km a deck is a few pixels thick: two steps (section 7.9's far shell, reached smoothly)
+    const minSteps = mix(float(steps), float(2), smoothstep(60000, 120000, tIn)).ceil();
+    const n = clamp(len.div(stepM).ceil(), minSteps, SLAB_MAX_STEPS);
     const dt = len.div(n);
     const H = L.top.sub(L.base);
     // the map's level of detail for this distance: a pixel's footprint over a texel
@@ -161,8 +164,31 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
     const ap = atm.froxels.aerialPerspective(positionWorld);
     return vec4(color.mul(ap.a).add(ap.rgb), alpha);
   })();
-  material.colorNode = shaded.rgb;
-  material.opacityNode = shaded.a;
+  const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, fog: false });
+  material.name = 'cloud slabs';
+  material.positionNode = shellPosition(U, L);
+  const outside = shade(false);
+  material.colorNode = outside.rgb;
+  material.opacityNode = outside.a;
+  // from inside a layer: a small sphere about the camera, seen from within, marched from the camera (section 7.9's
+  // fog with a soft edge: the march starts in whatever the camera is in)
+  const insideMaterial = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: BackSide, fog: false });
+  insideMaterial.name = 'cloud slabs, inside';
+  const insideShade = shade(true);
+  insideMaterial.colorNode = insideShade.rgb;
+  insideMaterial.opacityNode = insideShade.a;
+  const insideGeometry = new SphereGeometry(INSIDE_RADIUS_M, 32, 16);
+  const insideMeshes = [0, 1, 2, 3].map((i) => {
+    const m = new Mesh(insideGeometry, insideMaterial);
+    m.name = `cloud slab ${i}, inside`;
+    m.frustumCulled = false;
+    m.matrixAutoUpdate = false;
+    m.renderOrder = 20 + i;
+    m.visible = false;
+    m.userData.cloudLayer = null;
+    m.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(m.position); m.updateMatrix(); m.updateMatrixWorld(true); };
+    return m;
+  });
   const geometry = polarGrid();
   const meshes = [0, 1, 2, 3].map((i) => {
     const m = new Mesh(geometry, material);
@@ -175,8 +201,9 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
     m.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(m.position); m.updateMatrix(); m.updateMatrixWorld(true); };
     return m;
   });
+  const all = [...meshes, ...insideMeshes];
   return {
-    material, meshes, kind: 'slabs',
+    material, insideMaterial, meshes: all, kind: 'slabs',
     /** The near shell's radius for each layer (base from below, top from above), which mesh shows, the order. */
     update(states, camAltM) {
       meshes.forEach((m, i) => {
@@ -184,12 +211,14 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS }) {
         m.userData.cloudLayer = s;
         const inside = !!s && camAltM > s.base && camAltM < s.top;
         m.visible = !!(s && s.on && !inside);
+        insideMeshes[i].userData.cloudLayer = s;
+        insideMeshes[i].visible = !!(s && s.on && inside);
         if (!s) return;
         s.shellR = EFFECTIVE_RADIUS + (camAltM < s.base ? s.base : s.top);
         m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
       });
     },
-    dispose() { geometry.dispose(); material.dispose(); },
+    dispose() { geometry.dispose(); material.dispose(); insideGeometry.dispose(); insideMaterial.dispose(); },
   };
 }
 void BufferGeometry;

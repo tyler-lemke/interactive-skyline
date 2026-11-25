@@ -12,10 +12,10 @@
 //
 // The mesh is a polar grid about the camera's nadir, its vertices computed in the vertex shader relative to the
 // camera (the mesh sits at the camera), and pulled in to 95 % of the far plane so the depth test still works there.
-import { BufferGeometry, Float32BufferAttribute, Mesh, DoubleSide } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Mesh, DoubleSide, BackSide, SphereGeometry, Color } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
-  Fn, attribute, float, vec3, vec4, dot, normalize, cross, length, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, cameraFar,
+  Fn, attribute, float, vec3, vec4, dot, smoothstep, uniform, normalize, cross, length, max, min, abs, exp, sqrt, select, texture, positionWorld, cameraPosition, cameraFar,
 } from 'three/tsl';
 import { exposure } from '../../render/materials/shared.js';
 import { horizonDistance } from '../../core/earth.js';
@@ -145,7 +145,9 @@ export function createShells(cn, atm, { shadow, city }) {
     const viewerBelow = U.camAlt.lessThan(L.mid);
     const shadowUp = shadow ? shadow.transmittanceMasked(Q.sub(vec3(0, shadow.uniforms.groundR, 0)), L.above) : float(1);
     const s = shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp, city: city ? city(Q) : vec3(0), viewerBelow });
-    const a = select(t.greaterThan(0), s.alpha, float(0)).mul(U.fade);
+    // a camera near the middle surface sees the shell fade as the layer's fog takes over (no pop going through)
+    const nearMid = smoothstep(0, max(L.top.sub(L.base).mul(0.5), 1), abs(U.camAlt.sub(L.mid)));
+    const a = select(t.greaterThan(0), s.alpha, float(0)).mul(U.fade).mul(nearMid);
     // aerial perspective between the camera and the cloud: blended by alpha, alpha (c T + L) + (1 - alpha) behind, which
     // is the right composite because the sky behind already holds the whole path's light
     const ap = atm.froxels.aerialPerspective(positionWorld);
@@ -153,6 +155,17 @@ export function createShells(cn, atm, { shadow, city }) {
   })();
   material.colorNode = shaded.rgb;
   material.opacityNode = shaded.a;
+  // inside a layer, Low draws its fog (section 7.9): one sphere about the camera, its opacity from the density where
+  // the camera is (the cloud field on the CPU) over half a kilometre, its colour the overcast sky's light
+  const fogColor = uniform(new Color(0, 0, 0)).setName('clFogColor'), fogAlpha = uniform(0).setName('clFogAlpha');
+  const fogMaterial = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: BackSide, fog: false });
+  fogMaterial.name = 'cloud fog';
+  fogMaterial.colorNode = vec3(fogColor).mul(exposure);
+  fogMaterial.opacityNode = fogAlpha;
+  const fogMesh = new Mesh(new SphereGeometry(20, 24, 12), fogMaterial);
+  fogMesh.name = 'cloud fog';
+  fogMesh.frustumCulled = false; fogMesh.matrixAutoUpdate = false; fogMesh.renderOrder = 30; fogMesh.visible = false;
+  fogMesh.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(fogMesh.position); fogMesh.updateMatrix(); fogMesh.updateMatrixWorld(true); };
   const geometry = polarGrid();
   const meshes = [0, 1, 2, 3].map((i) => {
     const m = new Mesh(geometry, material);
@@ -166,17 +179,23 @@ export function createShells(cn, atm, { shadow, city }) {
     return m;
   });
   return {
-    material, meshes, kind: 'shells',
+    material, meshes: [...meshes, fogMesh], kind: 'shells',
+    /** Low's in-cloud fog: extinction per metre at the camera, and the light inside (cd/m2 rgb, not pre-exposed). */
+    setFog(sigma, rgb) {
+      fogAlpha.value = 1 - Math.exp(-sigma * 500);
+      fogColor.value.setRGB(...rgb);
+      fogMesh.visible = fogAlpha.value > 0.002;
+    },
     /** Show each mesh for its layer state (null: hidden). The camera inside a layer hides it (the fog draws it). */
     update(states, camAltM) {
       meshes.forEach((m, i) => {
         const s = states[i];
         m.userData.cloudLayer = s;
-        m.visible = !!(s && s.on && !(camAltM > s.base && camAltM < s.top));
+        m.visible = !!(s && s.on);
         // from above, the higher layers are nearer: draw the lower ones first
         if (s) m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
       });
     },
-    dispose() { geometry.dispose(); material.dispose(); },
+    dispose() { geometry.dispose(); material.dispose(); fogMesh.geometry.dispose(); fogMaterial.dispose(); },
   };
 }
