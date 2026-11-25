@@ -32,7 +32,7 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 8;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
-export const SLAB_STEP_M = 500, SLAB_MAX_STEPS = 20;
+export const SLAB_STEP_M = 700, SLAB_MAX_STEPS = 14;
 /** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
 const STEP_OVERRIDE = (() => { try { const v = new URLSearchParams(location.search).get('slabsteps'); return v ? v.split(',').map(Number) : null; } catch { return null; } })();
 /** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
@@ -89,20 +89,6 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     // the map's level of detail for this distance: a pixel's footprint over a texel
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const lod = clamp(log2(max(tIn.mul(pixel).div(L.tile.div(MAP_SIZE)), 1e-6)), 0, 8);
-    // the light at the entry: through the atmosphere at the layer, and through the layers above
-    const Qin = dir.mul(max(tIn, 0)).sub(U.centreRel);
-    const upIn = normalize(Qin);
-    const lightAt = (toa, ldir) => {
-      const mu = dot(upIn, ldir);
-      return vec3(toa).mul(texture(luts.transmittance.texture, A.transmittanceUv(L.rKm, mu)).level(0).rgb.mul(A.sunVisibility(L.rKm, mu)));
-    };
-    const shadowUp = shadow ? shadow.transmittanceMasked(Qin.sub(vec3(0, shadow.uniforms.groundR, 0)), L.above) : float(1);
-    const Esun = lightAt(U.sunToa, U.sunDir).mul(shadowUp), Emoon = lightAt(U.moonToa, U.moonDir);
-    const muS = dot(upIn, U.sunDir), muM = dot(upIn, U.moonDir);
-    const nuS = dot(dir, U.sunDir), nuM = dot(dir, U.moonDir);
-    const cityBelow = city ? city(Qin) : vec3(0);
-    const fromBelow = vec3(L.upIn).add(cityBelow).div(Math.PI);
-    const fromAbove = vec3(L.diffuseIn).div(Math.PI);
     // the top of the column (as a height fraction) where the coverage is c
     const topOf = (c) => select(L.kind.lessThan(0.5), pow(max(c, 1e-4), 0.65), select(L.kind.lessThan(1.5), pow(max(c, 1e-4), 0.8).mul(0.5).add(0.5), float(1)));
     const bottomOf = (c) => select(L.kind.lessThan(0.5), float(0), select(L.kind.lessThan(1.5), float(0.5).sub(pow(max(c, 1e-4), 0.8).mul(0.5)), float(0)));
@@ -122,7 +108,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const am = max(abs(mu), 0.05);
       return E.mul(cn.phase(nu).mul(exp(tau.negate())).add(am.mul(cn.totalT(tau, am)).div(Math.PI)));
     };
-    const Lacc = vec3(0).toVar(), T = float(1).toVar();
+    const T = float(1).toVar(), wSum = float(0).toVar(), fAcc = float(0).toVar(), cAcc = float(0).toVar(), tAcc = float(0).toVar();
     // the column at each step boundary (shared by the two steps that meet there): height fraction of the ray, coverage,
     // and the occupied range [lo, hi]; between two boundaries all four are taken as linear, and the share of the step
     // where the ray is inside the range is solved exactly, so neighbouring steps meet with no gap and no terrace
@@ -162,24 +148,14 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const c = mix(c0, c1, sMid);
       const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
       const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
-      // light it where the ray enters cloud within the step (only where there is cloud in the step: most steps through
-      // a broken field are clear air)
+      // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
       If(share.greaterThan(1e-4), () => {
-        const tEnter = tIn.add(float(i).add(sIn).mul(dt));
-        const fm = clamp(mix(f0, f1, sIn), 0, 1);
-        const Q = dir.mul(tEnter).sub(U.centreRel);
-        const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
-        const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
-        const cIn = mix(c0, c1, sIn);
-        const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
-          // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
-          // above as far as it reaches this depth
-          .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5))
-          .toVar();
-        // the Moon's light only while it lights the sky (a uniform branch)
-        If(U.moonOn.greaterThan(0.5), () => { J.addAssign(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM)); });
         const a = float(1).sub(exp(sigma.mul(dt).negate()));
-        Lacc.addAssign(J.mul(T).mul(a));
+        const w = T.mul(a);
+        wSum.addAssign(w);
+        fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
+        cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
+        tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
         T.mulAssign(float(1).sub(a));
       });
       // opaque: nothing behind counts
@@ -187,9 +163,40 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
     });
     const alpha = select(valid, float(1).sub(T), float(0)).mul(U.fade);
-    const color = Lacc.div(max(float(1).sub(T), 1e-3)).mul(exposure);
-    const ap = atm.froxels.aerialPerspective(positionWorld);
-    return vec4(color.mul(ap.a).add(ap.rgb), alpha);
+    // the light, once, at the opacity-weighted entry (the march above only gathers where the camera sees cloud); none
+    // of it, nor the haze lookup, where the pixel stays clear (a branch most of a broken field's sky takes)
+    const out = vec3(0).toVar();
+    If(alpha.greaterThan(1e-3), () => {
+      const k = float(1).div(max(wSum, 1e-6));
+      const fm = fAcc.mul(k), cIn = cAcc.mul(k), tE = tAcc.mul(k);
+    // the light at the entry: through the atmosphere at the layer, and through the layers above
+      const Qin = dir.mul(max(tE, 0)).sub(U.centreRel);
+      const upIn = normalize(Qin);
+      const lightAt = (toa, ldir) => {
+        const mu = dot(upIn, ldir);
+        return vec3(toa).mul(texture(luts.transmittance.texture, A.transmittanceUv(L.rKm, mu)).level(0).rgb.mul(A.sunVisibility(L.rKm, mu)));
+      };
+      const shadowUp = shadow ? shadow.transmittanceMasked(Qin.sub(vec3(0, shadow.uniforms.groundR, 0)), L.above) : float(1);
+      const Esun = lightAt(U.sunToa, U.sunDir).mul(shadowUp), Emoon = lightAt(U.moonToa, U.moonDir);
+      const muS = dot(upIn, U.sunDir), muM = dot(upIn, U.moonDir);
+      const nuS = dot(dir, U.sunDir), nuM = dot(dir, U.moonDir);
+      const cityBelow = city ? city(Qin) : vec3(0);
+      const fromBelow = vec3(L.upIn).add(cityBelow).div(Math.PI);
+      const fromAbove = vec3(L.diffuseIn).div(Math.PI);
+      const Q = Qin;
+      const reach = max(select(muS.greaterThanEqual(0), float(1).sub(fm), fm), 0.05).mul(H).div(max(abs(muS), 0.15)).mul(0.5);
+      const cs = cn.coverage(L, Q.xz.add(U.sunDir.xz.mul(reach)), lod.add(1));
+      const J = scatter(Esun, toLight(fm, cIn, cs, muS), nuS, muS)
+        // inside a layer the many-times-scattered light is nearly isotropic: half the light from below, half from
+        // above as far as it reaches this depth
+        .add(fromBelow.add(fromAbove.mul(cn.totalT(max(max(topOf(cIn), fm).sub(fm), 0).mul(H).mul(L.sigma).mul(0.8), float(0.5)))).mul(0.5))
+        .toVar();
+      // the Moon's light only while it lights the sky (a uniform branch)
+      If(U.moonOn.greaterThan(0.5), () => { J.addAssign(scatter(Emoon, toLight(fm, cIn, cIn, muM), nuM, muM)); });
+      const ap = atm.froxels.aerialPerspective(positionWorld);
+      out.assign(J.mul(exposure).mul(ap.a).add(ap.rgb));
+    });
+    return vec4(out, alpha);
   })();
   const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, fog: false });
   material.name = ultra ? 'cloud volumes' : 'cloud slabs';

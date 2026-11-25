@@ -5,7 +5,8 @@
 // raises least; the cost is that minus clear's.
 //   node tools/clouds/cost.mjs <baseUrl> [configs, default 'webgpu:high,webgl:high,webgl:low'] [views 'lv:east,lv:strat,slc:ensign']
 // A config may add a query: 'webgpu:ultra:clouds=volumetric'. GPU time: WebGPU timestamp queries, the WebGL2 timer
-// query elsewhere (src/render/perf.js renderFrames).
+// query misreads this renderer (the phase 2 outcome), so on the WebGL2 backend eight short throughput batches per
+// round, each a sample (src/render/perf.js).
 import { createRequire } from 'node:module';
 import os from 'node:os';
 const require = createRequire(process.cwd() + '/');
@@ -43,7 +44,12 @@ for (const cfg of configsArg.split(',')) {
       let method = '';
       for (let r = 0; r < 5; r++) for (const w of weathers) {
         s.env.freeze({ weather: w }); await settle();
-        const res = await s.perf.renderFrames(40, 8); all[w].push(...res.ms); method = res.method;
+        if (s.backend === 'webgpu') { const res = await s.perf.renderFrames(40, 8); all[w].push(...res.ms); method = res.method; }
+        else {
+          // the WebGL2 timer query misreads this renderer (phase 2): short throughput batches instead, each a sample
+          for (let k = 0; k < 8; k++) all[w].push((await s.perf.throughput(12, 3)).msPerFrame);
+          method = 'throughput x8';
+        }
       }
       const p10 = (a) => { const m = [...a].sort((x, y) => x - y); return m[Math.floor(m.length * 0.1)]; };
       const o = { method, level: s.quality.level, backend: s.backend, renderer: s.clouds && s.clouds.stats.renderer };

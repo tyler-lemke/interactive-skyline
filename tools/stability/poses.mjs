@@ -4,6 +4,7 @@
 //   e = the camera nudged by a hair (0.05 % of its distance, 0.01 degree)
 // m against s shows what is wrong only while moving; s against e shows surfaces that flip under a sub-pixel move.
 // usage: node tools/stability/poses.mjs <outDir> <baseUrl> <label> <city> <day|night|dusk> [extraQuery]
+//   SKYLINE_FREEZE (JSON for env.freeze): a frozen time and weather instead of the pinned look
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 const require = createRequire(process.cwd() + '/');
@@ -20,6 +21,19 @@ await page.waitForFunction(() => window.__skyline && window.__skyline.attraction
 await page.evaluate(() => window.__skyline.attractions.ready);
 await page.addStyleTag({ content: '#top,#bar,#tools,.views,#dock,#credit,#card,#tip,#results{visibility:hidden!important}' });
 await page.evaluate((night) => { const s = window.__skyline; s.attractions.freeze(47); if (night) s.setSetting('night', true); }, light === 'night');
+// SKYLINE_FREEZE='{"time":"2026-07-14T13:30:00-07:00","weather":"cumulus"}': a frozen clock state (phase 6 compares
+// the same poses clear and cloudy), and the clouds compiled and faded in before the walk starts
+if (process.env.SKYLINE_FREEZE) {
+  await page.evaluate(async (f) => {
+    const s = window.__skyline;
+    s.env.freeze(f); s.invalidate();
+    for (let i = 0; i < 600; i++) {
+      const c = s.clouds, cloudy = s.env.state.weather.clouds.length > 0;
+      if (s.weather && (!cloudy || (c && c.stats.compiled && c.fade >= 1))) break;
+      s.invalidate(); await new Promise((r) => setTimeout(r, 100));
+    }
+  }, JSON.parse(process.env.SKYLINE_FREEZE));
+}
 await page.waitForTimeout(4000);
 const start = await page.evaluate(() => {
   const s = window.__skyline, c = s.controls, cam = s.camera, r = s.renderer;

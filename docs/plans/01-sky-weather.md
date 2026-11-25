@@ -1650,7 +1650,7 @@ Every interface below exists from the end of **phase 1**. Before its real implem
 | Illuminance, colours, `ambient()`, `skyReflection()`, `aerialPerspective()`, `Shadows` | Phase 3 | today's hand-tuned light values; `aerialPerspective()` returns the old exponential fog |
 | `lights` registry, `nightlights`, `cityFactor`, `switchOn`, `artificialLight()`, sky brightness fields | Phase 4 | `cityFactor` = 1; `nightlights.radiance()` = 0; `artificialLight()` = 0 |
 | `weather`, `wind`, `visibilityM`, `env.at()` | Phase 5 | clear preset, calm |
-| `cloudShadow()`, `env.at().cloudDensity / inCloud` | Phase 6 | 1, 0, false |
+| `cloudShadow()`, `env.at().cloudDensity / inCloud` | Phase 6 | 1, 0, false (*as built in phase 6:* real once the weather has cloud; `env.at()` also lowers `visibilityM` inside cloud; additive members `env.weatherAt(t)` and `env.setCloudQuery(fn)`, and `window.__skyline.clouds` and `loadClouds`) |
 | `rain`, `wetness`, `wetLayer()`, `lightning`, `precipitation.*`, dust | Phase 7 | dry, no strikes; `wetLayer()` returns its input |
 
 ### 11.2 The clock
@@ -1796,7 +1796,7 @@ interface EnvNodes {
   artificialLight(posWorld: Node): Node;                // vec3 lux arriving from the city (lights an aircraft belly, a cabin ceiling)
   aerialPerspective(posWorld: Node): Node;              // vec4: rgb in-scattered luminance, a transmittance
   transmittance(posWorld: Node): Node;                  // vec3 from the camera to that point; for sprites, which have no depth
-  cloudShadow(posWorld: Node): Node;                    // float 0..1
+  cloudShadow(posWorld: Node): Node;                    // float 0..1 (phase 6: the cloud shadow map's lookup, src/weather/clouds/shadowLookup.js; 1 with no cloud, by a uniform branch)
   terrainShadow(posWorld: Node): Node;                  // float 0..1: the far terrain shadow of the key light (T3.6); 1 until then
   wetness(posWorld: Node): Node;                        // vec2: film, puddles
   wetLayer(s: SurfaceNodes, o?: { porosity?: Node; puddleMask?: Node }): SurfaceNodes;

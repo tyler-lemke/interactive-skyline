@@ -62,7 +62,9 @@ export function initQuality(app) {
     const pixels = innerWidth * innerHeight;
     const ratio = Math.min(devicePixelRatio || 1, profile.maxPixelRatio, Math.sqrt(profile.maxPixels / Math.max(pixels, 1)));
     renderer.setPixelRatio(Math.max(0.25, ratio * scale));
-    renderer._samples = profile.msaa; // WebGPURenderer has no setter; the scene pass reads renderer.samples each frame
+    // WebGPURenderer has no setter; the scene pass reads renderer.samples each frame. WebGPU has 1 or 4 samples only:
+    // Low's 2 drew nothing on that backend (phase 6 found it; 4 there, a tiled GPU resolves it in tile memory)
+    renderer._samples = backend === 'webgpu' && profile.msaa > 1 && profile.msaa < 4 ? 4 : profile.msaa;
     pipeline.configure({ bloomScale: profile.bloomScale });
     if (profile.shadowMapSize !== lastShadow) {
       lastShadow = profile.shadowMapSize;
