@@ -1,0 +1,14 @@
+{
+  "about": "Plan 01, T6.8 and section 8.4: the clouds' photo board. The same rules as ../photos.json (a licence that allows keeping the photograph in the repository, its author, source page, time to five minutes, camera pinned down, and the archived KLAS or KSLC report for that hour). None is sourced yet: each row says what is wanted, which preset or archived day it is compared with, and what to read off the pair. The rows 'cumulus' and 'overcast' of ../photos.json are the first two here.",
+  "camera": "as ../photos.json",
+  "photos": [
+    { "id": "cumulus-noon", "want": "fair-weather cumulus over the valley at midday, Spring Mountains in view", "compare": "preset cumulus, or the day's archive", "read": "cloud base height against the mountains; lit tops, grey bases; shadow patches on the valley", "file": null },
+    { "id": "cumulus-sunset", "want": "broken cumulus at sunset, looking west from the east side", "compare": "preset cumulus at the photo's minute", "read": "orange undersides near the Sun, dark bases away from it; crepuscular rays", "file": null },
+    { "id": "cirrus", "want": "high cirrus streaks on an otherwise clear day", "compare": "preset cirrus", "read": "streak direction against the 300 hPa wind of the archive; the Sun's brightness through them", "file": null },
+    { "id": "overcast-day", "want": "a full overcast over the Strip by day", "compare": "preset overcast", "read": "no shadows; sky luminance near the zenith against the horizon (CIE overcast: three to one)", "file": null },
+    { "id": "overcast-night-strip", "want": "a low overcast over the Strip at night, the base lit orange", "compare": "preset overcast, the reference night's hour", "read": "the base brightest over the Strip, falling off outward (T6.5)", "file": null },
+    { "id": "monsoon-cell", "want": "a monsoon thunderstorm cell over the valley, July or August", "compare": "preset monsoon, or the archive of a TSRA day", "read": "the cell's top against its base; the anvil", "file": null },
+    { "id": "deck-from-above", "want": "an undercast seen from an aircraft approaching or leaving LAS or SLC", "compare": "preset overcast from 10,668 m (tests/e2e/clouds.spec.js 'clouds-overcast-flight')", "read": "the deck's curvature to the horizon; its texture", "file": null },
+    { "id": "slc-inversion-stratus", "want": "a winter inversion stratus deck in the Salt Lake valley", "compare": "a winter archive day with OVC below 1,000 m", "read": "the deck's top against the Wasatch", "file": null }
+  ]
+}
