@@ -108,6 +108,12 @@ test('switching i15n -> us93 -> i15s -> i15n leaves GPU memory where it was, and
     const m = window.__skyline.renderer.info.memory;
     return { geometries: m.geometries, textures: m.textures, route: d.pose().route };
   });
+  // one round trip first: a geometry is uploaded the first time anything draws it, and since plan 01's cascades (T3.6)
+  // the shadow passes draw only what is near the view, not the whole city, so the first visit has seen fewer of them
+  for (const id of ['us93', 'i15s', 'i15n']) {
+    await run(page, (r) => window.__skyline.drive.start(r).then(() => window.__skyline.drive.pause()), id);
+    await settle();
+  }
   const before = await settle();
   const seen = [];
   for (const id of ['us93', 'i15s', 'i15n']) {
