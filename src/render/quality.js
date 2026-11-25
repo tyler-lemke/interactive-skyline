@@ -13,19 +13,19 @@ export const GOVERNOR_MARGIN = 1.15;
 export const PROFILES = {
   low: {
     level: 'low', maxPixelRatio: 1, maxPixels: 1920 * 1080, msaa: 2, bloomScale: 0.25, shadowMapSize: 2048,
-    shadows: { cascades: 2, mapSize: 1024, maxFarM: 3000, localCascades: 1 },
+    shadows: { cascades: 2, mapSize: 1024, maxFarM: 3000, localCascades: 1, soft: false, terrainSteps: 64, terrainBudget: 8e6 },
     skyView: [192, 108], froxels: 16, clouds: 'shells', rain: 'layers', reflections: 'sky', milkyWay: '2k',
     starTwinkle: false, skyGlowVolume: [64, 64, 12], envMap: 0, frameMs: 1000 / 30,
   },
   high: {
     level: 'high', maxPixelRatio: 1.5, maxPixels: 2560 * 1440, msaa: 4, bloomScale: 0.5, shadowMapSize: 4096,
-    shadows: { cascades: 3, mapSize: 2048, maxFarM: 8000, localCascades: 2 },
+    shadows: { cascades: 3, mapSize: 2048, maxFarM: 8000, localCascades: 2, soft: false, terrainSteps: 96, terrainBudget: 24e6 },
     skyView: [192, 108], froxels: 32, clouds: 'slabs', rain: 16000, reflections: 'ssr-half', milkyWay: '4k',
     starTwinkle: true, skyGlowVolume: [128, 128, 16], envMap: 64, frameMs: 1000 / 60,
   },
   ultra: {
     level: 'ultra', maxPixelRatio: 2, maxPixels: 3840 * 2160, msaa: 4, bloomScale: 0.5, shadowMapSize: 4096,
-    shadows: { cascades: 4, mapSize: 2048, maxFarM: 12000, localCascades: 2 },
+    shadows: { cascades: 4, mapSize: 2048, maxFarM: 12000, localCascades: 2, soft: true, terrainSteps: 96, terrainBudget: 24e6 },
     skyView: [384, 216], froxels: 64, clouds: 'volumetric', rain: 64000, reflections: 'ssr-half-rough', milkyWay: '4k',
     starTwinkle: true, skyGlowVolume: [128, 128, 16], envMap: 128, frameMs: 1000 / 60,
   },

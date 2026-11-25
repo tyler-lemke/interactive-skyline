@@ -23,7 +23,7 @@ export function glOf(renderer) {
   return renderer.backend && renderer.backend.gl ? renderer.backend.gl : null;
 }
 
-export function createPerf({ renderer, scene, camera, loop, pipeline: pipe }) {
+export function createPerf({ renderer, scene, camera, loop, pipeline: pipe, shadows = null }) {
   const pipeline = pipe && !pipe.legacy ? pipe : null;
   const backend = backendOf(renderer);
   const gl = glOf(renderer);
@@ -48,6 +48,7 @@ export function createPerf({ renderer, scene, camera, loop, pipeline: pipe }) {
   const nextTask = () => new Promise((done) => setTimeout(done, 0));
   // count shadow-map redraws (T1.3: at most one per 0.1 degree of solar motion)
   let shadowRenders = 0;
+  const shadowBase = shadows && !shadows.legacy ? shadows.stats.passFrames : 0;
   if (renderer.isWebGPURenderer) {
     // WebGPURenderer redraws a light's shadow map at most once per node frame and then clears shadow.needsUpdate:
     // count the clearing (a render made while the flag is pending does not always redraw)
@@ -158,8 +159,11 @@ export function createPerf({ renderer, scene, camera, loop, pipeline: pipe }) {
     info,
     /** Frames the app's own loop has rendered since the page loaded. */
     frames: () => loop.frames,
-    /** Shadow-map redraws since the hook was installed. */
-    shadowRenders: () => shadowRenders,
+    /**
+     * Shadow-map redraws since the hook was installed: on the classic renderer, frames that drew its one map; with
+     * the cascades (plan 01, T3.6), frames that drew any cascade (their per-cascade counts are in shadows.stats).
+     */
+    shadowRenders: () => (shadows && !shadows.legacy ? shadows.stats.passFrames - shadowBase : shadowRenders),
     /** The GPU as WebGL or WebGPU reports it, and whether it is a software rasterizer. */
     gpu() {
       let name;

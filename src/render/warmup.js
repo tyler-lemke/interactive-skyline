@@ -10,8 +10,10 @@
 // skipped, and nothing else changes. The frame it draws is thrown away (the loading cover still hides the canvas),
 // the shadow map, drawn with objects missing, is marked for redrawing, and the first real frame then finds every
 // program ready. The WebGPU backend creates its pipelines without blocking and the classic renderer is untouched.
-export async function warmUp({ renderer, pipeline }) {
+export async function warmUp({ renderer, pipeline, shadows = null }) {
   if (pipeline.legacy || !renderer.backend.isWebGLBackend || !renderer.backend.parallel) return;
+  // plan 01, T3.6: fit the cascades first, so this frame's shadow passes link their programs too
+  if (shadows && shadows.prepare) shadows.prepare();
   const pipelines = renderer._pipelines;
   const promises = [];
   const updateForRender = pipelines.updateForRender;
