@@ -126,7 +126,10 @@ export function createStars({ atm, skyglow }) {
       const glare = (L) => clamp(log(max(L, 1e-9).div(0.01)).div(Math.log(1000)), 0, 1);
       const mLim = float(7.93).sub(log(pow(float(10), float(4.316).sub(muSky.div(5))).add(1)).mul(5 / Math.LN10))
         .sub(max(glare(U.adaptation).sub(glare(bg)), 0));
-      const vis = smoothstep(mLim.add(0.4), mLim.sub(0.4), magA);
+      // the fade over 0.8 magnitude (visibility.js starVisibility), written out: smoothstep with its edges reversed is
+      // undefined in GLSL
+      const tv = clamp(mLim.add(0.4).sub(magA).div(0.8), 0, 1);
+      const vis = tv.mul(tv).mul(float(3).sub(tv.mul(2)));
       // twinkle (T4.10): a sum of three sines of unit variance at the star's own phases
       const secz = float(1).div(max(muA, 0.05));
       const sigma = pow(secz, TWINKLE.exponent).mul(TWINKLE.zenithSigma).mul(U.twinkle);

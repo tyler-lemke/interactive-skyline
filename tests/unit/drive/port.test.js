@@ -14,7 +14,7 @@ const LV = { origin: { lat: 36.1147, lon: -115.1728 }, tz: 'America/Los_Angeles'
 
 describe('parts and ?parts=', () => {
   it('lists the nine parts once each, as { id, load }', () => {
-    expect(PARTS.map((p) => p.id)).toEqual(['lamps', 'headlights', 'traffic', 'cabin', 'valley', 'obstruction', 'screens', 'billboards', 'weather']);
+    expect(PARTS.map((p) => p.id)).toEqual(['lamps', 'headlights', 'traffic', 'cabin', 'valley', 'obstruction', 'screens', 'billboards', 'weather', 'skyglow']);
     expect(PARTS.every((p) => typeof p.load === 'function' && Object.keys(p).sort().join() === 'id,load')).toBe(true);
   });
 

@@ -361,6 +361,23 @@ export function createNightSky(app) {
     readout,
     zenithParts,
     glowShareOf,
+    /**
+     * Drive mode's part (src/drive/parts.js): its whenSettled resolves once a frame at the new pose has asked for the
+     * sky glow's tables there and they are in, so a drive frame drawn after settling is the same whichever way the
+     * pose was reached (the tables arrive from a worker).
+     */
+    drivePart() {
+      return {
+        name: 'skyglow',
+        async whenSettled() {
+          const f0 = loop.frames;
+          invalidate();
+          while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
+          await skyglow.settled();
+        },
+        stats: () => skyglow.stats,
+      };
+    },
     /** Wait until the sky glow has no rebuild pending (tests). */
     settled: () => skyglow.settled(),
     /**
