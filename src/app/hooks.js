@@ -6,7 +6,7 @@ import { createPerf } from '../render/perf.js';
 import { createCapture } from '../render/capture.js';
 import * as uniforms from '../render/materials/shared.js';
 import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, Mesh, PlaneGeometry, MeshBasicMaterial } from 'three/webgpu';
-import { vec3, vec4 } from 'three/tsl';
+import { vec3, vec4, positionWorld, cameraPosition, normalize, reflect, normalWorld } from 'three/tsl';
 
 const lerp = THREE.MathUtils.lerp;
 
@@ -46,7 +46,7 @@ export function installHooks(app) {
     /** the uniforms every material shares (night, clock, haze, exposure, physical, switchOn, legacyScale, ...) */
     uniforms,
     /** a few three/webgpu and three/tsl names, for tests that add their own node materials (probe, stages) */
-    webgpu: { MeshBasicNodeMaterial, MeshLambertNodeMaterial, Mesh, PlaneGeometry, MeshBasicMaterial }, tsl: { vec3, vec4 },
+    webgpu: { MeshBasicNodeMaterial, MeshLambertNodeMaterial, Mesh, PlaneGeometry, MeshBasicMaterial }, tsl: { vec3, vec4, positionWorld, cameraPosition, normalize, reflect, normalWorld },
     /** three.js's Raycaster and Vector3, for the stability tools (tools/stability/pair.mjs names the surfaces that fight) */
     three: { Raycaster: THREE.Raycaster, Vector3: THREE.Vector3 },
   };
