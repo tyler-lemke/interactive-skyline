@@ -668,6 +668,12 @@ export function createShadows(app) {
       const d = key.dir.toArray();
       startTerrain(d, Math.asin(d[1]) * (180 / Math.PI), true);
     },
+    /** The cascades (indices) whose drawn map holds a world point [x, y, z]. */
+    covering(p) {
+      return node.cascades.flatMap((s, i) => (s.drawn && s.drawn.fit && fitContains(s.drawn.fit, lightRect([p], s.drawn.basis)) ? [i] : []));
+    },
+    /** The camera the cascades follow (the pipeline's: the map's, or the drive's). */
+    camera: () => (app.pipeline && app.pipeline.scenePass ? app.pipeline.scenePass.camera : app.camera),
     /** The cascades (indices) whose drawn map holds an object's world box. */
     holding(object) {
       object.updateMatrixWorld(true);
