@@ -10,6 +10,10 @@ const settle = async (page) => {
   await frames(page, 3);
   await page.evaluate(() => window.__skyline.loop.settle());
   await page.evaluate(() => window.__skyline.shadows.debug.terrainSettled());
+  // the view tiles redraw about 400 ms after the camera stops (as perf.budgets.spec.js waits for them)
+  await sleep(1000);
+  await page.evaluate(() => window.__skyline.loop.settle());
+  await sleep(600);
   await page.evaluate(() => window.__skyline.loop.settle());
 };
 const renders = (page) => page.evaluate(() => window.__skyline.shadows.debug.cascades().map((c) => c.renders));
