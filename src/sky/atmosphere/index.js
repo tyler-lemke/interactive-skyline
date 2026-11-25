@@ -23,7 +23,7 @@ import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode, cityGlowNode } f
 import { createFroxels } from './froxels.js';
 import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
 import { keyLightUniforms } from './lightNode.js';
-import { texture, positionWorldDirection, float } from 'three/tsl';
+import { texture, positionWorldDirection } from 'three/tsl';
 
 /** The Moon's colour: sunlight times a reddish lunar reflectance, luminance 1 (section 7.4, addition 1). */
 const LUNAR_REDDENING = [1.08, 1.0, 0.86];
@@ -65,8 +65,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
-  // phase 6: the cloud shadow in the haze march, through a hook the clouds fill (1 until then, a uniform branch)
-  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow, cloudShadow: (w) => (atm.cloudShadow ? atm.cloudShadow(w) : null) || float(1) });
+  // (phase 6: the clouds add their shadow to the haze march when they first load, froxels.setCloudShadow)
+  const froxels = createFroxels({ U, A, luts, centre, sky: S, cityGlowNode }, { n: profile.froxels || 32, terrainShadow });
   const grey = new DataTexture(new Uint8Array([160, 160, 160, 255]), 1, 1, RGBAFormat);
   grey.needsUpdate = true;
   // one texture node, sampled where needed with .sample(): setting its value swaps the map without a new shader

@@ -164,6 +164,8 @@ export function createCloudSystem(app) {
     const stages = [[], cubeShells ? cubeShells.meshes : [], extra, shells.meshes.slice(0, 4), inner].filter((g, i) => i === 0 || g.length);
     compile = { promises: [], stages, stage: 0, hooked: false, waiting: false, restore: null };
   }
+  /** At the first stage, the haze march gains the cloud shadow (T6.7): its pass is rebuilt and starts compiling then. */
+  function hazeShadow() { if (atm.froxels.setCloudShadow && app.cloudShadow) atm.froxels.setCloudShadow(app.cloudShadow.node); }
   function hookCompile() {
     const pipelines = renderer._pipelines;
     if (!pipelines || !compile || compile.hooked || compile.waiting) return;
@@ -175,7 +177,7 @@ export function createCloudSystem(app) {
       for (const m of cubeShells.meshes) { m.visible = true; m.userData.cloudLayer = states[0]; }
       atm.cubeExtra.key = `compile${performance.now()}`;
     }
-    if (compile.stage === 0 && shadow) shadow.invalidate();
+    if (compile.stage === 0) { if (shadow) shadow.invalidate(); hazeShadow(); }
   }
   /** The objects the compiling frame draws (none but this stage's). */
   const compileObjects = () => (compile && compile.hooked ? compile.stages[compile.stage] : null);

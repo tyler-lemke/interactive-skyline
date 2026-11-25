@@ -7,7 +7,8 @@ import { createCloudShadowLookup } from './shadowLookup.js';
 export function initClouds(app) {
   if (!app.atmosphere || !app.pipeline || app.pipeline.legacy) return null;
   // the cloud shadow every lit thing reads (env.nodes.cloudShadow, section 11.5), its lookup in place from the start
-  // (a uniform branch skips it with no cloud); the haze march reads it (T6.7), and the key light after the shadows merge
+  // (a uniform branch skips it with no cloud); the haze march takes it when the clouds first load (system.js), and the
+  // key light after the shadows merge
   const lookup = app.cloudShadow = createCloudShadowLookup();
   app.env.nodes.cloudShadow = lookup.node;
   app.atmosphere.cloudShadow = lookup.node;

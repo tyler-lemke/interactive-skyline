@@ -26,7 +26,8 @@ export const FROXEL_SAMPLES = 12;
  * Uniforms: the camera that the volume was built for (its position in km from the planet's centre, its view-projection
  * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
  */
-export function createFroxels(atm, { n: n0 = 32, terrainShadow = null, cloudShadow = null } = {}) {
+export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
+  let cloudShadow = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
   const { U, A, luts } = atm;
   let n = n0;
   let target = lutTarget(n * n, n);
@@ -118,6 +119,14 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null, cloudShad
   return {
     get target() { return target; }, uniforms: U2, aerialPerspective, fogNode,
     get n() { return n; },
+    /** phase 6: the cloud shadow in the march (a node function of a world position); rebuilds the pass, redraws next. */
+    setCloudShadow(fn) {
+      if (fn === cloudShadow) return;
+      cloudShadow = fn;
+      quad.material.dispose();
+      quad = makePass(n);
+      last.key = '';
+    },
     /** A new resolution (the quality profile's `froxels`: Low 16, High 32, Ultra 64); the next build redraws. */
     setResolution(n2) {
       if (!n2 || n2 === n) return;
