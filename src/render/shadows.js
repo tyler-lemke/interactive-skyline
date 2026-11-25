@@ -97,13 +97,13 @@ class CascadeLight extends Object3D {
  */
 export class CascadeShadowNode extends ShadowBaseNode {
   static get type() { return 'CascadeShadowNode'; }
-  constructor(light, { cascades, locals, onCount, software = false }) {
+  constructor(light, { cascades, locals, onCount, software = false, soft = !software }) {
     super(light);
     this.updateBeforeType = NodeUpdateType.NONE;
     this.lightNode = null;
     const slot = (kind, i) => {
       const s = light.shadow.clone();
-      s.filterNode = software ? bilinearPcf : stablePcf;
+      s.filterNode = soft ? stablePcf : bilinearPcf;
       s.autoUpdate = false;
       s.needsUpdate = false;
       Object.assign(s.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0, far: 1 });
@@ -197,6 +197,11 @@ export function createShadows(app) {
   }
 
   const software = SOFTWARE.test(quality.gpu || '');
+  // the 4-tap tent on WebGPU; one hardware-filtered tap (2 x 2 texels, locked to the map as the tent is) on the WebGL2
+  // backend and on a software rasterizer: the joined phase 3 (shadows and atmosphere, 25 November) measured the tent at
+  // 0.11 of the classic renderer's frame overall on the WebGL2 backend (0.12 to 0.2 in Salt Lake City, most of the frame
+  // being terrain inside the cascades), past the speed gate there; WebGPU ran at 0.76 of the classic frame with it
+  const soft = !software && !(renderer.backend && renderer.backend.isWebGLBackend);
   const sun = sky.sun;
   const count = (kind, i) => {
     const r = stats.renders[kind];
@@ -213,7 +218,7 @@ export function createShadows(app) {
   let node = null;
   function makeNode() {
     const old = node;
-    node = new CascadeShadowNode(sun, { cascades: prof.cascades, locals: prof.localCascades, onCount: count, software });
+    node = new CascadeShadowNode(sun, { cascades: prof.cascades, locals: prof.localCascades, onCount: count, software, soft });
     for (const s of node.slots) {
       if (s.kind === 'cascade') s.shadow.mapSize.set(prof.mapSize, prof.mapSize);
       s.shadow.radius = prof.soft ? 2 : 1;
@@ -657,6 +662,8 @@ export function createShadows(app) {
   let probe = null;
   shadows.debug = {
     software,
+    /** the 4-tap tent (WebGPU) or one hardware-filtered tap (the WebGL2 backend, a software rasterizer) */
+    soft,
     get node() { return node; },
     /** The fitted cascades: index, window, map half-size and texel (m), centre (light space), redraw count. */
     cascades: () => node.cascades.map((s, i) => ({ i, win: s.win.value.toArray(), drawn: !!(s.drawn && s.drawn.fit),

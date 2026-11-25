@@ -16,10 +16,11 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { physicalLights, priorEv100, viewPriorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
 import { createExposure, VIEW_EYE, LEGACY_EYE } from './exposure.js';
 import { shadowOptions } from './shadows.js';
+import { TERRAIN_BELOW_DEG } from '../sky/atmosphere/lightNode.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
-import { positionWorld, cameraPosition, normalize } from 'three/tsl';
+import { positionWorld, positionLocal, cameraPosition, cameraFar, normalize } from 'three/tsl';
 import { skyNode } from '../sky/atmosphere/skyNode.js';
 import { createSkyLight } from '../sky/lighting.js';
 
@@ -83,6 +84,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
       current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
       atm.keyLight.dir.value.copy(L.key.dir);
+      atm.keyLight.terrain.value = L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
       // the view prior (the phase 3 review): what a level view holds, from the light alone
@@ -146,18 +148,22 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     // src/render/shadows.js shadowOptions; read when initShadows builds the node, after the look). The haze's march
     // samples it on its own (froxels.js).
     shadowOptions.terrainInKeyShadow = false;
-    // the sky on a dome around the camera, drawn first with no depth test or write, so everything covers it as it
-    // would a background; a mesh in the scene rather than scene.backgroundNode, as the classic dome was: tools and
-    // specs that hide the scene's objects to draw one alone (Drive's cabin checks) see the clear colour around it,
-    // and Drive saves and restores sky.dome around a drive
-    const domeMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: false, fog: false });
+    // the sky on a dome around the camera, a mesh in the scene rather than scene.backgroundNode, as the classic dome was:
+    // tools and specs that hide the scene's objects to draw one alone (Drive's cabin checks) see the clear colour around
+    // it, and Drive saves and restores sky.dome around a drive. Drawn after everything opaque, depth-tested, at 0.98 of
+    // the drawing camera's far plane (so behind all the ground and the city), so the sky's shader runs only where the sky
+    // shows: drawn first and untested it ran on every pixel, 1.1 ms a frame in Salt Lake City's views on the WebGL2
+    // backend (the joined phase 3's speed, 25 November). Whatever blends over it is transparent, drawn after it. Its
+    // vertices are placed in the shader from the drawing camera's own position and far plane (per-render uniforms), not
+    // by moving the mesh: with a depth test the mesh's transform has to match the camera that draws it exactly, and one
+    // set in onBeforeRender missed a draw in five in the Venus check (the sky not drawn at all).
+    const domeMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: true, fog: false });
+    domeMaterial.positionNode = cameraPosition.add(positionLocal.mul(cameraFar.mul(0.98)));
     domeMaterial.colorNode = skyNode(atm, atm.sky, normalize(positionWorld.sub(cameraPosition)), { moonMap: atm.moonMap });
-    const dome = new Mesh(new SphereGeometry(1000, 48, 24), domeMaterial);
+    const dome = new Mesh(new SphereGeometry(1, 48, 24), domeMaterial);
     dome.name = 'sky';
     dome.frustumCulled = false;
-    dome.renderOrder = -1e9;
-    dome.matrixAutoUpdate = false;
-    dome.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(dome.position); dome.updateMatrix(); dome.updateMatrixWorld(true); };
+    dome.renderOrder = 1e9;
     scene.add(dome);
     sky.dome = dome;
     scene.fogNode = atm.froxels.fogNode;

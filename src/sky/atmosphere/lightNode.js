@@ -7,7 +7,7 @@
 // masses and a summit 3 km up through about 26: alpenglow, with no special case.
 import { DirectionalLight, Vector3 } from 'three';
 import { DirectionalLightNode } from 'three/webgpu';
-import { positionWorld, texture, dot, length, mix, uniform, renderGroup, vec3 } from 'three/tsl';
+import { positionWorld, texture, dot, length, mix, uniform, renderGroup, vec3, float, Fn, If } from 'three/tsl';
 
 class KeyLightNode extends DirectionalLightNode {
   static get type() { return 'KeyLightNode'; }
@@ -23,7 +23,14 @@ class KeyLightNode extends DirectionalLightNode {
     const r = rW.div(1000).add(K.radiusShift);
     const mu = dot(up, K.dir);
     const T = texture(luts.transmittance.texture, A.transmittanceUv(r, mu)).level(0).rgb.mul(A.sunVisibility(r, mu));
-    const shadow = atm.terrainShadow ? atm.terrainShadow(positionWorld) : 1;
+    // the far terrain shadow only while the key light is low enough for mountains to shade the valleys (K.terrain, set
+    // by the look): three texture slots a fragment, skipped by a branch on a uniform when the light is high (the joined
+    // phase 3's speed, 25 November)
+    const shadow = atm.terrainShadow ? Fn(() => {
+      const v = float(1).toVar('keyTerrainShadow');
+      If(K.terrain.greaterThan(0.5), () => { v.assign(atm.terrainShadow(positionWorld)); });
+      return v;
+    })() : 1;
     const along = mix(vec3(1), T.mul(shadow), K.on);
     return { ...data, lightColor: data.lightColor.mul(along) };
   }
@@ -39,6 +46,9 @@ export class KeyLight extends DirectionalLight {
 }
 KeyLight.registerNode(KeyLightNode);
 
+/** Above this altitude the key light's node does not sample the far terrain shadow (no mountain shades a valley then). */
+export const TERRAIN_BELOW_DEG = 30;
+
 /** The uniforms the key light node reads (the atmosphere owns one set). */
 export function keyLightUniforms(centre) {
   const u = (v, n) => uniform(v).setGroup(renderGroup).setName(n);
@@ -49,5 +59,7 @@ export function keyLightUniforms(centre) {
     radiusShift: u(0, 'keyRadiusShift'),
     /** 1: the atmosphere's transmittance per fragment; 0: the light as given (the classic display) */
     on: u(0, 'keyOn'),
+    /** 1: the far terrain shadow is sampled (the key light below TERRAIN_BELOW_DEG); 0: skipped */
+    terrain: u(1, 'keyTerrain'),
   };
 }
