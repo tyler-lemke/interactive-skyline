@@ -11,8 +11,8 @@
 //                  at the far end are in the shader, which reads one node (CascadeShadowNode) set as the key light's
 //                  shadowNode; it multiplies the far terrain shadow in, and the local cascades by min().
 //   far terrain    a fragment pass per height field marching toward the key light over all the fields (the finest that
-//                  holds each step's point), one texel per height sample (a quarter of that on a software
-//                  rasterizer); redrawn when the light turned 0.2 degree below 25 degrees of altitude (1 degree above),
+//                  holds each step's point), one texel per height sample (on a software rasterizer the coarse field
+//                  only, at an eighth: see TERRAIN); redrawn when the light turned 0.2 degree below 25 degrees of altitude (1 degree above),
 //                  in bands of a fixed texel-step budget between frames, double-buffered, never inside a frame (the
 //                  first one starts while the app is still loading); sampled by env.nodes.terrainShadow (src/render/terrainShadowNode.js).
 //   local cascades addLocalCascade(object, { radiusM }): a tight square around the object, redrawn when it or the
@@ -28,7 +28,7 @@ import {
 } from 'three/webgpu';
 import {
   Fn, If, Loop, float, vec2, vec4, uniform, positionView, positionWorld, positionGeometry, uv, min, max, mix, shadow as shadowFn,
-  context, renderGroup, texture, reference,
+  context, renderGroup, texture, reference, int,
 } from 'three/tsl';
 import {
   maxFarM, startDepthM, cascadeSplits, cascadeWindows, lightBasis, fromLight, toLight, sliceCorners, clipToSlab, diameter,
@@ -43,7 +43,11 @@ import { curveDrop } from '../core/earth.js';
 const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|microsoft basic|lavapipe/i;
 const INACTIVE = 1e9;
 /** The far terrain shadow's march: steps along the ray, and how far it looks. */
-const TERRAIN = { steps: 96, softwareSteps: 32, maxDistM: 80000, softwareDownsample: 4 };
+// On a software rasterizer (SwiftShader) a band of the march that runs for seconds loses the WebGL context (the canvas
+// goes blank): there the march takes only the coarse field, one texel per 8 height samples, 64 steps from 200 m (fewer
+// steps alias with the crests: the CPU twin at 48 steps misses the Spring Mountains at 19:40 on 21 June), in bands of
+// at most 1e5 texel-steps.
+const TERRAIN = { steps: 96, maxDistM: 80000, softwareSteps: 64, softwareDownsample: 8, softwareT0M: 200, softwareBudget: 1e5, softwareMinStepM: 50 };
 
 /**
  * The far terrain shadow is multiplied into the key light's shadow here, so every material that receives shadows gets
@@ -59,6 +63,8 @@ export const shadowOptions = { terrainInKeyShadow: true };
  * its taps by screen-space noise, so a sub-pixel camera move re-dithers every shadow edge; with sharp cascades that
  * showed as flipping pixels along edges (tools/stability/survey.mjs).
  */
+/** One hardware-filtered comparison (a 2 x 2-texel bilinear): the filter on a software rasterizer. */
+const bilinearPcf = Fn(({ depthTexture, shadowCoord }) => texture(depthTexture, shadowCoord.xy).compare(shadowCoord.z));
 const stablePcf = Fn(({ depthTexture, shadowCoord, shadow }) => {
   const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup);
   const radius = reference('radius', 'float', shadow).setGroup(renderGroup);
@@ -91,13 +97,13 @@ class CascadeLight extends Object3D {
  */
 export class CascadeShadowNode extends ShadowBaseNode {
   static get type() { return 'CascadeShadowNode'; }
-  constructor(light, { cascades, locals, onCount }) {
+  constructor(light, { cascades, locals, onCount, software = false }) {
     super(light);
     this.updateBeforeType = NodeUpdateType.NONE;
     this.lightNode = null;
     const slot = (kind, i) => {
       const s = light.shadow.clone();
-      s.filterNode = stablePcf;
+      s.filterNode = software ? bilinearPcf : stablePcf;
       s.autoUpdate = false;
       s.needsUpdate = false;
       Object.assign(s.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0, far: 1 });
@@ -207,7 +213,7 @@ export function createShadows(app) {
   let node = null;
   function makeNode() {
     const old = node;
-    node = new CascadeShadowNode(sun, { cascades: prof.cascades, locals: prof.localCascades, onCount: count });
+    node = new CascadeShadowNode(sun, { cascades: prof.cascades, locals: prof.localCascades, onCount: count, software });
     for (const s of node.slots) {
       if (s.kind === 'cascade') s.shadow.mapSize.set(prof.mapSize, prof.mapSize);
       s.shadow.radius = prof.soft ? 2 : 1;
@@ -417,13 +423,17 @@ export function createShadows(app) {
   const marchDir = uniform(new Vector4(0, 0, 1, 0)).setGroup(renderGroup); // ux, uz (map: east, north), slope, light above
   const marchTop = uniform(4000).setGroup(renderGroup);
   const steps = software ? TERRAIN.softwareSteps : (prof.terrainSteps || TERRAIN.steps);
+  const marchSteps = uniform(steps).setGroup(renderGroup);
+  const marchStepsInt = uniform(steps, 'int').setGroup(renderGroup);
   const downsample = software ? TERRAIN.softwareDownsample : 1;
   const terrainCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   /** The composite height (world metres) at a map position: the finest registered field that holds it. */
   function heightAt(x, y) {
     let h = float(0);
-    terrainSlots.forEach((slot, k) => {
+    // on a software rasterizer only the coarse field is marched (slot 0), and SwiftShader compiles every texture read in
+    // the loop for seconds: read that one slot
+    (software ? terrainSlots.slice(0, 1) : terrainSlots).forEach((slot, k) => {
       const p = vec2(x, y);
       const u = vec2(p.x.mul(slot.xfH.x).add(slot.xfH.y), p.y.mul(slot.xfH.z).add(slot.xfH.w));
       const hs = slot.heights.sample(u).r.add(slot.offset);
@@ -443,13 +453,15 @@ export function createShadows(app) {
       const x = grid.x.add(t.x.mul(size.x).sub(0.5).mul(grid.z)).toVar();
       const y = grid.y.add(t.y.mul(size.y).sub(0.5).mul(grid.z)).toVar();
       const h0 = heightAt(x, y).add(float(1).add(size.z.mul(0.05))).toVar();
-      const t0 = size.z.mul(0.75);
+      const t0 = max(size.z.mul(0.75), float(software ? TERRAIN.softwareT0M : 0));
       const slope = marchDir.z;
       const tMax = min(float(TERRAIN.maxDistM), max(t0.mul(2), marchTop.sub(h0).div(max(slope, 1e-4))));
-      const g = tMax.div(t0).pow(float(1 / (steps - 1))).toVar();
+      const g = tMax.div(t0).pow(float(1).div(marchSteps.sub(1))).toVar();
       const dist = t0.toVar();
       const worst = float(1e9).toVar();
-      Loop(steps, () => {
+      // the count is a uniform, so no shader compiler unrolls the loop (SwiftShader took 20 s to compile 64 unrolled
+      // steps of three texture reads, and lost the WebGL context doing it)
+      Loop({ start: int(0), end: marchStepsInt, type: 'int', condition: '<' }, () => {
         const hx = x.add(marchDir.x.mul(dist)), hy = y.add(marchDir.y.mul(dist));
         const margin = h0.add(dist.mul(slope)).sub(heightAt(hx, hy)).div(dist.mul(PENUMBRA_TAN));
         worst.assign(min(worst, margin));
@@ -481,6 +493,7 @@ export function createShadows(app) {
   }
 
   shadows.registerHeightField = (hf) => {
+    if (software && hf.step < TERRAIN.softwareMinStepM) return NOOP; // the coarse field covers it (see TERRAIN)
     const h = worldHeights(hf, app.base);
     let lo = Infinity, hi = -Infinity;
     for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -493,15 +506,6 @@ export function createShadows(app) {
     const rt = () => new RenderTarget(nxo, nyo, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
     const f = { hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false };
     f.material = marchMaterial(f);
-    // compile the march's pipeline now, asynchronously, so the first frame (which draws the first pass) does not
-    // wait for it; compileAsync takes the render target synchronously, before its first await
-    if (renderer.compileAsync) {
-      const warm = new Mesh(bandGeometry(0, 1, 1), f.material);
-      warm.frustumCulled = false;
-      const target = renderer.getRenderTarget();
-      renderer.setRenderTarget(f.out[0]);
-      try { renderer.compileAsync(warm, terrainCam).catch(() => {}).finally(() => warm.geometry.dispose()); } finally { renderer.setRenderTarget(target); }
-    }
     fields.push(f);
     assignSlots();
     terrain.dir = null; // recompute everything with the new field
@@ -536,7 +540,7 @@ export function createShadows(app) {
     const lh = Math.hypot(dir[0], dir[2]);
     // map axes: x east (world x), y north (world -z)
     marchDir.value.set(lh > 1e-6 ? dir[0] / lh : 0, lh > 1e-6 ? -dir[2] / lh : 0, lh > 1e-6 ? dir[1] / lh : 1e4, dir[1] > 0 ? 1 : 0);
-    const budget = software ? 2e6 : (prof.terrainBudget || 24e6); // texel-steps per band
+    const budget = software ? TERRAIN.softwareBudget : (prof.terrainBudget || 24e6); // texel-steps per band
     const work = [];
     for (const f of fields) {
       const rows = Math.max(1, Math.floor(budget / (f.nxo * steps * Math.max(1, fields.length))));
@@ -718,7 +722,9 @@ export function createShadows(app) {
  */
 export function initShadows(app) {
   const shadows = createShadows(app);
-  if (!shadows.legacy) {
+  // ?terrainshadow=0: no far terrain shadow (for measuring what it costs)
+  const off = typeof location !== 'undefined' && new URLSearchParams(location.search).get('terrainshadow') === '0';
+  if (!shadows.legacy && !off) {
     if (app.far) shadows.registerHeightField(app.far);
     if (app.near) shadows.registerHeightField(app.near);
     shadows.startTerrain();
