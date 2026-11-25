@@ -32,7 +32,7 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 6;
 /** Seen from outside: the first-hit search's equal steps through the slab (then four bisections). */
-export const SLAB_HIT_STEPS = 24;
+export const SLAB_HIT_STEPS = 20;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
 export const SLAB_STEP_M = 900, SLAB_MAX_STEPS = 8; // (SLAB_STEP_M unused since the step count is fixed)
 /** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */

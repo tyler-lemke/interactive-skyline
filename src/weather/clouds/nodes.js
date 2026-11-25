@@ -118,6 +118,8 @@ export function createCloudNodes() {
     cityFalloff: rg(9200, 'clCityFalloff'),
     /** 1 while the Moon lights the sky (its terms are skipped otherwise, a uniform branch) */
     moonOn: rg(0, 'clMoonOn'),
+    /** the two maps' means (A, B): the fine samples' value where they are skipped */
+    mapMean: rg(new Vector2(0.5, 0.5), 'clMapMean'),
     /** the fade in and out (0..1), so a newly compiled renderer never pops in */
     fade: rg(0, 'clFade'),
   };
@@ -137,12 +139,31 @@ export function createCloudNodes() {
     const at = (uv, extra = 0) => { const t = map.sample(uv); return lod === null ? t : t.level(typeof lod === 'number' ? lod + extra : lod.add(extra)); };
     const s1 = at(vec2(u, v)), s2 = at(vec2(u2, v2));
     // the small-scale sample is 3.7 times finer: its level of detail is two levels higher (log2 3.7)
-    const s3t = lod === null ? map.sample(vec2(u3, v3)) : at(vec2(u3, v3), Math.log2(1 / THIRD.scale));
+    // the two fine samples are skipped (their map's mean instead) once their level of detail is past what any pixel
+    // resolves: far cloud costs two fetches, not four (a branch on a value smooth across the screen)
+    const meanOf = mix(U.mapMean.x, U.mapMean.y, L.channel);
+    const fine = (uvn, extra) => {
+      if (lod === null || typeof lod === 'number') { const t = lod === null ? map.sample(uvn) : at(uvn, extra); return mix(t.r, t.g, L.channel); }
+      const v0 = meanOf.toVar();
+      If(lod.add(extra).lessThan(7), () => { const t = at(uvn, extra); v0.assign(mix(t.r, t.g, L.channel)); });
+      return v0;
+    };
     const c4 = Math.cos(FOURTH.angle), s4 = Math.sin(FOURTH.angle);
     const u4 = u.mul(c4).sub(v.mul(s4)).div(FOURTH.scale).add(FOURTH.shift), v4 = u.mul(s4).add(v.mul(c4)).div(FOURTH.scale).add(FOURTH.shift);
-    const s4t = lod === null ? map.sample(vec2(u4, v4)) : at(vec2(u4, v4), Math.log2(1 / FOURTH.scale));
-    const n1 = mix(s1.r, s1.g, L.channel), n2 = mix(s2.r, s2.g, L.channel), n3 = mix(s3t.r, s3t.g, L.channel), n4 = mix(s4t.r, s4t.g, L.channel);
-    return n1.mul(1 - SECOND.weight - THIRD.weight - FOURTH.weight).add(n2.mul(SECOND.weight)).add(n3.mul(THIRD.weight)).add(n4.mul(FOURTH.weight));
+    const n1 = mix(s1.r, s1.g, L.channel), n2 = mix(s2.r, s2.g, L.channel);
+    const coarse = n1.mul(1 - SECOND.weight - THIRD.weight - FOURTH.weight).add(n2.mul(SECOND.weight));
+    if (lod === null || typeof lod === 'number') {
+      const n3 = fine(vec2(u3, v3), Math.log2(1 / THIRD.scale)), n4 = fine(vec2(u4, v4), Math.log2(1 / FOURTH.scale));
+      return coarse.add(n3.mul(THIRD.weight)).add(n4.mul(FOURTH.weight));
+    }
+    // exact early out: the fine samples add at most their weights; where even that cannot reach the layer's threshold
+    // the coverage is zero, and the two fetches are skipped (most of a broken field's sky)
+    const n = coarse.toVar();
+    If(coarse.add(THIRD.weight + FOURTH.weight).greaterThan(L.thr), () => {
+      const n3 = fine(vec2(u3, v3), Math.log2(1 / THIRD.scale)), n4 = fine(vec2(u4, v4), Math.log2(1 / FOURTH.scale));
+      n.addAssign(n3.mul(THIRD.weight).add(n4.mul(FOURTH.weight)));
+    });
+    return n;
   }
   /** 0..1 storm-cell influence at world (x, z). */
   function cellInfluence(xz) {

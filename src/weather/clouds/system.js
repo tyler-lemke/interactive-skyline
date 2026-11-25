@@ -82,6 +82,8 @@ export function createCloudSystem(app) {
       const t0 = performance.now();
       const f = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
+      const mean = (a) => { let t = 0; for (let i = 0; i < a.length; i += 7) t += a[i]; return t / Math.ceil(a.length / 7); };
+      U.mapMean.value.set(mean(maps.A), mean(maps.B));
       stats.steps = { texture: performance.now() - t0 };
       const level = app.quality ? app.quality.level : 'high';
       if (forced === 'volumetric') detailNode = texture3D(await detailTexture(seed));
@@ -308,12 +310,17 @@ export function createCloudSystem(app) {
       // renderer, Low's shells, draws them, and the slabs only the rest (a thin sheet would take every step of the
       // march, never turning opaque)
       const thin = (i) => layers[i] && layers[i].profile === 'cirrus';
+      // a layer wholly behind a full deck (cover 1, not cirrus) between it and the camera cannot be seen: not drawn (an
+      // overcast's upper layer from below); it still shades in the shadow map
+      const hidden = (i) => layers.some((D, j) => j !== i && D.cover >= 0.999 && D.profile !== 'cirrus'
+        && ((camAlt < D.baseM && D.topM <= layers[i].baseM) || (camAlt > D.topM && D.baseM >= layers[i].topM)));
+      const show = (i) => layers[i] && !hidden(i);
       if (shells.kind !== 'shells') {
         cirrus ||= rendererFor('shells');
-        shells.update(states.map((st, i) => (layers[i] && !thin(i) ? st : null)), camAlt);
-        cirrus.update(states.map((st, i) => (thin(i) ? st : null)), camAlt);
+        shells.update(states.map((st, i) => (show(i) && !thin(i) ? st : null)), camAlt);
+        cirrus.update(states.map((st, i) => (show(i) && thin(i) ? st : null)), camAlt);
         cirrus.setFog(0, [0, 0, 0]);
-      } else shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
+      } else shells.update(states.map((st, i) => (show(i) ? st : null)), camAlt);
       if (cubeShells && !(compiling && compileObjects() === cubeShells.meshes)) {
         cubeShells.update(states.map((st, i) => (layers[i] && fade > 0 ? st : null)), camAlt);
         cubeShells.setFog(0, [0, 0, 0]);
