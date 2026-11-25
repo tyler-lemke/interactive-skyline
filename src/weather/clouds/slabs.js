@@ -256,7 +256,9 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     return m;
   });
   const all = [...meshes, ...insideMeshes];
-  return {
+  const api = {
+    /** the inside program is compiled (system.js compiles it when the camera nears a layer) */
+    insideReady: false,
     material, insideMaterial, meshes: all, kind: ultra ? 'volumetric' : 'slabs',
     /** The near shell's radius for each layer (base from below, top from above), which mesh shows, the order. */
     update(states, camAltM) {
@@ -266,7 +268,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         const inside = !!s && camAltM > s.base && camAltM < s.top;
         m.visible = !!(s && s.on && !inside);
         insideMeshes[i].userData.cloudLayer = s;
-        insideMeshes[i].visible = !!(s && s.on && inside);
+        insideMeshes[i].visible = !!(s && s.on && inside && api.insideReady);
         if (!s) return;
         s.shellR = EFFECTIVE_RADIUS + (camAltM < s.base ? s.base : s.top);
         m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
@@ -274,5 +276,6 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     },
     dispose() { geometry.dispose(); material.dispose(); insideGeometry.dispose(); insideMaterial.dispose(); },
   };
+  return api;
 }
 void BufferGeometry;

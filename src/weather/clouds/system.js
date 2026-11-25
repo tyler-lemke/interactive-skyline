@@ -79,12 +79,16 @@ export function createCloudSystem(app) {
     mapsPromise = mapsFor(seed);
     ready = mapsPromise.then(async (maps) => {
       stats.mapsMs = maps.ms;
+      const t0 = performance.now();
       field = createCloudField({ groundM, seed, maps });
       U.map.value = mapTexture(maps);
+      stats.steps = { texture: performance.now() - t0 };
       const level = app.quality ? app.quality.level : 'high';
       if (forced === 'volumetric') detailNode = texture3D(await detailTexture(seed));
       void level;
+      const t1 = performance.now();
       build(app.quality ? app.quality.level : 'high');
+      stats.steps.build = performance.now() - t1;
       env.setCloudQuery((pos) => {
         if (!field || fade <= 0) return null;
         const d = field.densityAt(pos) * fade;
@@ -148,18 +152,40 @@ export function createCloudSystem(app) {
    * The clouds are in that frame at zero opacity; when the promises resolve they fade in. (renderer.compileAsync with
    * the scene pass's target, or a copy of it, left the renderer drawing into that target afterwards.)
    */
-  let compile = null; // { promises, done } while a frame collects
+  // Staged: building a node material's shader is main-thread work, and all of the clouds' at once made one frame of
+  // 130 to 330 ms; one part a frame (the shadow pass, the sky cube's shells, the cirrus shells, the meshes, the
+  // inside meshes) keeps each frame short. The promises of every stage are awaited together.
+  let compile = null; // { promises, stages, stage, hooked, restore, waiting }
+  function startCompile() {
+    const extra = (cirrus && cirrus !== shells) ? cirrus.meshes : [];
+    // High's inside meshes (a second large program) wait until the camera comes near a layer (insideNear below)
+    const inner = shells.kind === 'shells' ? shells.meshes.slice(4) : [];
+    const stages = [[], cubeShells ? cubeShells.meshes : [], extra, shells.meshes.slice(0, 4), inner].filter((g, i) => i === 0 || g.length);
+    compile = { promises: [], stages, stage: 0, hooked: false, waiting: false, restore: null };
+  }
   function hookCompile() {
     const pipelines = renderer._pipelines;
-    if (!pipelines || compile) return;
-    const promises = [];
+    if (!pipelines || !compile || compile.hooked || compile.waiting) return;
     const original = pipelines.updateForRender;
-    pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, promises);
-    compile = { promises, restore: () => { pipelines.updateForRender = original; } };
+    pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, compile.promises);
+    compile.restore = () => { pipelines.updateForRender = original; };
+    compile.hooked = true;
+    if (compile.stages[compile.stage] === cubeShells?.meshes && cubeShells) {
+      for (const m of cubeShells.meshes) { m.visible = true; m.userData.cloudLayer = states[0]; }
+      atm.cubeExtra.key = `compile${performance.now()}`;
+    }
+    if (compile.stage === 0 && shadow) shadow.invalidate();
   }
+  /** The objects the compiling frame draws (none but this stage's). */
+  const compileObjects = () => (compile && compile.hooked ? compile.stages[compile.stage] : null);
   function unhookCompile() {
-    if (!compile || compile.waiting) return;
+    if (!compile || !compile.hooked) return;
     compile.restore();
+    compile.hooked = false;
+    if (cubeShells) for (const m of cubeShells.meshes) m.visible = false;
+    compile.stage++;
+    app.invalidate();
+    if (compile.stage < compile.stages.length) return;
     compile.waiting = true;
     const t0 = performance.now();
     Promise.all(compile.promises).then(() => {
@@ -170,7 +196,16 @@ export function createCloudSystem(app) {
       app.invalidate();
     });
   }
-  pipeline.around.push((on) => { if (!on) unhookCompile(); });
+  pipeline.around.push((on) => {
+    if (on) return;
+    unhookCompile();
+    if (insideCompile.priming) {
+      insideCompile.priming = false;
+      insideCompile.restore();
+      Promise.all(insideCompile.promises).then(() => { insideCompile.done = true; if ('insideReady' in shells) shells.insideReady = true; app.invalidate(); });
+    }
+  });
+  const insideCompile = { done: false, promises: null, priming: false, restore: null };
 
   /** The weather's clouds as a key (layers, seed). */
   const keyOf = (w) => `${seed}|${(w.clouds || []).map((c) => `${c.genus}:${c.baseM.toFixed(0)}:${c.topM.toFixed(0)}:${c.cover.toFixed(3)}`).join(',')}`;
@@ -197,9 +232,9 @@ export function createCloudSystem(app) {
       if (!field) return;
       // not compiled yet and cloudy: the next frame starts the pipelines (hooked from here, before the frame, so the sky
       // cube's draw in the atmosphere's prepare is in it too), with the clouds at zero opacity
-      if (cloudy && !stats.compiled && !compile) {
+      if (cloudy && !stats.compiled) {
+        if (!compile) startCompile();
         hookCompile();
-        if (cubeShells) { for (const m of cubeShells.meshes) { m.visible = true; m.userData.cloudLayer = states[0]; } atm.cubeExtra.key = `compile${performance.now()}`; }
       }
       const target = want ? 1 : 0;
       if (fade !== target) {
@@ -237,7 +272,7 @@ export function createCloudSystem(app) {
     prepareCamera(camera) {
       if (!field || !shells) return;
       // not compiled yet and cloudy: this frame starts the pipelines (the clouds at zero opacity)
-      const compiling = !!compile && !compile.waiting;
+      const compiling = !!compile && compile.hooked;
       if (!compiling && fade <= 0 && !want) return;
       const cam = camera.getWorldPosition(new Vector3());
       U.centreRel.value.copy(centre).sub(cam);
@@ -276,7 +311,7 @@ export function createCloudSystem(app) {
         cirrus.update(states.map((st, i) => (thin(i) ? st : null)), camAlt);
         cirrus.setFog(0, [0, 0, 0]);
       } else shells.update(states.map((st, i) => (layers[i] ? st : null)), camAlt);
-      if (cubeShells) {
+      if (cubeShells && !(compiling && compileObjects() === cubeShells.meshes)) {
         cubeShells.update(states.map((st, i) => (layers[i] && fade > 0 ? st : null)), camAlt);
         cubeShells.setFog(0, [0, 0, 0]);
         const d = layers[0] ? layers[0].displacement : [0, 0];
@@ -289,7 +324,23 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
-      if (compiling) for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = true; // every mesh, so the shared programs are started
+      // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
+      if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {
+        const near = layers.some((Lr) => camAlt > Lr.baseM - 3000 && camAlt < Lr.topM + 3000);
+        if (near) {
+          const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
+          pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
+          insideCompile.promises = promises;
+          insideCompile.restore = () => { pipelines.updateForRender = original; };
+          for (const m of shells.meshes.slice(4)) { m.visible = true; m.userData.cloudLayer = states[0]; }
+          insideCompile.priming = true;
+        }
+      }
+      if (compiling) {
+        // this stage's meshes only (at zero opacity), so the shared programs start one part a frame
+        const on = new Set(compileObjects());
+        for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = on.has(m);
+      }
       // (the sky cube's shells compile when the cube is next drawn, after the fade starts: a 64-pixel cube, rarely)
       // the cloud shadow, from the key light (the Sun through twilight)
       const keyDir = atm.keyLight.dir.value;
