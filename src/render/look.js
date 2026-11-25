@@ -13,8 +13,8 @@
 // renderer; nothing here runs on that renderer.
 import { AmbientLight, Color, Mesh, SphereGeometry, BackSide } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { physicalLights, priorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
-import { createExposure } from './exposure.js';
+import { physicalLights, priorEv100, viewPriorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
+import { createExposure, VIEW_EYE, LEGACY_EYE } from './exposure.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
@@ -45,6 +45,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
 
   const current = { keyLux: 0, ambientLux: 0, cityLux: 0, priorEv: 15, keyAltDeg: 32 };
   const exposure = createExposure({ renderer, pipeline, uniform: exposureUniform, clock, settings, offsetEv: SHIPPED_OFFSET_EV, invalidate: app.invalidate,
+    // the atmosphere's view prior has its own Eye curve; the classic sky keeps the level card's
+    curve: app.atmosphere && !classicDisplay && sky.physical ? VIEW_EYE : LEGACY_EYE,
     prior: () => current.priorEv });
   if (classicDisplay) {
     exposure.hold(1);
@@ -60,6 +62,16 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   let eqjKey = NaN, eqjValue = null;
   const eqjAt = (t) => { const k = Math.round(t / 60000); if (k !== eqjKey) { eqjKey = k; eqjValue = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; } return eqjValue; };
   const skyLight = physicalSky ? createSkyLight(atm) : null;
+  /** The environment's sky values from the atmosphere (section 11.4). */
+  const writeSky = (s, L) => {
+    s.sky.ambientLux = L.skyLux;
+    s.sky.horizontalLux = L.skyLux + L.directLux;
+    s.sky.zenithCdM2 = Math.max(L.zenithCdM2, NATURAL_ZENITH_CDM2);
+  };
+  // ...written by the environment itself each time it builds a state (src/env/environment.js setSkyProvider), so an
+  // update between frames (Drive's seeks and weather changes make them) never shows its own table to a draw that
+  // follows (the review of phase 3: Drive's lamps and wet road read these in their beforeRender)
+  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })));
   current.sh = new Array(27).fill(0);
   current.keyRgb = [1, 1, 1];
 
@@ -72,11 +84,10 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       atm.keyLight.dir.value.copy(L.key.dir);
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
-      current.priorEv = priorEv100(current);
-      // the environment's sky values from the atmosphere (section 11.4)
-      s.sky.ambientLux = L.skyLux;
-      s.sky.horizontalLux = L.skyLux + L.directLux;
-      s.sky.zenithCdM2 = Math.max(L.zenithCdM2, NATURAL_ZENITH_CDM2);
+      // the view prior (the phase 3 review): what a level view holds, from the light alone
+      current.skyHorizonCdM2 = L.skyHorizonCdM2;
+      current.priorEv = viewPriorEv100(current);
+      writeSky(s, L);
       return;
     }
     const keyDir = s && s.key && s.key.body !== 'none' ? s.key.dir : sky.sun.position.clone().sub(sky.sun.target.position).normalize();

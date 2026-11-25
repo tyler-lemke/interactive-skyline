@@ -105,7 +105,7 @@ const dateSeed = (ms) => { const d = new Date(ms); return d.getUTCFullYear() * 1
  *   settings: Record<string, unknown>, seed?: number }} o
  */
 export function createEnvironment({ city, clock, ephemeris, settings, seed = null }) {
-  let mode = 'pinned', frozen = {}, derivedNight = null;
+  let mode = 'pinned', frozen = {}, derivedNight = null, skyProvider = null;
   const wx = { provider: null, request: null };
   const listeners = new Map();
   const emit = (type, payload) => { for (const fn of [...(listeners.get(type) || [])]) fn(payload); };
@@ -186,11 +186,15 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     /** Frame step 40: rebuild the state. */
     update() {
       if (mode === 'pinned') {
-        if (!env.state || env.state.pinnedNight !== !!settings.night) env.state = Object.assign(pinnedState(!!settings.night), { pinnedNight: !!settings.night });
+        if (!env.state || env.state.pinnedNight !== !!settings.night) {
+          env.state = Object.assign(pinnedState(!!settings.night), { pinnedNight: !!settings.night });
+          if (skyProvider) skyProvider(env.state);
+        }
         return env.state;
       }
       const t = frozenTime() ?? clock.timeMs;
       env.state = build(t, { sunAzAlt: frozen.sunAzAlt || null });
+      if (skyProvider) skyProvider(env.state);
       const night = env.state.sun.trueAltDeg < NIGHT_BELOW_DEG;
       if (night !== derivedNight) {
         const first = derivedNight === null;
@@ -198,6 +202,17 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
         if (!first || night !== settings[PINNED_NIGHT]) emit('night', night);
       }
       return env.state;
+    },
+
+    /**
+     * Phase 3 (section 11.4): the renderer's atmosphere gives the sky's light. fn(state) writes state.sky's ambientLux,
+     * horizontalLux and zenithCdM2 each time a state is built, inside update() itself, so no update between frames (a
+     * freeze, a seek, a weather change) shows the environment's own table until the next frame; null goes back to the
+     * table. state.exposure.ev100 stays the environment's (the contract's quantity). Setting it rebuilds the state.
+     */
+    setSkyProvider(fn) {
+      skyProvider = fn || null;
+      if (env.state) { if (mode === 'pinned') env.state = null; env.update(); }
     },
 
     /** Enter the clock state: settings.night becomes derived from the Sun and is no longer saved. */

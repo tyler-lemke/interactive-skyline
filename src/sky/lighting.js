@@ -47,8 +47,11 @@ const q = (v) => `${Math.round(v.x * 600)},${Math.round(v.y * 600)},${Math.round
  *   skyLux     the sky's horizontal illuminance (the Sun's or the Moon's scattered light), lux
  *   directLux  the Sun's and the Moon's direct light on a horizontal surface, lux
  *   zenithCdM2 the sky's luminance at the zenith
+ *   skyHorizonCdM2  the sky 2, 5 and 9 degrees above the horizon, averaged over eight azimuths (the Sun's light only):
+ *              what a level view holds of the sky, for the exposure prior (src/render/photometry.js, viewPriorLuminance)
  * Cached: recomputed when a light moves about 0.1 degree, the Moon's strength changes or the medium changes.
  */
+const HORIZON_ELEVATIONS = [2, 5, 9];
 export function createSkyLight(atm) {
   let cacheKey = '', cached = null;
   const v = new THREE.Vector3();
@@ -85,8 +88,17 @@ export function createSkyLight(atm) {
           for (let c = 0; c < 3; c++) sky[c] += m.skyRgb[c];
         }
         const zenith = luminanceOf(A.skyLuminance(0, [0, 1, 0], sa, { scale: ecl }));
+        // the sky near the horizon, averaged over azimuth, in a frame where the Sun lies along +x
+        const sunFlat = [Math.cos(Math.asin(Math.max(-1, Math.min(1, sa[1])))), sa[1], 0];
+        let horizon = 0;
+        for (const e of HORIZON_ELEVATIONS) {
+          for (let i = 0; i < 8; i++) {
+            const az = ((i + 0.5) * Math.PI) / 4, ce = Math.cos(e * DEG);
+            horizon += luminanceOf(A.skyLuminance(0, [ce * Math.cos(az), Math.sin(e * DEG), ce * Math.sin(az)], sunFlat, { scale: ecl })) / (8 * HORIZON_ELEVATIONS.length);
+          }
+        }
         cached = {
-          sh, skyLux: luminanceOf(sky), zenithCdM2: zenith,
+          sh, skyLux: luminanceOf(sky), zenithCdM2: zenith, skyHorizonCdM2: horizon,
           directLux: sunDirect.lux * Math.max(Math.sin(sun.altDeg * DEG), 0) + moonDirect.lux * Math.max(Math.sin(moon.altDeg * DEG), 0),
           sunDirect, moonDirect,
           // above the atmosphere, for the key light's node (src/sky/atmosphere/lightNode.js multiplies by the

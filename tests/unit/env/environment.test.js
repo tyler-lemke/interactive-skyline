@@ -195,3 +195,42 @@ describe('freeze', () => {
     expect(env.state.lights.cityFactor).toBe(1);
   });
 });
+
+// The review of phase 3: the renderer's atmosphere gives env.state.sky's light. The look used to write it at frame step
+// 44, so an env.update() between frames (a freeze, a seek, a weather change: Drive makes them) left the environment's
+// own table in the state until the next frame's look step, and a draw in between (a capture) gave Drive's lamps and
+// wet road the other numbers: the same frame in two versions (tests/e2e/drive-cabin.spec.js's dry glass).
+describe('the sky provider', () => {
+  const provider = (s) => { s.sky.ambientLux = 123; s.sky.horizontalLux = 456; s.sky.zenithCdM2 = 7.5; };
+  it('writes state.sky on every update, clock or pinned, and at once when set', () => {
+    const { env, clock } = make();
+    const ev100 = env.state.exposure.ev100;
+    env.setSkyProvider(provider);
+    expect(env.state.sky).toMatchObject({ ambientLux: 123, horizontalLux: 456, zenithCdM2: 7.5 });
+    env.enterClock();
+    clock.set(clock.timeMs + 3600e3);
+    env.update();
+    expect(env.state.sky).toMatchObject({ ambientLux: 123, horizontalLux: 456, zenithCdM2: 7.5 });
+    env.freeze({ sunAzAlt: [200, -4] });
+    expect(env.state.sky).toMatchObject({ ambientLux: 123, horizontalLux: 456, zenithCdM2: 7.5 });
+    env.pin(true);
+    env.update();
+    expect(env.state.sky).toMatchObject({ ambientLux: 123, horizontalLux: 456, zenithCdM2: 7.5 });
+    void ev100;
+  });
+  it('leaves the exposure EV of the contract (section 11.4) to the environment', () => {
+    const { env } = make();
+    const before = env.state.exposure.ev100;
+    env.setSkyProvider(provider);
+    env.update();
+    expect(env.state.exposure.ev100).toBe(before);
+  });
+  it('null goes back to the environment\'s own table', () => {
+    const { env } = make();
+    const own = env.state.sky.ambientLux;
+    env.setSkyProvider(provider);
+    env.setSkyProvider(null);
+    env.update();
+    expect(env.state.sky.ambientLux).toBe(own);
+  });
+});
