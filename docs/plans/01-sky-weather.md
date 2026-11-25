@@ -1623,6 +1623,13 @@ Visible result: rain shafts and virga under cells, streaks at the camera, the St
 
 **T8.3 Ground-texture compression** and **T8.4 Labels** are described by their table rows; each gets a short plan of its own when scheduled.
 
+**Hardening list (kept by the orchestrating session; each item is an observation, not yet a diagnosis).**
+
+- *Intermittent, 25 November 2026:* `tests/e2e/shadows.spec.js` "the Strat's shadow tip, 21 June 17:00" counted no darkened pixels once on `gpu-functional` (two workers, load 20 to 40) and passed on the retry; alone it passed 8 of 8 with identical numbers. Ruled out: `window.__skyline.capture()` returning a black picture (0 of 840 captures on the WebGPU backend, alone and with two browsers at once, and 0 of 120 on WebGL2). Not ruled out: a cascade redraw that had not happened when the first picture was taken.
+- *Intermittent, 25 November 2026:* `tests/e2e/cameraLimits.spec.js` "tilting to the limit, mountain" in Las Vegas at 30 km, bearing 270: the camera stood 5 cm under its 300 m clearance once (the test allows 1 cm); passed when repeated. Either the limiter's two lifts leave a second-order remainder when a lift changes the distance, or the tolerance should scale with the distance. A unit test over random terrain would settle which.
+- *The atmosphere delegate's report, not reproduced by the orchestrator:* a page screenshot was needed in place of `capture()` in `tests/e2e/dusk.spec.js` because `capture()` "came back black" on the WebGPU backend in its first version of that test.
+- `tests/unit/roadnet/interchange.test.js` "within the worker budget" and `tests/unit/drive/env.test.js` "timeOfSunElevation" are wall-clock tests of Drive mode: they fail when the machine is loaded (load above about 30) and pass alone.
+
 **Future extensions, not planned:** winter (snow on the Spring Mountains, inversion haze, which the boundary-layer coupling in 7.5 already half-models); halos and sundogs in cirrostratus; rainbows; aurora; satellite cloud maps.
 
 ---
