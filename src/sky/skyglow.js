@@ -14,7 +14,7 @@
 // Rebuilt when the sources change (an edit; at most once per 150 ms), the medium changes, or the camera moves more than
 // a quarter of the volume's cells there; never per frame, and a drag of the lights-out slider is a multiply.
 import { DataTexture, Data3DTexture, RGBAFormat, HalfFloatType, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, Vector3 } from 'three';
-import { uniform, renderGroup, texture, texture3D, vec2, vec3, vec4, float, atan, asin, clamp, sqrt, select, min, max, fract, floor, mix, sign, abs } from 'three/tsl';
+import { uniform, renderGroup, texture, texture3D, vec2, vec3, vec4, float, atan, asin, clamp, sqrt, select, min, max, fract, floor, mix, sign, abs, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { colorTemperatureToLinearSrgb, magArcsec2FromCdM2 } from '../core/units.js';
 import * as G from './skyglow.cpu.js';
@@ -87,6 +87,8 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     colours: [u(new Vector3(...streetColour(null)), 'glowColStreet'), u(new Vector3(...lum1(colorTemperatureToLinearSrgb(REST_KELVIN))), 'glowColRest'),
       u(new Vector3(...lum1(colorTemperatureToLinearSrgb(BUILDING_KELVIN))), 'glowColBuildings')],
     halfM: u(spec.halfM, 'glowHalfM'), topM: u(spec.topM, 'glowTopM'),
+    /** 1 while any city light is on: the lookups below are skipped by day (one branch on a uniform, the same for every pixel) */
+    on: u(0, 'glowOn'),
   };
 
   const skyTex = texture(sky), hazeTex = texture(haze), volTex = vols.map((t) => texture3D(t));
@@ -99,24 +101,35 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
   const nodes = {
     /** The artificial sky toward world direction `dir` (unit vec3 node), pre-exposed rgb. */
     sky({ dir }) {
-      const el = asin(clamp(dir.y, -1, 1)).mul(180 / Math.PI);
-      const hv = G.SKY_TABLE.horizonV, minEl = -G.SKY_TABLE.minElDeg;
-      const v = select(el.greaterThanEqual(0), sqrt(clamp(el.div(90), 0, 1)).mul(1 - hv).add(hv), float(1).sub(min(el.negate(), minEl).div(minEl)).mul(hv));
-      return colour(skyTex.sample(vec2(azimuth(dir), v)).level(0).xyz);
+      return Fn(() => {
+        const out = vec3(0).toVar();
+        If(U.on.greaterThan(0), () => {
+          const el = asin(clamp(dir.y, -1, 1)).mul(180 / Math.PI);
+          const hv = G.SKY_TABLE.horizonV, minEl = -G.SKY_TABLE.minElDeg;
+          const v = select(el.greaterThanEqual(0), sqrt(clamp(el.div(90), 0, 1)).mul(1 - hv).add(hv), float(1).sub(min(el.negate(), minEl).div(minEl)).mul(hv));
+          out.assign(colour(skyTex.sample(vec2(azimuth(dir), v)).level(0).xyz));
+        });
+        return out;
+      })();
     },
     /** The artificial light gathered by the haze between the camera and a surface `dist` metres along `view`. */
     haze({ view, dist }) {
-      const { az, slices, maxM } = G.HAZE_TABLE;
-      const uA = clamp(azimuth(view), 0.5 / az, 1 - 0.5 / az);
-      const v = clamp(view.y, -1, 1).mul(0.5).add(0.5);
-      const zf = sqrt(min(dist.div(maxM), 1)).mul(slices).sub(1);
-      const k0 = clamp(floor(zf), 0, slices - 1), k1 = min(k0.add(1), slices - 1);
-      const f = clamp(zf.sub(k0), 0, 1);
-      const at = (k) => hazeTex.sample(vec2(k.add(uA).div(slices), v)).level(0).xyz;
-      const a = at(k0), b = at(k1);
-      const near = clamp(zf.add(1), 0, 1);
-      const t = select(zf.lessThan(0), a.mul(near), mix(a, b, f));
-      return colour(t);
+      return Fn(() => {
+        const out = vec3(0).toVar();
+        If(U.on.greaterThan(0), () => {
+          const { az, slices, maxM } = G.HAZE_TABLE;
+          const uA = clamp(azimuth(view), 0.5 / az, 1 - 0.5 / az);
+          const v = clamp(view.y, -1, 1).mul(0.5).add(0.5);
+          const zf = sqrt(min(dist.div(maxM), 1)).mul(slices).sub(1);
+          const k0 = clamp(floor(zf), 0, slices - 1), k1 = min(k0.add(1), slices - 1);
+          const f = clamp(zf.sub(k0), 0, 1);
+          const at = (k) => hazeTex.sample(vec2(k.add(uA).div(slices), v)).level(0).xyz;
+          const a = at(k0), b = at(k1);
+          const near = clamp(zf.add(1), 0, 1);
+          out.assign(colour(select(zf.lessThan(0), a.mul(near), mix(a, b, f))));
+        });
+        return out;
+      })();
     },
     /**
      * The city's light at a world position (section 11.7's fluence, for T6.5's cloud bases): vec4(net flux xyz, scalar
@@ -234,6 +247,7 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
     setWeights(street, rest, buildings) {
       weightsArr[0] = street; weightsArr[1] = rest; weightsArr[2] = buildings;
       U.weights.value.set(street, rest, buildings);
+      U.on.value = street + rest + buildings > 1e-6 ? 1 : 0;
       if (!st.started && lastSetup && street + rest + buildings > 1e-6) start();
     },
     get weights() { return weightsArr.slice(); },

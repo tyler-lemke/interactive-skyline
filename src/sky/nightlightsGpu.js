@@ -7,7 +7,7 @@
 // Two channels, street lamps (r) and everything else (g), each divided by the cell's mean of the pattern, so the
 // cell's mean emission is what the grid says whatever the photo looks like.
 import { DataTexture, RGBAFormat, HalfFloatType, FloatType, LinearFilter, ClampToEdgeWrapping, Vector2, Vector4 } from 'three';
-import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, dot, max, min, smoothstep, clamp, select } from 'three/tsl';
+import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, dot, max, min, smoothstep, clamp, select, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { toHalf } from './skyglow.js';
 
@@ -56,7 +56,16 @@ export const toUV = (pos = positionWorld) => vec2(pos.x.sub(ground.rect.x).div(g
  * The ground's emission node for a material whose albedo is `mapNode` (the photo's texture node, or null: no
  * pattern), pre-exposed rgb. `colour`: street and rest tints (vec3 nodes, luminance 1).
  */
-export function groundEmissionNode(mapNode, { street = vec3(1.3, 0.95, 0.62), rest = vec3(1.15, 0.98, 0.78) } = {}) {
+export function groundEmissionNode(mapNode, colours = {}) {
+  // by day (no city light on) skipped with one branch on a uniform, the same for every fragment
+  return Fn(() => {
+    const out = vec3(0).toVar();
+    If(ground.on.mul(ground.weights.x.add(ground.weights.y)).greaterThan(0), () => { out.assign(groundEmissionLit(mapNode, colours)); });
+    return out;
+  })();
+}
+
+function groundEmissionLit(mapNode, { street = vec3(1.3, 0.95, 0.62), rest = vec3(1.15, 0.98, 0.78) } = {}) {
   const uv = toUV();
   const inside = uv.x.greaterThanEqual(0).and(uv.x.lessThanEqual(1)).and(uv.y.greaterThanEqual(0)).and(uv.y.lessThanEqual(1));
   const e = ground.emission.sample(clamp(uv, 0, 1)).level(0);

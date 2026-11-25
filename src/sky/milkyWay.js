@@ -13,7 +13,7 @@
 // sRGB-free square-root encoding, linear = texel^2. The level of detail is chosen from the pixel's angle, not from
 // screen derivatives, so the seam at RA 0 h draws no line and the texture never shimmers as the view turns.
 import { DataTexture, RGBAFormat, Matrix3, TextureLoader, NoColorSpace, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping } from 'three';
-import { uniform, renderGroup, texture, vec2, vec3, float, atan, asin, clamp, fract, dot, max, log2, cameraProjectionMatrix, screenSize } from 'three/tsl';
+import { uniform, renderGroup, texture, vec2, vec3, float, atan, asin, clamp, fract, dot, max, log2, cameraProjectionMatrix, screenSize, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { S10_CDM2, STARLIGHT_S10, STARLIGHT_RGB } from './naturalSky.js';
 
@@ -30,6 +30,7 @@ export function createMilkyWay({ sky }) {
     scale: u(0, 'mwScale'), // cd/m2 per unit of decoded luminance (sky.json scaleCdM2); 0 until loaded
     loaded: u(0, 'mwLoaded'),
     width: u(2048, 'mwWidth'),
+    on: u(0, 'mwOn'),
   };
   let loading = null, loadedSize = null;
   const mw = {
@@ -37,6 +38,14 @@ export function createMilkyWay({ sky }) {
     get loaded() { return loadedSize; },
     /** The faint sky toward the true (unrefracted) direction `trueDir`, through transmittance `T`, pre-exposed. */
     node({ trueDir, T }) {
+      // skipped (one branch on a uniform) until the texture is in and the night is dark enough to show it
+      return Fn(() => {
+        const out = vec3(0).toVar();
+        If(U.on.greaterThan(0), () => { out.assign(mw.sample({ trueDir, T })); });
+        return out;
+      })();
+    },
+    sample({ trueDir, T }) {
       const e = U.eqjFromScene.mul(trueDir);
       const ra = atan(e.y, e.x.add(1e-7)); // finite at the celestial poles
       const dec = asin(clamp(e.z, -1, 1));
@@ -66,7 +75,10 @@ export function createMilkyWay({ sky }) {
       })).catch((e) => { console.warn('the Milky Way failed to load', e); return false; });
       return loading;
     },
-    update(eqjToScene) { if (eqjToScene) U.eqjFromScene.value.copy(eqjToScene).transpose(); },
+    update(eqjToScene, night = true) {
+      if (eqjToScene) U.eqjFromScene.value.copy(eqjToScene).transpose();
+      U.on.value = night && U.loaded.value > 0 ? 1 : 0;
+    },
   };
   void sky; void dot;
   return mw;

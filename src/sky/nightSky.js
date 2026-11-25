@@ -90,7 +90,7 @@ export function createNightSky(app) {
     const look = app.look ? app.look.current : null;
     stars.update({ eqjToScene: st.eqj, adaptationCdM2: look ? luminanceFromEv100(look.priorEv) : 0.001, naturalZenithCdM2: NATURAL_ZENITH_CDM2,
       on: night ? 1 : 0, twinkle: twinkleOk ? 1 : 0, timeS: st.lastTwinkleS });
-    milky.update(st.eqj);
+    milky.update(st.eqj, s.sun.trueAltDeg < -6);
     if (beam) beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
     // the faint sky loads the first time the zenith is darker than 19 mag/arcsec2 (section 9.3)
     if (!milky.loaded && night) {

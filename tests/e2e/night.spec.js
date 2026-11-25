@@ -314,3 +314,17 @@ test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
     expect(moved[0] - lit.apex[0]).toBeCloseTo(400, 0);
   });
 });
+
+test.describe('an idle night (T4.10, decision 28)', () => {
+  test('with the clock paused and the camera still, a night with stars, glow and the beam draws no frame', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
+    await night(page, 'strat');
+    await page.evaluate(() => window.__skyline.loop.settle());
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, f0 = s.loop.frames, t0 = s.night.stars.uniforms.time.value;
+      await new Promise((d) => setTimeout(d, 3000));
+      return { frames: s.loop.frames - f0, twinkleClockMoved: s.night.stars.uniforms.time.value !== t0, tier: s.loop.tier };
+    });
+    expect(r).toEqual({ frames: 0, twinkleClockMoved: false, tier: 'idle' });
+  });
+});
