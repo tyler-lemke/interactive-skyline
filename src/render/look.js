@@ -84,7 +84,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
       current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
       atm.keyLight.dir.value.copy(L.key.dir);
-      atm.keyLight.terrain.value = L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
+      atm.keyLight.lit.value = L.key.lux > 0 ? 1 : 0;
+      atm.keyLight.terrain.value = L.key.lux > 0 && L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
       // the view prior (the phase 3 review): what a level view holds, from the light alone

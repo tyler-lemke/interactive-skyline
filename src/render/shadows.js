@@ -66,12 +66,22 @@ export const shadowOptions = { terrainInKeyShadow: true };
  */
 /** One hardware-filtered comparison (a 2 x 2-texel bilinear): the filter on a software rasterizer. */
 const bilinearPcf = Fn(({ depthTexture, shadowCoord }) => texture(depthTexture, shadowCoord.xy).compare(shadowCoord.z));
+/**
+ * The tent while `tentOn` is 1, one hardware-filtered tap while it is 0, chosen per frame by a branch on a uniform (no
+ * new programs): createShadows sets it to 1 while the Sun is the key and to 0 for the Moon, whose light under the
+ * city's own is too faint for the tent's softer edge to show (the joined phase 3, 25 November: the tent's taps were the
+ * largest cost of Salt Lake City's night scenes on the WebGL2 backend).
+ */
+export const tentOn = uniform(1).setGroup(renderGroup);
 const stablePcf = Fn(({ depthTexture, shadowCoord, shadow }) => {
   const size = reference('mapSize', 'vec2', shadow).setGroup(renderGroup);
   const radius = reference('radius', 'float', shadow).setGroup(renderGroup);
   const h = vec2(0.5).mul(radius).div(size);
   const tap = (dx, dy) => texture(depthTexture, shadowCoord.xy.add(vec2(h.x.mul(dx), h.y.mul(dy)))).compare(shadowCoord.z);
-  return tap(-1, -1).add(tap(1, -1)).add(tap(-1, 1)).add(tap(1, 1)).mul(0.25);
+  const v = float(0).toVar();
+  If(tentOn.greaterThan(0.5), () => { v.assign(tap(-1, -1).add(tap(1, -1)).add(tap(-1, 1)).add(tap(1, 1)).mul(0.25)); })
+    .Else(() => { v.assign(texture(depthTexture, shadowCoord.xy).compare(shadowCoord.z)); });
+  return v;
 });
 
 /** A cascade's stand-in light: what ShadowNode reads (matrixWorld, target, shadow, castShadow). */
@@ -626,7 +636,15 @@ export function createShadows(app) {
   // ------------------------------------------------------------------ the subsystem
   shadows.update = (frame) => {
     const key = env.state && env.state.key;
-    if (!key || key.body === 'none') { forceAll = false; return; }
+    if (!key || key.body === 'none') {
+      // no key light (between the Sun and the Moon, a moonless night): every receiving fragment would still run the
+      // cascades' lookups for a light of strength 0, so their windows close until a key light returns (the joined
+      // phase 3, 25 November: the pinned night's scenes on the WebGL2 backend)
+      if (!off) { off = true; for (const c of node.cascades) { c.win.value.set(INACTIVE, INACTIVE, INACTIVE, INACTIVE); c.drawn = null; c.forced = false; } }
+      forceAll = false;
+      return;
+    }
+    tentOn.value = key.body === 'sun' ? 1 : 0;
     const dir = key.dir.toArray();
     const now = frame ? frame.nowMs : performance.now();
     const changed = !lightState.dir || angleDeg(lightState.dir, dir) > LIGHT_SAME_DEG;

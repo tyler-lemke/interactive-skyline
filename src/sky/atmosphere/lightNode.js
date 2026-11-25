@@ -27,11 +27,16 @@ class KeyLightNode extends DirectionalLightNode {
     // by the look): three texture slots a fragment, skipped by a branch on a uniform when the light is high (the joined
     // phase 3's speed, 25 November)
     const shadow = atm.terrainShadow ? Fn(() => {
-      const v = float(1).toVar('keyTerrainShadow');
+      const v = float(1).toVar();
       If(K.terrain.greaterThan(0.5), () => { v.assign(atm.terrainShadow(positionWorld)); });
       return v;
     })() : 1;
-    const along = mix(vec3(1), T.mul(shadow), K.on);
+    // with no key light (K.lit 0: its strength is 0) the transmittance and the terrain shadow are not computed
+    const along = Fn(() => {
+      const v = vec3(1).toVar();
+      If(K.lit.greaterThan(0.5), () => { v.assign(mix(vec3(1), T.mul(shadow), K.on)); });
+      return v;
+    })();
     return { ...data, lightColor: data.lightColor.mul(along) };
   }
 }
@@ -61,5 +66,7 @@ export function keyLightUniforms(centre) {
     on: u(0, 'keyOn'),
     /** 1: the far terrain shadow is sampled (the key light below TERRAIN_BELOW_DEG); 0: skipped */
     terrain: u(1, 'keyTerrain'),
+    /** 1: there is a key light (the look sets 0 when its strength is 0: the node then computes nothing) */
+    lit: u(1, 'keyLit'),
   };
 }
