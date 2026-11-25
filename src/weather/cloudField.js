@@ -37,20 +37,21 @@ export const MAP_TILE_M = { A: 24000, B: 60000 };
 export const SECOND = { scale: 2.71, weight: 0.32, angle: 37 * DEG, shift: 0.37 };
 
 /**
- * Each genus: extinction in the cloud's core (per metre, 550 nm: 3.912 / the visibility inside it, 50 to 150 m in
- * water cloud, kilometres in cirrus), the map it uses, its scale on the map, its vertical profile, the softness of its
+ * Each genus: extinction in the cloud's core (per metre, 550 nm; for water cloud 3 LWC / (2 rho r_eff): 0.2 to 1 g/m3
+ * of liquid water in droplets of 8 to 10 um gives 0.04 to 0.15, a visibility of 25 to 100 m inside; cirrus a few
+ * kilometres), the map it uses, its scale on the map, its vertical profile, the softness of its
  * edges (in map units), and how much it is stretched along the wind.
  */
 export const GENERA = {
-  cu: { sigma: 0.045, map: 'A', scale: 1, profile: 'cumulus', soft: 0.08, stretch: 1 },
-  tcu: { sigma: 0.06, map: 'A', scale: 1.3, profile: 'cumulus', soft: 0.07, stretch: 1 },
-  cb: { sigma: 0.08, map: 'A', scale: 1.8, profile: 'cumulus', soft: 0.06, stretch: 1 },
-  sc: { sigma: 0.03, map: 'A', scale: 1.6, profile: 'stratus', soft: 0.14, stretch: 1.3 },
-  st: { sigma: 0.02, map: 'B', scale: 0.6, profile: 'stratus', soft: 0.2, stretch: 1.2 },
-  ac: { sigma: 0.02, map: 'A', scale: 0.45, profile: 'stratus', soft: 0.1, stretch: 1.2 },
-  as: { sigma: 0.008, map: 'B', scale: 0.8, profile: 'stratus', soft: 0.22, stretch: 1.5 },
+  cu: { sigma: 0.07, map: 'A', scale: 1, profile: 'cumulus', soft: 0.08, stretch: 1 },
+  tcu: { sigma: 0.08, map: 'A', scale: 1.3, profile: 'cumulus', soft: 0.07, stretch: 1 },
+  cb: { sigma: 0.1, map: 'A', scale: 1.8, profile: 'cumulus', soft: 0.06, stretch: 1 },
+  sc: { sigma: 0.05, map: 'A', scale: 1.6, profile: 'stratus', soft: 0.14, stretch: 1.3 },
+  st: { sigma: 0.04, map: 'B', scale: 0.6, profile: 'stratus', soft: 0.2, stretch: 1.2 },
+  ac: { sigma: 0.03, map: 'A', scale: 0.45, profile: 'stratus', soft: 0.1, stretch: 1.2 },
+  as: { sigma: 0.015, map: 'B', scale: 0.8, profile: 'stratus', soft: 0.22, stretch: 1.5 },
   ci: { sigma: 0.0006, map: 'B', scale: 0.5, profile: 'cirrus', soft: 0.12, stretch: 6 },
-  cs: { sigma: 0.0004, map: 'B', scale: 1.2, profile: 'cirrus', soft: 0.25, stretch: 3 },
+  cs: { sigma: 0.0005, map: 'B', scale: 1.2, profile: 'cirrus', soft: 0.25, stretch: 3 },
 };
 export const PROFILES = ['cumulus', 'stratus', 'cirrus'];
 const CONVECTIVE = new Set(['cu', 'tcu', 'cb']);
@@ -460,8 +461,28 @@ export function createCloudField({ groundM, seed = 1, maps = null }) {
     },
     /** Whether any layer is present. */
     get cloudy() { return field.layers.length > 0; },
+    /**
+     * Each layer's cover and mean vertical optical depth over its footprint (from its map's distribution, not from
+     * any one place): what the light under cloud (src/weather/clouds/light.js) and the exposure prior need. Depends on
+     * the weather only. [{ index, genus, cover, tau, baseM, topM }]
+     */
+    summary() {
+      const maps = field.maps;
+      return field.layers.map((L) => ({ index: L.index, genus: L.genus, cover: L.cover, baseM: L.baseM, topM: L.topM, tau: meanColumnDepth(L, maps.quantiles[L.map]) }));
+    },
   };
   return field;
+}
+
+/** A layer's mean vertical optical depth over its footprint, from its map's quantiles. */
+export function meanColumnDepth(L, q) {
+  let s = 0, n = 0;
+  for (let k = 0; k <= 1024; k++) {
+    const c = clamp((q[k] - L.threshold) / L.soft, 0, 1);
+    if (c <= 0) continue;
+    s += columnFit(L.profile, c); n++;
+  }
+  return n ? (L.sigma * (L.topM - L.baseM) * s) / n : 0;
 }
 
 /** The parts of a ray (origin o, unit direction d) inside the shell between radii r0 < r1 about centre c: [[t0, t1], ...], t >= 0. */
