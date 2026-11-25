@@ -15,6 +15,7 @@ import { AmbientLight, Color, Mesh, SphereGeometry, BackSide } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { physicalLights, priorEv100, viewPriorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
 import { createExposure, VIEW_EYE, LEGACY_EYE } from './exposure.js';
+import { shadowOptions } from './shadows.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
@@ -139,6 +140,12 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   if (physicalSky) {
     sky.sun.atmosphere = atm;
     atm.keyLight.on.value = 1;
+    // the far terrain shadow counts once on surfaces: the key light's node (src/sky/atmosphere/lightNode.js) multiplies
+    // env.nodes.terrainShadow into every surface the key light reaches, those that receive no shadow map too (Drive's
+    // road and roadside, the wide terrain, the apron), so the cascades' node must not multiply it again (T3.6's seam,
+    // src/render/shadows.js shadowOptions; read when initShadows builds the node, after the look). The haze's march
+    // samples it on its own (froxels.js).
+    shadowOptions.terrainInKeyShadow = false;
     // the sky on a dome around the camera, drawn first with no depth test or write, so everything covers it as it
     // would a background; a mesh in the scene rather than scene.backgroundNode, as the classic dome was: tools and
     // specs that hide the scene's objects to draw one alone (Drive's cabin checks) see the clear colour around it,

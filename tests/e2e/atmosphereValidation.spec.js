@@ -52,6 +52,75 @@ test.describe('T3.8: section 8.2 in the app', () => {
     expect(r.ambientLux).toBeLessThan(20000);
   });
 
+  // the join of phase 3's halves: the far terrain shadow (T3.6) multiplies the key light once on a surface. The key light's
+  // node (src/sky/atmosphere/lightNode.js) multiplies env.nodes.terrainShadow in; the cascades' node does not
+  // (shadowOptions.terrainInKeyShadow, set by the look). At 19:40 on 21 June (the Sun 3 degrees up) the valley 3 km west
+  // of the Strip is in the Spring Mountains' penumbra (about half); a white panel there facing the Sun, lit by the key
+  // light alone: its luminance with the terrain shadow over the same without it is the terrain shadow's value at that
+  // point, not its square.
+  test('the far terrain shadow counts once on a surface: the key-light term in a penumbra at sunset is s, not s squared', async ({ page }) => {
+    await boot(page, 'lv');
+    await page.evaluate(() => { const s = window.__skyline; s.attractions.freeze(47); s.env.enterClock(); s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: 19, minute: 40 }); s.invalidate(); });
+    await frames(page, 4);
+    await page.waitForFunction(() => !window.__skyline.flying(), null, { timeout: 120_000 });
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, c = s.camera, sh = s.shadows.debug;
+      // the far terrain shadow for this light, computed now (it is otherwise scheduled between frames)
+      sh.redrawTerrain();
+      await sh.terrainSettled();
+      const X = -3000, Z = 0, terrain = await sh.terrainAt(X, Z);
+      const { Mesh, PlaneGeometry, MeshLambertNodeMaterial: Mat } = s.webgpu;
+      const d = s.env.state.key.dir.clone();
+      const g = s.cameraLimits.groundAt(X, Z) + 150;
+      // two white panels side by side facing the key light: one receives the cascades' shadow (as buildings and the
+      // terrain grids do), one does not (as Drive's road, the wide terrain and the apron do)
+      const side = new s.three.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(60);
+      const panels = [true, false].map((receives, i) => {
+        const m = new Mesh(new PlaneGeometry(100, 100), new Mat({ color: 0xffffff, fog: false }));
+        m.receiveShadow = receives;
+        m.position.set(X + side.x * (i ? 1 : -1), g, Z + side.z * (i ? 1 : -1));
+        m.lookAt(m.position.x + d.x, m.position.y + d.y, m.position.z + d.z);
+        s.scene.add(m);
+        return m;
+      });
+      const sAt = [];
+      for (const m of panels) sAt.push(await sh.terrainAt(m.position.x, m.position.z));
+      // from the Sun's side, above the panels: along the Sun's 3 degrees the valley rising west would hide them (a
+      // Lambert panel's luminance does not depend on where it is seen from). Placed again before every read: an await
+      // lets the app's frames run, and they put the camera back on its view
+      s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
+      const h = Math.hypot(d.x, d.z);
+      const place = () => {
+        c.position.set(X + (d.x / h) * 700, g + 200, Z + (d.z / h) * 700); c.up.set(0, 1, 0);
+        c.lookAt(X, g, Z); c.fov = 10; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+      };
+      const ndc = (m) => { const v = m.position.clone().project(c); return [v.x, v.y]; };
+      const read = async () => { place(); return (await s.pipeline.probeMany(panels.map(ndc))).map((p) => p.luminanceCdM2); };
+      // the key light alone: the sky's light off (the street lights are off at +3 degrees), and the cascades at strength
+      // 0 (not what is measured; the far terrain term is outside them). Hiding the key light instead makes three build
+      // its light node again, which the app never does
+      const skyLight = s.scene.getObjectByName('sky light');
+      skyLight.intensity = 0;
+      sh.setIntensity(0, 1); await read(); // the panels' programs built
+      const withT = await read();
+      sh.setIntensity(0, 0); const withoutT = await read();
+      sh.setIntensity(1, 1);
+      skyLight.intensity = 1;
+      panels.forEach((m) => s.scene.remove(m));
+      const out = {};
+      ['receives', 'not'].forEach((k, i) => { out[k] = { s: sAt[i], with: withT[i], without: withoutT[i], ratio: withT[i] / withoutT[i] }; });
+      return { terrain, ...out, alt: s.env.state.sun.altDeg, street: s.env.state.lights.street };
+    });
+    test.info().annotations.push({ type: 'key-light term in a penumbra', description: JSON.stringify(r) });
+    // once: the ratio is s (within 0.05); twice it would be s squared (0.25 for s = 0.5)
+    for (const k of ['receives', 'not']) {
+      expect(r[k].without, k).toBeGreaterThan(0);
+      expect(r[k].s, k).toBeGreaterThan(0.2);
+      expect(r[k].s, k).toBeLessThan(0.8);
+      expect(Math.abs(r[k].ratio - r[k].s), k).toBeLessThan(0.05);
+    }
+  });
+
   test('alpenglow: with the Sun at 0.5 degrees a summit 3 km up is lit at least twice as brightly as the valley floor', async ({ page }) => {
     await boot(page, 'lv');
     await page.evaluate(() => window.__skyline.env.freeze({ sunAzAlt: [270, 0.5] }));
