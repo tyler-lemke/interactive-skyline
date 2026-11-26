@@ -39,7 +39,7 @@ export const FALL_SPEED = Object.freeze({ a: 9.65, b: 10.3, c: 0.6 });
 /** The model's survival depth (m) for 5 mm/h through air 10 degrees from saturation. */
 export const VIRGA_DEPTH_M = 2500;
 /** The rate (mm/h) a virga shaft carries aloft when the sample gives none (virga reports no rate at the ground). */
-export const VIRGA_ALOFT_MMH = 5;
+export const VIRGA_ALOFT_MMH = 10; // (tuned: 2 and 5 mm/h left virga a faint smudge; virga aloft is often heavier than what reaches the ground elsewhere)
 /** The station's own core (convective rain reported at the ground): radius in metres. */
 export const STATION_CORE_M = 4000;
 

@@ -75,7 +75,10 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
         };
         // uniform rain (stratiform, or virga with no cores): the band's whole span, in a few samples (it varies only
         // through the streaks and the light)
-        If(F.strat.add(F.aloft).greaterThan(0), () => { segment(t0, t1, 6); });
+        If(F.strat.greaterThan(0), () => { segment(t0, t1, 6); });
+        // virga hangs from the clouds in patches a kilometre or two across: 24 samples over the band's nearest 30 km
+        // (six over its whole span missed the curtains)
+        If(F.aloft.greaterThan(0), () => { segment(t0, min(t1, t0.add(30000)), 24); });
         // the cores: each one's chord, exactly (the ray against the leaning cylinder: in the frame carried up the fall
         // vector to the base, q(t) = q0 + t dq, a circle of the core's reach), within the band's span: steps along the
         // whole span alias against a shaft two kilometres wide 15 km away (horizontal bands)
