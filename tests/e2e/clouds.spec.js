@@ -61,8 +61,13 @@ const settle = (page) => page.evaluate(() => window.__cl.settle());
 test('clear means free: no cloud code, program or texture while the weather has none', async ({ page }) => {
   await boot(page, 'lv', 'backend=webgl');
   await helpers(page);
+  // the instant first, then its count: the joined phase 3's shadows make two textures once, on the first change of
+  // the instant after boot (not again on later ones), which is not the weather's doing
+  await page.evaluate(() => window.__skyline.env.freeze({ time: '2026-07-14T13:30:00-07:00' }));
+  await settle(page);
+  await frames(page, 4);
   const before = await page.evaluate(() => window.__skyline.perf.info());
-  await page.evaluate(() => window.__skyline.env.freeze({ time: '2026-07-14T13:30:00-07:00', weather: 'clear' }));
+  await page.evaluate(() => window.__skyline.env.freeze({ weather: 'clear' }));
   await settle(page);
   await frames(page, 4);
   const after = await page.evaluate(() => {
