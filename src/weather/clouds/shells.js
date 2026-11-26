@@ -143,6 +143,15 @@ export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), sunS
 }
 
 /**
+ * phase 7 (T7.5): the light of a lightning flash at a world point of a cloud (lux, rgb): the flash's intensity over the
+ * distance squared, diffused through the cloud (e-folding over 1.5 km), in the channel's colour. 0 with no flash.
+ */
+export function flashLight(U, Pworld) {
+  const d2 = max(dot(Pworld.sub(U.flash.xyz), Pworld.sub(U.flash.xyz)), 1e4);
+  return vec3(0.82, 0.88, 1).mul(U.flash.w.div(d2)).mul(exp(d2.sqrt().div(-1500)));
+}
+
+/**
  * The shells: four meshes sharing one material, each drawing the layer in its userData.cloudLayer.
  * `shadow`: the cloud shadow map (shadowMap.js), `city(Q)`: the city's light from below at a point (vec3 node).
  */
@@ -171,7 +180,9 @@ export function createShells(cn, atm, { shadow, city }) {
     // is the right composite because the sky behind already holds the whole path's light
     // at the cloud's own point (the proxy's flat triangles put the haze's distance in steps: bands at sunset)
     const ap = atm.froxels.aerialPerspective(cameraPosition.add(Prel));
-    return vec4(s.color.mul(ap.a).add(ap.rgb), a);
+    // phase 7: a lightning flash inside or near the cloud lights it
+    const flash = flashLight(U, cameraPosition.add(Prel)).div(Math.PI).mul(exposure);
+    return vec4(s.color.add(flash).mul(ap.a).add(ap.rgb), a);
   })();
   material.colorNode = shaded.rgb;
   material.opacityNode = shaded.a;

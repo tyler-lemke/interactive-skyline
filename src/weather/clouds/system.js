@@ -23,6 +23,7 @@ import { createRainField } from '../rain/field.js'; // phase 7
 import { createRainShafts } from '../rain/shafts.js'; // phase 7
 import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
 import { createStreaks, createStreakLayers, densityFor, flashLux, STREET_LUX } from '../rain/streaks.js'; // phase 7
+import { createBolts } from '../rain/bolt.js'; // phase 7
 import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
@@ -309,6 +310,26 @@ export function createCloudSystem(app) {
     });
     if (k.r.setCount) k.r.setCount(k.r.maxCount * densityFor(rate)); else k.r.density.value = densityFor(rate);
   }
+  // lightning (T7.5's drawing): the bolts of the cloud-to-ground flashes, and the brightest flash's light in the clouds
+  let bolts = null;
+  const reducedFlashes = () => !!(app.settings && app.settings.reduceFlashes)
+    || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function updateLightning() {
+    const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
+    if (!st) { U.flash.value.w = 0; return; }
+    const t = env.state.timeMs;
+    const strikes = st.lightning.strikesBetween(t - 1500, t + 1);
+    if (!strikes.length && !bolts) { U.flash.value.w = 0; return; }
+    bolts ||= createBolts(scene, { seed: seedNow, groundM });
+    const reduced = reducedFlashes();
+    bolts.update(strikes, t, reduced);
+    const f = env.state.lightning;
+    if (f && f.last && f.flash > 1e-3) {
+      const p = f.last.position;
+      const e = reduced ? Math.min(f.flash, 0.35) : f.flash;
+      U.flash.value.set(p.x, p.y - groundM, p.z, f.last.peakCandela * e);
+    } else U.flash.value.w = 0;
+  }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
@@ -464,6 +485,7 @@ export function createCloudSystem(app) {
         shells.setFog(sigma, [z, z, z]);
       }
       rainKey = updateRain(); // phase 7
+      updateLightning(); // phase 7 (dry thunder too)
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
       if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {
