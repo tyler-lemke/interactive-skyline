@@ -112,16 +112,20 @@ for (const city of CITIES) {
       await page.evaluate((view) => { window.__skyline.attractions.freeze(47); window.__skyline.setView(view); }, views(city)[0]);
       await frames(page, 3);
       const r = await page.evaluate(async () => {
-        const s = window.__skyline, gl = s.renderer.getContext(), raf = () => new Promise((done) => requestAnimationFrame(done));
+        const s = window.__skyline, raf = () => new Promise((done) => requestAnimationFrame(done));
         const day = Date.UTC(2026, 6, 14, 12);
         const from = s.env.ephemeris.timeOfSunAltitude(10, day, 'setting'), to = s.env.ephemeris.timeOfSunAltitude(-18, day, 'setting');
         s.env.enterClock();
-        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
-        const mean = () => {
-          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        // the frame as drawn, through the app's capture (both backends: WebGPU has no gl.readPixels, and neither backend
+        // keeps its drawing buffer)
+        const mean = async () => {
+          const bmp = await createImageBitmap(await s.capture());
+          const g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+          g.drawImage(bmp, 0, 0);
+          const px = g.getImageData(0, 0, bmp.width, bmp.height).data;
           let sum = 0;
           for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
-          return sum / (w * h);
+          return sum / (px.length / 4);
         };
         const lum = [], missed = [];
         for (let i = 0; i <= 400; i++) {
@@ -131,7 +135,7 @@ for (const city of CITIES) {
           await raf();
           if (s.perf.frames() === f0) await raf();
           if (s.perf.frames() === f0) missed.push(i);
-          lum.push(mean());
+          lum.push(await mean());
         }
         let worst = 0, at = 0;
         for (let i = 1; i < lum.length; i++) {
@@ -165,22 +169,37 @@ for (const city of CITIES) {
           s.clock.set(best.t);
         }, date);
         await frames(page, 3);
-        const r = await page.evaluate(() => {
-          const s = window.__skyline, gl = s.renderer.getContext(), cam = s.camera, moon = s.scene.getObjectByName('moon disc');
-          const st = s.env.state, saved = { fov: cam.fov, q: cam.quaternion.clone() };
-          const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-          cam.fov = 1.6;
-          cam.updateProjectionMatrix();
-          cam.lookAt(cam.position.clone().add(st.moon.dir));
-          const read = () => { s.renderer.render(s.scene, cam); const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
-          const lit = read();
-          const light = moon.material.uniforms.lightDir.value.clone();
-          moon.material.uniforms.lightDir.value.copy(st.moon.dir).negate(); // lit from the eye: the whole disc
-          const full = read();
-          moon.material.uniforms.lightDir.value.copy(light);
-          moon.visible = false;
-          const none = read();
-          moon.visible = true;
+        const r = await page.evaluate(async () => {
+          const s = window.__skyline, cam = s.camera, st = s.env.state, saved = { fov: cam.fov, q: cam.quaternion.clone() };
+          // aimed again before every read: an await lets the app's frames run, and the controls put the camera back
+          const aim = () => {
+            cam.fov = 1.6;
+            cam.updateProjectionMatrix();
+            cam.lookAt(cam.position.clone().add(st.moon.dir));
+            cam.updateMatrixWorld(true);
+          };
+          // the frame as drawn, through the app's capture (both backends: WebGPU has no gl.readPixels)
+          const read = async () => {
+            aim();
+            const bmp = await createImageBitmap(await s.capture());
+            const g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            return g.getImageData(0, 0, bmp.width, bmp.height).data;
+          };
+          // the Moon lit as it is, lit from the eye (the whole disc), and gone. The classic renderer draws it as a mesh
+          // ('moon disc'); the atmosphere draws it in the sky (src/sky/atmosphere/skyNode.js: lit by the Sun's direction
+          // seen from the Moon, moonLight, at moonRadiance), whose uniforms the look sets at frame step 44, not in a draw
+          const atm = s.atmosphere, S = atm ? atm.sky : null, moon = S ? null : s.scene.getObjectByName('moon disc');
+          const light = S ? S.moonLight.value.clone() : moon.material.uniforms.lightDir.value.clone();
+          const lit = await read();
+          if (S) S.moonLight.value.copy(S.moonTrue.value).negate();
+          else moon.material.uniforms.lightDir.value.copy(st.moon.dir).negate();
+          const full = await read();
+          let radiance = null;
+          if (S) { S.moonLight.value.copy(light); radiance = S.moonRadiance.value.clone(); S.moonRadiance.value.setRGB(0, 0, 0); }
+          else { moon.material.uniforms.lightDir.value.copy(light); moon.visible = false; }
+          const none = await read();
+          if (S) S.moonRadiance.value.copy(radiance); else moon.visible = true;
           let nLit = 0, nFull = 0;
           for (let i = 0; i < none.length; i += 4) {
             const d = (a) => Math.max(a[i] - none[i], a[i + 1] - none[i + 1], a[i + 2] - none[i + 2]);

@@ -34,6 +34,7 @@ import { createBench } from './render/bench.js';
 import { warmUp } from './render/warmup.js';
 import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
 import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
+import { initShadows } from './render/shadows.js';
 import { initDrive } from './drive/index.js'; // drive seam
 import { createNightSky } from './sky/nightSky.js'; // phase 4, the honest night
 import { initNightRows } from './ui/nightRows.js'; // phase 4
@@ -81,6 +82,8 @@ const buildings = createBuildings(app, model, customModels);
 const { tall } = buildings;
 Object.assign(app, { model, near, far, terrain, groundY, buildings, tall });
 app.views = createViews(app, { near, groundY });
+// plan 01, T3.6: cascades that follow the camera, the far terrain shadow, local cascades (src/render/shadows.js)
+app.shadows = initShadows(app);
 app.terrainMeta = terrainData.meta; // phase 4: the ground's photos' extents, for the night lights' pattern
 if (app.nightSky) app.nightSky.attachCity(); // phase 4: the night-lights grid, the registry, sky glow (in the background)
 initCameraLimits(app); // the explore camera stays over the terrain and above the ground

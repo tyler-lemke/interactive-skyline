@@ -18,7 +18,7 @@ import { BufferGeometry, BufferAttribute, Mesh, Matrix3, AdditiveBlending, Vecto
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   attribute, varying, uniform, renderGroup, vec2, vec3, vec4, float, dot, clamp, max, min, exp, pow, sqrt, asin, tan, sin, cos, normalize,
-  select, cameraProjectionMatrix, cameraViewMatrix, cameraPosition, screenSize, texture, length, log, Fn, fract, smoothstep, mix,
+  select, cameraProjectionMatrix, cameraViewMatrix, cameraPosition, cameraFar, screenSize, texture, length, log, Fn, fract, smoothstep, mix,
 } from 'three/tsl';
 import { decodeStars } from './starCatalog.js';
 import { limitingMagnitude, starVisibility } from './visibility.js';
@@ -89,7 +89,9 @@ export function createStars({ atm, skyglow }) {
   }
 
   function buildMaterial() {
-    const m = new MeshBasicNodeMaterial({ transparent: false, depthTest: false, depthWrite: false, fog: false, blending: AdditiveBlending });
+    // depth-tested at the far plane after the opaque city, as the sky's dome now is (the joined phase 3 draws it after
+    // everything opaque): the city hides the stars by depth, not by drawing over them
+    const m = new MeshBasicNodeMaterial({ transparent: false, depthTest: true, depthWrite: false, fog: false, blending: AdditiveBlending });
     const jDir = attribute('position', 'vec3');
     const magA = attribute('starMag', 'float');
     const colA = attribute('starColor', 'vec3');
@@ -144,8 +146,8 @@ export function createStars({ atm, skyglow }) {
       const norm = float(1 / (2 * Math.PI * STAR_SIGMA_PX * STAR_SIGMA_PX * (1 - Math.exp(-4.5)))).div(pixel.mul(pixel));
       vColor.assign(colA.mul(T).mul(E).mul(norm).mul(vis).mul(twinkle).mul(exposure).mul(U.on).mul(select(muA.greaterThan(-0.02), float(1), float(0))));
       vCorner.assign(cornerA);
-      // placed at infinity in front of the camera, then moved by its corner in pixels
-      const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(cameraPosition.add(d.mul(100)), 1)));
+      // placed just inside the far plane (in front of the dome at 0.98 of it), then moved by its corner in pixels
+      const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(cameraPosition.add(d.mul(cameraFar.mul(0.97))), 1)));
       const off = cornerA.mul(STAR_HALF_PX).mul(2).div(screenSize).mul(clip.w);
       return vec4(clip.xy.add(off), clip.z, clip.w);
     })();
@@ -171,7 +173,7 @@ export function createStars({ atm, skyglow }) {
         mesh = new Mesh(buildGeometry(catalogue), buildMaterial());
         mesh.name = 'stars';
         mesh.frustumCulled = false;
-        mesh.renderOrder = -1e9 + 2; // after the sky's dome, before everything that covers it
+        mesh.renderOrder = 1e9 + 2; // after the sky's dome (1e9, after the opaque city), depth-tested
         mesh.matrixAutoUpdate = false;
         mesh.raycast = () => {};
         scene.add(mesh);

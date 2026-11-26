@@ -316,7 +316,7 @@ test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
   });
 });
 
-test.describe('an idle night (T4.10, decision 28)', () => {
+test.describe('an idle night (T4.10, decision 29)', () => {
   test('with the clock paused and the camera still, a night with stars, glow and the beam draws no frame', async ({ page }) => {
     await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
     await night(page, 'strat');

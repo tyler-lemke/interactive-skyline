@@ -47,6 +47,9 @@ test('paused, nothing animates and nothing renders; an instant always shows the 
     s.invalidate();
   });
   await frames(page, 4);
+  // the view tiles are redrawn 400 ms after the last seek, with one frame (src/app/sim.js): on a GPU the four frames
+  // above take less than that, so wait it out before counting
+  await page.waitForTimeout(600);
   await page.waitForFunction(() => window.__skyline.loop.tier === 'idle' && window.__skyline.look.exposure.state.settled, null, { timeout: 120_000 });
   const f0 = await page.evaluate(() => window.__skyline.perf.frames());
   await page.waitForTimeout(5000);
