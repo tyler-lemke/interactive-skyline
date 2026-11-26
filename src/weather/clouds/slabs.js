@@ -10,7 +10,7 @@
 // and there is nothing to upsample, so nothing crawls.
 //
 // Per pixel (decisions C16, C22, C23, C25): the first crossing of the view ray with the height field, found in 6 to
-// 12 steps (one per 200 m of the ray's horizontal run through the slab, dense near the base) and four bisections; the
+// 8 steps (one per 200 m of the ray's horizontal run through the slab, dense near the base) and four bisections; the
 // opacity from four samples of the density along the ray from there; the light once, at the crossing, from the column
 // there (shells.js shadeLayer from outside; the Sun through the layer above the point, the sky and the ground from
 // inside). Beyond 2.5 km of path through the slab the column model at the middle surface (Low's shells) takes over,
@@ -30,7 +30,7 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 6;
 /** Seen from outside: the first-hit search's equal steps through the slab (then four bisections). */
-export const SLAB_HIT_STEPS = 12;
+export const SLAB_HIT_STEPS = 8;
 /** Seen from outside: samples of the density along the ray from the first hit, for its opacity. */
 export const HIT_SAMPLES = 4;
 /** The search's steps: one per this many metres of the ray's horizontal run through the slab, at least HIT_MIN_STEPS
