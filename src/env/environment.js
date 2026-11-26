@@ -317,7 +317,12 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
      * (() => { x, y, z }, metres from the city's origin, y above the ground). Rebuilds the state.
      */
     setStorms(s, { viewer: v = null } = {}) { storms = s || null; viewer = v; if (mode === 'clock') env.update(); },
-    precipitation: { setShelter() {}, setIlluminators() {} },
+    /** Phase 7: what a mode gives the rain at the camera, kept until the rain reads it (src/weather/rain/streaks.js). */
+    precipitation: {
+      shelter: null, illuminators: [],
+      setShelter(v) { env.precipitation.shelter = v || null; },
+      setIlluminators(spots) { env.precipitation.illuminators = (spots || []).slice(0, 4); },
+    },
     on(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(fn);

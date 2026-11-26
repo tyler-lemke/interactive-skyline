@@ -1,0 +1,342 @@
+// Phase 7, rain (plan 01, section 7.10; tasks T7.1 and T7.2): the rain medium below cloud base and the rain at the camera.
+//   nothing without rain       no rain object made or drawn while it does not rain (cloudy or clear)
+//   a shaft against the sky    through a cell's shaft the sky is darker than beside it; a virga shaft ends in mid-air
+//   visibility in rain         env.at() gives the rain's visibility, 3.912 / (0.11 R^0.88 km^-1)
+//   fall speed                 6 to 9 m/s, measured: one drop's streak on screen, its length over the 1/60 s exposure
+//   density                    the drops drawn rise with the rate
+//   shelter                    no streak inside the shelter box a mode supplies
+//   street light               a drop under the city's street light at night is brighter than with the lights out
+//                              (the stand-in for phase 4's artificialLight)
+//   still                      paused, the rain is a function of its instant: the same picture twice and after a reload
+// Probes read pixels through the WebGL2 backend (pipeline.probe on the WebGPU backend reads zero here).
+import fs from 'node:fs';
+import { test, expect } from '@playwright/test';
+import { boot } from '../helpers/app.js';
+
+test.describe.configure({ timeout: 300_000 });
+const software = () => /software/.test(test.info().project.name);
+
+async function helpers(page) {
+  await page.evaluate(() => {
+    const s = window.__skyline;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    window.__rn = {
+      sleep,
+      async settle(timeoutMs = 240000) {
+        const t0 = performance.now();
+        s.invalidate();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        while (performance.now() - t0 < timeoutMs) {
+          const c = s.clouds, cloudy = s.env.mode === 'clock' && s.env.state.weather.clouds.length > 0;
+          // the rain's own programs compile in the background after the clouds' (their state, not their objects, says
+          // whether they are due: the objects are made on the first frame that rains)
+          const rain = c && c.rain;
+          const shafts = s.storms && s.env.mode === 'clock' ? s.storms.precipitation.shafts(s.env.state.timeMs) : null;
+          const wantShafts = !!shafts && shafts.kind !== 'none', wantStreaks = s.env.mode === 'clock' && s.env.state.rain && s.env.state.rain.rateMmH > 0;
+          const shaftMesh = s.scene.getObjectByName('rain shafts');
+          const rainReady = (!wantShafts || (rain && rain.ready && shaftMesh && shaftMesh.visible)) && (!wantStreaks || (rain && rain.streaks && rain.streaks.compile.ready));
+          if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1)) && rainReady && s.loop.tier === 'idle') {
+            await s.loop.settle();
+            // a few drawn frames, so the picture on the canvas is the settled one
+            await new Promise((done) => { let k = 3; const step = () => (k-- <= 0 ? done() : (s.invalidate(), requestAnimationFrame(step))); requestAnimationFrame(step); });
+            return true;
+          }
+          await sleep(100);
+        }
+        return false;
+      },
+      look(pos, target) {
+        s.cameraLimits.enabled = false;
+        s.controls.update = () => false;
+        s.camera.position.set(...pos);
+        s.camera.lookAt(...target);
+        s.camera.updateMatrixWorld(true);
+        s.invalidate();
+      },
+      /** a weather sample: the rain preset at `rate` mm/h, still air */
+      rainAt(rate, t) {
+        // the rain preset's sample (its deck: the clouds, and with them the rain's renderers, need cloud)
+        const w = JSON.parse(JSON.stringify(s.weather && s.weather.sample ? s.env.weatherAt(t) : s.env.weatherAt(t)));
+        if (!w.clouds || !w.clouds.length) w.clouds = [{ genus: 'st', baseM: 620 + 450, topM: 620 + 850, cover: 1 }, { genus: 'as', baseM: 620 + 2500, topM: 620 + 5000, cover: 1 }];
+        w.precip = { ...w.precip, rateMmH: rate, kind: rate > 0 ? 'rain' : 'none' };
+        w.wind = { dirDeg: 0, speedMs: 0, gustMs: 0 };
+        return w;
+      },
+      /** a black backdrop `d` metres ahead of the camera (for measuring streaks against it) */
+      backdrop(d) {
+        const { MeshBasicNodeMaterial, Mesh, PlaneGeometry } = s.webgpu;
+        const m = new MeshBasicNodeMaterial({ color: 0x000000, fog: false }); // (no haze in front of it: black)
+        m.colorNode = s.tsl.vec3(0, 0, 0);
+        const mesh = new Mesh(new PlaneGeometry(400, 400), m);
+        mesh.name = 'test backdrop';
+        const dir = s.camera.getWorldDirection(s.camera.position.clone());
+        mesh.position.copy(s.camera.position).addScaledVector(dir, d);
+        mesh.lookAt(s.camera.position);
+        s.scene.add(mesh);
+        s.invalidate();
+        return mesh;
+      },
+    };
+  });
+}
+const settle = (page) => page.evaluate(() => window.__rn.settle());
+const T13 = '2026-07-14T13:00:00-07:00';
+
+test('nothing of the rain without rain: no rain object made or drawn, clear or cloudy', async ({ page }) => {
+  await boot(page, 'lv', 'backend=webgl');
+  await helpers(page);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline;
+    await s.loadWeather();
+    const names = () => { const n = []; s.scene.traverse((o) => { if (/^rain /.test(o.name)) n.push(o.name); }); return n; };
+    s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'clear' }); await window.__rn.settle();
+    const clear = { names: names(), rain: s.clouds ? s.clouds.rain : null };
+    s.env.freeze({ weather: 'cumulus' }); await window.__rn.settle();
+    const cumulus = { names: names(), rain: s.clouds ? s.clouds.rain : null };
+    return { clear, cumulus };
+  });
+  expect(r.clear.names).toEqual([]);
+  expect(r.clear.rain).toBeNull();
+  expect(r.cumulus.names).toEqual([]);
+  expect(r.cumulus.rain).toBeNull();
+});
+
+test('a shaft against the sky: darker through a cell\'s rain than beside it; a virga shaft ends in mid-air (T7.1)', async ({ page }) => {
+  test.skip(software(), 'probes on the GPU');
+  await boot(page, 'lv', 'backend=webgl&q=high');
+  await helpers(page);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    await s.loadWeather(); s.clock.pause();
+    s.env.freeze({ time: '2026-07-14T16:00:00-07:00', weather: 'monsoon', seed: 1 });
+    await rn.settle();
+    // (the shafts' first frames after their background compile on this backend: three seconds, as the probe scripts take;
+    // the readiness above does not yet capture it)
+    await rn.sleep(3000); await rn.settle();
+    const sh = s.storms.precipitation.shafts(s.env.state.timeMs);
+    const c = sh.cores.filter((k) => !k.station).sort((a, b) => b.rateMmH - a.rateMmH)[0];
+    const d = Math.hypot(c.x, c.z);
+    // 15 km from the cell, looking at it a little above the horizon
+    rn.look([c.x - (c.x / d) * 15000, 150, c.z - (c.z / d) * 15000], [c.x, 1500, c.z]);
+    await rn.settle();
+    // (the first read-back after a change of scene returns 0: one probe thrown away first)
+    const row = async () => { await s.probe(0, 0); const v = []; for (let x = -0.5; x <= 0.51; x += 0.05) v.push((await s.probe(x, 0.05)).luminanceCdM2); return v; };
+    const withRain = await row();
+    const mesh = s.scene.getObjectByName('rain shafts');
+    Object.defineProperty(mesh, 'visible', { get: () => false, set() {}, configurable: true });
+    const without = await row();
+    delete mesh.visible; mesh.visible = true;
+    // virga: the rate above the fade height and none below it, at the station
+    s.env.freeze({ time: '2026-07-14T19:40:00-07:00', weather: 'virga' });
+    await rn.settle();
+    const vs = s.storms.precipitation.shafts(s.env.state.timeMs);
+    const above = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM + 100, z: 0 });
+    const below = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM - 100, z: 0 });
+    return { withRain: withRain.map(Math.round), without: without.map(Math.round), ratios: withRain.map((v, i) => v / Math.max(without[i], 1e-6)), fade: vs.fadeAglM, baseAgl: vs.baseM - 620, above, below };
+  });
+  console.log('shaft', JSON.stringify({ ...r, ratios: r.ratios.map((x) => +x.toFixed(2)) }));
+  // (points whose reference reads 0 are a probe's miss at the frame's edge, left out)
+  const ok = r.ratios.filter((x, i) => r.without[i] > 0);
+  const through = Math.min(...ok), beside = [ok[0], ok[ok.length - 1]];
+  expect(through, 'through the shaft').toBeLessThan(0.85);
+  for (const b of beside) expect(b, 'beside the shaft').toBeGreaterThan(0.97);
+  expect(r.fade).toBeGreaterThan(300);
+  expect(r.fade).toBeLessThan(r.baseAgl);
+  expect(r.above).toBeGreaterThan(0);
+  expect(r.below).toBe(0);
+});
+
+test('visibility in rain follows the rate (T7.1)', async ({ page }) => {
+  await boot(page, 'lv', 'backend=webgl');
+  await helpers(page);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    await s.loadWeather();
+    const out = [];
+    for (const R of [2, 10, 40]) {
+      const t = Date.parse('2026-07-14T13:00:00-07:00');
+      const w = rn.rainAt(R, t);
+      w.visibilityM = 160000; // the sample's own visibility out of the way: the rain's alone
+      s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: w });
+      out.push({ R, vis: s.env.at({ x: 0, y: 0, z: 0 }).visibilityM });
+    }
+    return out;
+  });
+  console.log('visibility in rain', JSON.stringify(r));
+  for (const { R, vis } of r) expect(vis / (3912 / (0.11 * R ** 0.88))).toBeCloseTo(1, 2);
+});
+
+test('rain at the camera: fall speed 6 to 9 m/s measured on screen, density rising with the rate, nothing in the shelter (T7.2)', async ({ page }) => {
+  test.skip(software(), 'streak pixels on the GPU');
+  await boot(page, 'lv', 'backend=webgpu&q=high');
+  await helpers(page);
+  await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    await s.loadWeather(); s.clock.pause();
+    const t = Date.parse('2026-07-14T13:00:00-07:00');
+    s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: rn.rainAt(5, t) });
+    // a level view (a vertical streak seen side-on: its full length) in open air 300 m up, under the deck, so nothing
+    // stands between the drops and the backdrop
+    rn.look([-300, 300, 1500], [-300, 300, 1300]);
+    await rn.settle();
+  });
+  // one drop 6 m ahead (past the 5 m near plane, inside the box's edge fade) against a black backdrop 30 m ahead: its
+  // streak's vertical extent in pixels
+  const shot = async () => page.screenshot({ clip: { x: 540, y: 300, width: 200, height: 200 } });
+  const measure = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    window.__bd = rn.backdrop(30);
+    const S = s.clouds.rain.streaks.r.uniforms;
+    const dir = s.camera.getWorldDirection(s.camera.position.clone());
+    const p = s.camera.position.clone().addScaledVector(dir, 6);
+    S.probe.value.set(p.x, p.y, p.z, 1);
+    s.invalidate(); await rn.settle();
+    // metres per pixel at 10 m (from the projection, never fov: section 5.7), and the drop's own fall speed
+    await new Promise((done) => { let k = 4; const step = () => (k-- <= 0 ? done() : (s.invalidate(), requestAnimationFrame(step))); requestAnimationFrame(step); });
+    const H = s.renderer.domElement.height / s.renderer.getPixelRatio();
+    const bd = s.scene.getObjectByName('test backdrop');
+    return { mPerPx: (2 * 6) / (s.camera.projectionMatrix.elements[5] * H), fall: S.fall.value, dpr: s.renderer.getPixelRatio(), bd: !!bd, bdVisible: bd && bd.visible, cam: s.camera.position.toArray(), frames: s.loop.frames };
+  });
+  const png = await shot();
+  fs.writeFileSync(test.info().outputPath('streak.png'), png);
+  fs.writeFileSync(test.info().outputPath('streak-full.png'), await page.screenshot());
+  const px = await page.evaluate(async (b64) => {
+    const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let top = Infinity, bottom = -Infinity, n = 0;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      const k = (y * c.width + x) * 4;
+      if (d[k] + d[k + 1] + d[k + 2] > 30) { n++; top = Math.min(top, y); bottom = Math.max(bottom, y); }
+    }
+    return { n, extent: bottom - top + 1 };
+  }, png.toString('base64'));
+  const speed = (px.extent * measure.mPerPx) * 60;
+  console.log('streak', JSON.stringify({ ...px, ...measure, speed }));
+  expect(px.n, 'the probe drop drew').toBeGreaterThan(3);
+  expect(speed).toBeGreaterThan(6);
+  expect(speed).toBeLessThan(9);
+
+  // density: the drops drawn at 1, 4 and 16 mm/h
+  const counts = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    s.clouds.rain.streaks.r.uniforms.probe.value.w = 0;
+    const out = [];
+    for (const R of [1, 4, 16]) {
+      s.env.freeze({ weather: rn.rainAt(R, s.env.state.timeMs) });
+      await rn.settle();
+      out.push(s.clouds.rain.streaks.r.count);
+    }
+    return out;
+  });
+  console.log('drops drawn at 1, 4, 16 mm/h', counts);
+  expect(counts[0]).toBeGreaterThan(0);
+  expect(counts[1]).toBeGreaterThan(counts[0] * 1.5);
+  expect(counts[2]).toBeGreaterThan(counts[1] * 1.5);
+
+  // the shelter: a box 8 to 16 m ahead across the middle of the view, against the backdrop: streak pixels inside and out
+  const shelter = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    const dir = s.camera.getWorldDirection(s.camera.position.clone());
+    // a box from the near plane (5 m) to beyond the drops' box (14 m), a metre each side of the view's centre line
+    const c = s.camera.position.clone().addScaledVector(dir, 9.5);
+    const M = s.camera.matrixWorld.clone().setPosition(c);
+    s.env.precipitation.setShelter({ matrixWorld: M, halfSize: new (s.camera.position.constructor)(1, 1, 4.5) });
+    s.invalidate(); await rn.settle();
+    // the box's screen rectangle: its back face's corners projected (the smallest: inside it, every drop is in the box)
+    const corners = [[-1, -1], [1, 1]].map(([x, y]) => new (s.camera.position.constructor)(x, y, -4.5).applyMatrix4(M).project(s.camera));
+    return corners.map((v) => [(v.x * 0.5 + 0.5) * 1280, (0.5 - v.y * 0.5) * 800]);
+  });
+  const full = await page.screenshot();
+  const counted = await page.evaluate(async ({ b64, rect }) => {
+    const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const [x0, x1] = [Math.min(rect[0][0], rect[1][0]), Math.max(rect[0][0], rect[1][0])];
+    const [y0, y1] = [Math.min(rect[0][1], rect[1][1]), Math.max(rect[0][1], rect[1][1])];
+    const w = c.width / 1280;
+    let inside = 0, outside = 0, inArea = 0, outArea = 0;
+    // the backdrop's middle band only (a quarter of the view each side of the box), so the backgrounds match
+    for (let y = Math.floor(y0 * w) + 4; y < y1 * w - 4; y++) for (let x = Math.floor((x0 - (x1 - x0)) * w); x < (x1 + (x1 - x0)) * w; x++) {
+      if (x < 0 || x >= c.width) continue;
+      const k = (y * c.width + x) * 4, lit = d[k] + d[k + 1] + d[k + 2] > 30;
+      const inBox = x > x0 * w + 4 && x < x1 * w - 4;
+      if (inBox) { inArea++; if (lit) inside++; } else { outArea++; if (lit) outside++; }
+    }
+    return { inside: inside / inArea, outside: outside / outArea };
+  }, { b64: full.toString('base64'), rect: shelter });
+  console.log('shelter', JSON.stringify(counted));
+  expect(counted.outside, 'streaks outside the shelter').toBeGreaterThan(0.001);
+  expect(counted.inside, 'streak pixels inside the shelter').toBeLessThan(counted.outside * 0.1);
+});
+
+test('a drop under the street light at night is brighter than with the lights out (the stand-in for phase 4) (T7.2)', async ({ page }) => {
+  test.skip(software(), 'probes on the GPU');
+  await boot(page, 'lv', 'backend=webgl&q=high');
+  await helpers(page);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, rn = window.__rn;
+    await s.loadWeather(); s.clock.pause();
+    const t = Date.parse('2026-07-14T23:00:00-07:00');
+    s.env.freeze({ time: '2026-07-14T23:00:00-07:00', weather: rn.rainAt(5, t) });
+    rn.look([-300, 20, 1500], [-300, 20, 1300]);
+    await rn.settle();
+    rn.backdrop(30);
+    const S = s.clouds.rain.streaks.r.uniforms;
+    const dir = s.camera.getWorldDirection(s.camera.position.clone());
+    const p = s.camera.position.clone().addScaledVector(dir, 8);
+    S.probe.value.set(p.x, p.y, p.z, 1);
+    s.invalidate(); await rn.settle();
+    // the brightest probe over the drop's few pixels
+    const peak = async () => { let m = 0; for (let y = -0.02; y <= 0.06; y += 0.005) m = Math.max(m, (await s.probe(0, y)).luminanceCdM2); return m; };
+    const lit = await peak();
+    s.env.freeze({ lights: 0 }); s.invalidate(); await rn.settle();
+    const out = await peak();
+    return { lit, out, street: S.street.value };
+  });
+  console.log('street light on a drop', JSON.stringify(r));
+  expect(r.lit).toBeGreaterThan(r.out * 1.5);
+});
+
+test('still: paused, the rain is a function of its instant (the same picture twice, and after a reload)', async ({ page, browser }) => {
+  test.skip(software(), 'frame comparison on the GPU');
+  const one = async (p) => {
+    await boot(p, 'lv', 'backend=webgpu&q=high');
+    await helpers(p);
+    await p.evaluate(async () => {
+      const s = window.__skyline, rn = window.__rn;
+      await s.loadWeather(); s.clock.pause(); s.attractions.freeze(47);
+      s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'rain', seed: 1 });
+      rn.look([-300, 60, 1500], [-300, 60, 1300]);
+      await rn.settle();
+      rn.backdrop(30);
+      await rn.settle();
+    });
+    const a = await p.screenshot({ clip: { x: 340, y: 200, width: 600, height: 400 } });
+    await p.evaluate(async () => { window.__skyline.invalidate(); await window.__rn.settle(); });
+    const b = await p.screenshot({ clip: { x: 340, y: 200, width: 600, height: 400 } });
+    return [a, b];
+  };
+  const [a, b] = await one(page);
+  // while paused nothing draws (the rain asks for no frames with the clock still)
+  const idle = await page.evaluate(async () => { const s = window.__skyline; const f0 = s.loop.frames; await window.__rn.sleep(2000); return s.loop.frames - f0; });
+  expect(idle, 'frames drawn in two seconds while paused').toBe(0);
+  const other = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const [c] = await one(other);
+  // pictures compared to the level: the streaks are a function of the instant; the exposure's last fraction of a step
+  // between two loads is not the rain's
+  const diff = async (x, y) => page.evaluate(async ([p, q]) => {
+    const load = async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const g = cv.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, cv.width, cv.height).data; };
+    const A = await load(p), B = await load(q);
+    let off = 0, worst = 0;
+    for (let k = 0; k < A.length; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); worst = Math.max(worst, d); if (d > 8) off++; }
+    return { share: off / (A.length / 4), worst };
+  }, [x.toString('base64'), y.toString('base64')]);
+  const twice = await diff(a, b), reload = await diff(a, c);
+  await other.close();
+  console.log('still', JSON.stringify({ twice, reload }));
+  expect(twice.share, 'the same picture twice while paused').toBeLessThan(0.001);
+  expect(reload.share, 'the same picture after a reload').toBeLessThan(0.001);
+});

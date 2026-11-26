@@ -14,7 +14,12 @@ export const MAX_CORES = 6;
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 
 /** A cheap value noise in 2D (0..1), for the streaks. */
-const hash = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
+// (Dave Hoskins' hash12, without sin(): unreliable on GPUs for large arguments)
+const hash = (p) => {
+  const p3 = fract(vec3(p.x, p.y, p.x).mul(0.1031));
+  const q = p3.add(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33)));
+  return fract(q.x.add(q.y).mul(q.z));
+};
 function valueNoise(p) {
   const i = floor(p), f = fract(p);
   const u = f.mul(f).mul(float(3).sub(f.mul(2)));

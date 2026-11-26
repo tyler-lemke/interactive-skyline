@@ -22,6 +22,7 @@ import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
 import { createRainField } from '../rain/field.js'; // phase 7
 import { createRainShafts } from '../rain/shafts.js'; // phase 7
 import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
+import { createStreaks, createStreakLayers, densityFor, flashLux, STREET_LUX } from '../rain/streaks.js'; // phase 7
 import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
@@ -214,6 +215,13 @@ export function createCloudSystem(app) {
       rain.shafts.mesh.visible = false;
       Promise.all(rain.compile.promises).then(() => { rain.ready = true; app.invalidate(); });
     }
+    if (rain && rain.streaks && rain.streaks.compile.priming) {
+      const k = rain.streaks.compile;
+      k.priming = false;
+      k.restore();
+      for (const m of rain.streaks.meshes) m.visible = false;
+      Promise.all(k.promises).then(() => { k.ready = true; app.invalidate(); });
+    }
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
@@ -242,12 +250,72 @@ export function createCloudSystem(app) {
     }
     return rain;
   };
+  // the rain at the camera (T7.2): made the first time it rains there, at the quality profile's kind
+  const camPrev = { pos: new Vector3(), at: 0, vel: new Vector3(), set: false };
+  function streaksFor(R) {
+    if (R.streaks) return R.streaks;
+    const kind = app.quality && app.quality.profile ? app.quality.profile.rain : 'layers';
+    const r = kind === 'layers' ? createStreakLayers() : createStreaks(Number(kind) || 16000);
+    const meshes = r.meshes || [r.mesh];
+    for (const m of meshes) scene.add(m);
+    R.streaks = { r, meshes, compile: { promises: null, priming: false, restore: null, ready: false } };
+    return R.streaks;
+  }
+  function updateStreaks(R) {
+    const st = env.state, rate = st && st.rain ? st.rain.rateMmH : 0;
+    if (!(rate > 0) && !R.streaks) return;
+    const k = streaksFor(R), S = k.r.uniforms;
+    const show = rate > 0 && env.mode === 'clock';
+    if (show && !k.compile.ready && !k.compile.promises && stats.compiled && !(compile && compile.hooked) && !R.compile.priming) {
+      const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
+      pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
+      k.compile.promises = promises;
+      k.compile.restore = () => { pipelines.updateForRender = original; };
+      k.compile.priming = true;
+      for (const m of k.meshes) m.visible = true;
+      if (k.r.setCount) k.r.setCount(1);
+      return;
+    }
+    const on = show && k.compile.ready;
+    for (const m of k.meshes) m.visible = on;
+    R.streaksOn = on;
+    if (!on) return;
+    // simulation time (a day's seconds: float precision), so a paused clock is still
+    S.t.value = (st.timeMs % 86400000) / 1000;
+    S.fall.value = st.rain.fallSpeedMs || 7;
+    S.wind.value.copy(st.wind);
+    // the camera's velocity over the last frames (still when it does not move)
+    const cam = app.camera.position, now = performance.now();
+    if (camPrev.set && now > camPrev.at) {
+      const v = cam.clone().sub(camPrev.pos).divideScalar(Math.max((now - camPrev.at) / 1000, 1 / 240));
+      camPrev.vel.lerp(v.lengthSq() < 1e6 ? v : new Vector3(), 0.5);
+      if (cam.distanceToSquared(camPrev.pos) === 0) camPrev.vel.set(0, 0, 0);
+    }
+    camPrev.pos.copy(cam); camPrev.at = now; camPrev.set = true;
+    if (R.pinCamVel) S.camVel.value.copy(R.pinCamVel); else S.camVel.value.copy(camPrev.vel); // (pinCamVel: tests, a moving camera's streaks in a still picture)
+    S.ambient.value = app.look && app.look.current ? app.look.current.ambientLux || 0 : 0;
+    const L = st.lightning;
+    S.flashLux.value = L && L.last ? flashLux(L.last, L.flash, { x: cam.x, y: cam.y + groundM, z: cam.z }) : 0;
+    S.street.value = STREET_LUX * (st.lights ? (st.lights.street || 0) * (st.lights.cityFactor ?? 1) : 0); // STAND-IN (phase 4)
+    const sh = env.precipitation.shelter;
+    if (sh && sh.matrixWorld && sh.halfSize) { S.shelterInv.value.copy(sh.matrixWorld).invert(); S.shelterHalf.value.copy(sh.halfSize); } else S.shelterHalf.value.set(0, 0, 0);
+    const spots = env.precipitation.illuminators || [];
+    S.spots.forEach((u, i) => {
+      const p = spots[i];
+      if (!p) { u.pos.value.w = 0; return; }
+      u.pos.value.set(p.position.x, p.position.y, p.position.z, p.candela);
+      u.dir.value.set(p.direction.x, p.direction.y, p.direction.z, Math.cos(((p.coneDeg || 30) * Math.PI) / 180 / 2));
+      if (p.color) u.color.value.copy(p.color);
+    });
+    if (k.r.setCount) k.r.setCount(k.r.maxCount * densityFor(rate)); else k.r.density.value = densityFor(rate);
+  }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
     const sh = st ? st.precipitation.shafts(env.state.timeMs) : null;
     const any = !!sh && sh.kind !== 'none';
-    if (!any && !rain) return '';
+    const atCamera = env.state && env.state.rain && env.state.rain.rateMmH > 0;
+    if (!any && !atCamera && !rain) return '';
     const R = rainFor();
     const rates = sh ? [sh.rateMmH || 0, sh.aloftMmH || 0, ...sh.cores.map((c) => c.rateMmH)] : [0];
     R.field.update(any ? sh : null, env.state.wind, rainFallSpeedMs(Math.max(...rates, 1)), groundM);
@@ -263,6 +331,7 @@ export function createCloudSystem(app) {
       R.shafts.mesh.visible = true;
     } else R.shafts.update(any && R.ready, app.look && app.look.current ? app.look.current.ambientLux : 0);
     stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn };
+    updateStreaks(R);
     if (!any) return '';
     return `${sh.kind}|${Math.round(sh.rateMmH * 10)}|${Math.round(sh.fadeAglM / 50)}|${sh.cores.map((c) => `${Math.round(c.x / 200)},${Math.round(c.z / 200)},${Math.round(c.rateMmH)}`).join(';')}`;
   }
@@ -278,6 +347,8 @@ export function createCloudSystem(app) {
     get shadow() { return shadow; },
     get shells() { return shells; },
     get states() { return states; },
+    /** phase 7: the rain's renderers and state (field, shafts, streaks), once it has rained */
+    get rain() { return rain; },
     prepare,
 
     /** Frame step 43. */
@@ -425,6 +496,8 @@ export function createCloudSystem(app) {
      * layer's drift across the sky stays under about a fifth of a degree a frame; fading, every frame.
      */
     demand() {
+      // phase 7: falling rain at the camera needs its frames while the clock plays
+      if (rain && rain.streaksOn && app.clock && app.clock.playing) return 'animated';
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
       if (cloudy && !stats.compiled) return 'animated'; // loading, making the maps, compiling: not settled yet
       if (!field || (fade <= 0 && !want)) return 'idle';
