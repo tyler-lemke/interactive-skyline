@@ -4,42 +4,45 @@
       "GLTFLoader.js": 66,
       "about.js": 8408,
       "active.js": 55,
-      "apron.js": 1667,
+      "apron.js": 1666,
       "atlas.js": 207,
-      "billboards.js": 8126,
-      "cabin.js": 21574,
+      "beam.js": 1995,
+      "billboards.js": 8135,
+      "cabin.js": 21693,
       "client.js": 11111,
-      "clouds.js": 2462,
+      "clouds.js": 2465,
       "control.js": 1229,
       "crosssection.js": 1713,
       "earth.js": 229,
-      "env.js": 4995,
+      "env.js": 4998,
       "ephemeris.js": 28085,
       "faces.js": 2986,
       "flow.js": 1602,
       "frame.js": 1150,
       "generateMeshBVH.worker.js": 47185,
-      "headlights.js": 7127,
-      "index.css": 7298,
-      "index.js": 91905,
+      "groundMap.worker.js": 1679,
+      "headlights.js": 7122,
+      "index.css": 7327,
+      "index.js": 109151,
       "lamps.js": 1188,
-      "legacySky.js": 2716,
-      "light.js": 861,
-      "lighting.js": 19775,
-      "lights.js": 7189,
-      "material.js": 164,
+      "legacySky.js": 2715,
+      "light.js": 860,
+      "lighting.js": 20050,
+      "lights.js": 7190,
+      "material.js": 165,
       "medium.js": 916,
       "mesher.js": 878,
       "mesher.worker.js": 4065,
-      "mode.js": 86911,
-      "model.js": 7076,
-      "night.js": 2255,
-      "nodes.js": 1115,
+      "mode.js": 86902,
+      "model.js": 73,
+      "night.js": 2250,
+      "nightlights.js": 982,
+      "nodes.js": 1116,
       "obstruction.js": 2352,
       "orbitUrl.js": 1241,
-      "pack.js": 1191,
-      "parts.js": 1281,
-      "photometry.js": 286,
+      "pack.js": 70,
+      "parts.js": 1326,
+      "photometry.js": 654,
       "pools.worker.js": 2791,
       "preload-helper.js": 831,
       "presets.js": 1391,
@@ -47,37 +50,41 @@
       "renderer.js": 89649,
       "rolldown-runtime.js": 154,
       "routemap.js": 2567,
-      "screens.js": 3406,
-      "session.js": 28968,
-      "shared.js": 430,
-      "sprites.js": 8102,
-      "surfaceLight.js": 1217,
+      "screens.js": 3403,
+      "session.js": 28976,
+      "shared.js": 431,
+      "skyglow.cpu.js": 4572,
+      "skyglow.worker.js": 4479,
+      "skyglowTables.js": 2532,
+      "skyglowTargets.js": 288,
+      "sprites.js": 8107,
+      "surfaceLight.js": 1215,
       "three.core.js": 73476,
-      "three.tsl.js": 63299,
-      "three.webgpu.js": 110658,
+      "three.tsl.js": 63586,
+      "three.webgpu.js": 110670,
       "time.js": 554,
       "timing.js": 264,
-      "traffic.js": 27227,
-      "units.js": 527,
+      "traffic.js": 27237,
+      "units.js": 538,
       "url.js": 755,
-      "valley.js": 5227,
+      "valley.js": 5231,
       "veil.js": 2152,
-      "weather.js": 7237,
-      "wetMirror.js": 380
+      "weather.js": 7243,
+      "wetMirror.js": 379
     },
-    "cssGzip": 7298,
-    "jsGzip": 846027
+    "cssGzip": 7327,
+    "jsGzip": 880664
   },
   "bytes": {
     "lv": {
-      "beforeReady": 29601595,
-      "requests": 175,
-      "total": 31597986
+      "beforeReady": 29624665,
+      "requests": 190,
+      "total": 34387940
     },
     "slc": {
-      "beforeReady": 22286270,
-      "requests": 115,
-      "total": 22339238
+      "beforeReady": 22309340,
+      "requests": 117,
+      "total": 22362308
     }
   },
   "scenes": {
@@ -223,7 +230,7 @@
           "lines": 99517,
           "points": 0,
           "programs": 17,
-          "textures": 31,
+          "textures": 39,
           "triangles": 3837507
         }
       },
@@ -231,13 +238,13 @@
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 304,
-          "geometries": 342,
+          "calls": 305,
+          "geometries": 343,
           "lines": 99517,
           "points": 0,
-          "programs": 21,
-          "textures": 39,
-          "triangles": 3837888
+          "programs": 24,
+          "textures": 52,
+          "triangles": 3840114
         }
       },
       "lv-east-day": {
@@ -249,7 +256,7 @@
           "lines": 139134,
           "points": 0,
           "programs": 17,
-          "textures": 31,
+          "textures": 39,
           "triangles": 3891086
         }
       },
@@ -257,13 +264,13 @@
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 348,
-          "geometries": 342,
+          "calls": 349,
+          "geometries": 343,
           "lines": 139134,
           "points": 0,
-          "programs": 21,
-          "textures": 39,
-          "triangles": 3891467
+          "programs": 24,
+          "textures": 52,
+          "triangles": 3893631
         }
       },
       "lv-strat-day": {
@@ -275,7 +282,7 @@
           "lines": 124656,
           "points": 0,
           "programs": 17,
-          "textures": 31,
+          "textures": 39,
           "triangles": 3869876
         }
       },
@@ -283,13 +290,13 @@
         "animatingInView": true,
         "idleFrozen": 0,
         "info": {
-          "calls": 286,
-          "geometries": 342,
+          "calls": 287,
+          "geometries": 343,
           "lines": 124656,
           "points": 0,
-          "programs": 21,
-          "textures": 39,
-          "triangles": 3870257
+          "programs": 24,
+          "textures": 52,
+          "triangles": 3870773
         }
       },
       "slc-aerial-day": {
@@ -301,7 +308,7 @@
           "lines": 47428,
           "points": 0,
           "programs": 15,
-          "textures": 31,
+          "textures": 39,
           "triangles": 3336287
         }
       },
@@ -309,13 +316,13 @@
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 151,
-          "geometries": 155,
+          "calls": 152,
+          "geometries": 156,
           "lines": 47428,
           "points": 0,
-          "programs": 18,
-          "textures": 39,
-          "triangles": 3336296
+          "programs": 21,
+          "textures": 52,
+          "triangles": 3341622
         }
       },
       "slc-ensign-day": {
@@ -327,7 +334,7 @@
           "lines": 51227,
           "points": 0,
           "programs": 15,
-          "textures": 31,
+          "textures": 39,
           "triangles": 3341669
         }
       },
@@ -335,13 +342,13 @@
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 155,
-          "geometries": 155,
+          "calls": 156,
+          "geometries": 156,
           "lines": 51227,
           "points": 0,
-          "programs": 18,
-          "textures": 39,
-          "triangles": 3341678
+          "programs": 21,
+          "textures": 52,
+          "triangles": 3347518
         }
       }
     }

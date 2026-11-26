@@ -1,0 +1,96 @@
+{
+ "source": "stand-in",
+ "standInNote": "STAND-IN, not a measurement: built by scripts/lib/nightlights_standin.py from the street-lamp inventories (lamp-cells.bin) and building footprints and heights (buildings.json), because the VNP46A4 tiles need a NASA Earthdata token this project does not have. `uv run scripts/build_nightlights.py <city> --raw <dir>` with the real tiles replaces it with no other change. Every constant fitted on it (calibrate_skyglow.py: k, the multiple-scattering factor, the LED correction) must be fitted again on the real grid.",
+ "standIn": {
+  "streetLm": 2222502369.5,
+  "restLm": 4946860112.758065,
+  "totalLm": 7169362482.258065,
+  "streetShare": 0.31,
+  "coreLmPerM2": 60.0,
+  "coreLm": 398565072.70077175,
+  "sensorSigmaM": 315.0,
+  "kStandIn": 371.0,
+  "G": 0.15,
+  "fStreet": 0.02,
+  "luminaireEfficiency": 0.85,
+  "smoothM": 1000.0,
+  "floorAreaM2": 6642751.211679529,
+  "buildingsCounted": 18844
+ },
+ "product": "stand-in for VNP46A4",
+ "collection": null,
+ "years": [],
+ "tiles": [],
+ "files": [],
+ "units": "nW cm-2 sr-1",
+ "band": "VIIRS Day/Night Band, 0.5-0.9 um (modelled)",
+ "overpassLocal": "01:30",
+ "frame": "local metres of public/data/slc/terrain.json (x east, y north); row 0 = south, column 0 = west; world z = -y",
+ "projection": "+proj=tmerc +lat_0=40.7704 +lon_0=-111.8919 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m",
+ "encoding": {
+  "radiance": "uint16 little-endian, R = (v / 256)^2",
+  "offNadirRatio": "uint8, ratio = v / 64, clipped to 0..4; 1.0 where R < 0.5"
+ },
+ "grids": {
+  "metro": {
+   "file": "nightlights-metro.bin",
+   "x0": -60000,
+   "y0": -80000,
+   "z0": 80000,
+   "step": 500,
+   "nx": 220,
+   "ny": 300,
+   "planes": [
+    {
+     "name": "radiance",
+     "type": "uint16",
+     "offset": 0,
+     "decode": "R = (v / 256)^2"
+    },
+    {
+     "name": "offNadirRatio",
+     "type": "uint8",
+     "offset": 132000,
+     "decode": "ratio = v / 64"
+    }
+   ],
+   "maxRadiance": 734.0332745986394,
+   "sumRadiance": 486556.0384129434
+  },
+  "region": {
+   "file": "../../../data/derived/slc/nightlights-region.bin",
+   "x0": -420000,
+   "y0": -420000,
+   "z0": 420000,
+   "step": 1000,
+   "nx": 840,
+   "ny": 840,
+   "planes": [
+    {
+     "name": "radiance",
+     "type": "uint16",
+     "offset": 0,
+     "decode": "R = (v / 256)^2"
+    },
+    {
+     "name": "offNadirRatio",
+     "type": "uint8",
+     "offset": 1411200,
+     "decode": "ratio = v / 64"
+    }
+   ],
+   "maxRadiance": 660.4061433640195,
+   "sumRadiance": 121639.00960323584,
+   "served": false,
+   "servedNote": "the stand-in's region grid holds only the metro's light; kept in data/derived/, not served, until a reader needs it (the real product's run serves it from public/)"
+  }
+ },
+ "calibration": {
+  "k": null,
+  "kNote": "nW cm-2 sr-1 per cd/m2 toward the zenith; fitted by calibrate_skyglow.py (T4.7)",
+  "G": 0.15,
+  "F": "per cell, 0.05 to 0.20 from offNadirRatio, for everything but street lamps (plan 01, 7.8)"
+ },
+ "credit": "Stand-in built from the street-light inventories (see lamp-cells.json) and OpenStreetMap buildings; not NASA Black Marble",
+ "built": "2026-11-26"
+}

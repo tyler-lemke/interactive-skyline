@@ -168,6 +168,8 @@ function skyBody(atm, S, dir, { moonMap }) {
 
   // the interim city glow (phase 4 replaces it): brighter toward the horizon, warm
   L.addAssign(cityGlowNode(S, viewZenithCos));
+  // phase 4: the artificial light's entry point (sky glow, the Milky Way; atm.setArtificialLight)
+  if (atm.artificial && atm.artificial.sky) L.addAssign(atm.artificial.sky({ dir, trueDir, T, viewZenithCos }));
 
   // planets: point sources, a Gaussian about a pixel wide that delivers their flux (section 11.5's pointSource)
   {

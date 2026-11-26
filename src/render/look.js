@@ -119,7 +119,11 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   // ...written by the environment itself each time it builds a state (src/env/environment.js setSkyProvider), so an
   // update between frames (Drive's seeks and weather changes make them) never shows its own table to a draw that
   // follows (the review of phase 3: Drive's lamps and wet road read these in their beforeRender)
-  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })));
+  // phase 4: with the state's own medium (main.js feeds the atmosphere at step 41, after the state is built at 40, so a
+  // weather change lit the first state after it with the old air: the same moment's light differed by 1.4 % with the
+  // frames drawn, and Drive's street lamps switched on it, the rain-on-glass check)
+  const ownMedium = (s) => { if (atm.setMedium) atm.setMedium(env.mode === 'clock' ? s.medium || null : null); };
+  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => { ownMedium(s); writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })); });
   current.sh = new Array(27).fill(0);
   current.keyRgb = [1, 1, 1];
 
@@ -143,6 +147,11 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       atm.keyLight.terrain.value = keyLit && L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
+      // phase 4: the city's light on itself and its emission from the night-lights grid and the light registry,
+      // recomputed when the lights change (an edit, the slider, the hour); the lights-out factor is in them
+      const city = app.nightSky ? app.nightSky.cityTerms() : null;
+      if (city) { current.cityLux = city.cityLux; current.emissionLux = city.emissionLux; }
+      else { const cf = s.lights.cityFactor ?? 1; current.cityLux *= cf; current.emissionLux *= cf; }
       // the eye's adaptation to the light's colour (decision 36)
       current.whiteBalance = adaptColour ? adaptation(L) : [1, 1, 1];
       if (pipeline && pipeline.setWhiteBalance) pipeline.setWhiteBalance(current.whiteBalance);
@@ -204,12 +213,16 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
       sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
     }
-    // Fly (plan 03) may give the city's ambient light its own lux (look.setPriorTerms: the lamps' light at the aircraft)
-    const cityLux = current.priorTerms && Number.isFinite(current.priorTerms.cityLightLux) ? current.priorTerms.cityLightLux : current.cityLux;
-    cityLight.intensity = (cityLux * k * env.nodes.cityFactor.value) / lumOf(cityLight.color);
+    // Fly (plan 03) may give the city's ambient light its own lux (look.setPriorTerms: the lamps' light at the aircraft);
+    // phase 4: otherwise current.cityLux carries the lights-out factor already in the physical look (the ground's
+    // emission is its own node, src/sky/nightlightsGpu.js, so the classic street glow is off there)
+    const flyLux = current.priorTerms && Number.isFinite(current.priorTerms.cityLightLux) ? current.priorTerms.cityLightLux : null;
+    const cityLux = flyLux ?? current.cityLux;
+    const factor = flyLux !== null || !physicalSky ? env.nodes.cityFactor.value : 1;
+    cityLight.intensity = (cityLux * k * factor) / lumOf(cityLight.color);
     terrain.forEach((t, i) => {
       const m = t.mesh.material;
-      m.emissiveIntensity = (streetCdM2(c.street[i] || 0) * (c.imagery ? 1 : 0.3) * k * env.nodes.cityFactor.value) / lumOf(m.emissive);
+      m.emissiveIntensity = physicalSky && app.nightSky ? 0 : (streetCdM2(c.street[i] || 0) * (c.imagery ? 1 : 0.3) * k * env.nodes.cityFactor.value) / lumOf(m.emissive);
     });
   }
   pipeline.around.push(applyLight);

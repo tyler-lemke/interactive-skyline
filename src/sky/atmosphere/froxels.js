@@ -99,7 +99,10 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
-    return vec4(res.L, T);
+    // phase 4: the artificial light the haze gathers up to this slice (atm.setArtificialLight), added per texel when
+    // the volume is built, not per pixel (the per-pixel lookup cost a fifth of a light scene's frame on WebGL2)
+    const L = atm.artificial && atm.artificial.haze ? res.L.add(atm.artificial.haze({ view: dir, dist: dKm.mul(1000) })) : res.L;
+    return vec4(L, T);
   })();
   return new QuadMesh(material);
   };

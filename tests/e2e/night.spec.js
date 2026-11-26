@@ -1,0 +1,355 @@
+// Phase 4, the honest night (plan 01, T4.1 to T4.10), in the running app on the new renderer (WebGL2 backend). Numbers
+// come from window.__skyline.night (src/sky/nightSky.js) and from probe() (scene-referred light at a pixel). No picture
+// is compared with a golden. On SwiftShader each frame takes seconds, so the viewport is small and frames are few.
+import { test, expect } from '@playwright/test';
+import { boot, frames } from '../helpers/app.js';
+
+test.describe.configure({ timeout: 600_000 });
+test.use({ viewport: { width: 640, height: 400 } });
+
+const REFERENCE_NIGHT = Date.UTC(2026, 2, 19, 5, 0);
+
+/** The pinned night at a view, with the night's lights, glow and stars in. */
+async function night(page, view) {
+  await page.evaluate(async (view) => {
+    const s = window.__skyline;
+    s.attractions.freeze(47);
+    s.setSetting('night', true);
+    if (view) s.setView(view);
+    s.invalidate();
+    await new Promise((d) => setTimeout(d, 200));
+    while (s.flying()) await new Promise((d) => setTimeout(d, 100));
+    await s.night.ready();
+  }, view);
+  await frames(page, 2);
+}
+
+/** Put the camera at `pos` looking along `dir` (world), the controls and limits off, and wait for the night. */
+async function pose(page, pos, dir) {
+  await page.evaluate(async ({ pos, dir }) => {
+    const s = window.__skyline, c = s.camera;
+    s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
+    c.position.set(...pos);
+    c.up.set(dir[1] > 0.99 ? 0 : 0, dir[1] > 0.99 ? 0 : 1, dir[1] > 0.99 ? -1 : 0);
+    c.lookAt(pos[0] + dir[0], pos[1] + dir[1], pos[2] + dir[2]);
+    c.updateMatrixWorld(true);
+    s.invalidate();
+    await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+    await s.night.ready();
+  }, { pos, dir });
+  await frames(page, 2);
+}
+
+test.describe('the stars and the readout (T4.2, T4.8)', () => {
+  test('Las Vegas: a handful of stars on the Strip, thousands with the lights out, back to real on reload', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await night(page, 'strat');
+    // the visibility model under the Strip's measured sky: the stand-in grid puts the zenith a mile east of the Strip
+    // 0.33 mag brighter than measured there (data/skyglow_report-lv.json, strip-east-1mi: model 16.42, measured 16.75),
+    // so the count is taken with the city's glow 10^(-0.4 x 0.33) = 0.738 as bright (phase 4's second pass); the raw
+    // count is annotated beside it (17 against 24 on the reference M4). With the real grid both should agree.
+    const raw = await page.evaluate(() => window.__skyline.night.readout());
+    const strip = await page.evaluate(() => window.__skyline.night.readout({ artificialScale: 0.738 }));
+    test.info().annotations.push({ type: 'strip', description: JSON.stringify({ measuredSky: strip, raw }) });
+    expect(strip.limitingMag).toBeGreaterThanOrEqual(2.0);
+    expect(strip.limitingMag).toBeLessThanOrEqual(3.5);
+    expect(strip.stars).toBeGreaterThanOrEqual(20);
+    expect(strip.stars).toBeLessThanOrEqual(150);
+    expect(strip.milkyWay).toBe(false);
+
+    // the slider, by real input, in #sky; dragging it rebuilds nothing and compiles nothing
+    await page.locator('#sky-toggle').click();
+    const before = await page.evaluate(() => { const n = window.__skyline.night; return { ...n.skyglow.stats, programs: window.__skyline.renderer.info.programs ? window.__skyline.renderer.info.programs.length : null }; });
+    const t0 = Date.now();
+    const mags = [];
+    for (const v of [75, 50, 25, 10, 0]) {
+      await page.locator('#sky-lights').fill(String(v));
+      await frames(page, 2);
+      mags.push(await page.evaluate(() => window.__skyline.night.readout().magArcsec2));
+    }
+    await expect(page.locator('#sky-lights-out')).toHaveText('0 %');
+    const dark = await page.evaluate(async () => { const n = window.__skyline.night; await n.ready(); return n.readout(); });
+    const elapsed = Date.now() - t0;
+    test.info().annotations.push({ type: 'lights-out', description: JSON.stringify({ mags, dark, elapsed }) });
+    for (let i = 1; i < mags.length; i++) expect(mags[i]).toBeGreaterThan(mags[i - 1]); // darker step by step
+    expect(dark.magArcsec2).toBeGreaterThanOrEqual(21.6);
+    expect(dark.magArcsec2).toBeLessThanOrEqual(22.0);
+    expect(dark.limitingMag).toBeGreaterThanOrEqual(6.0);
+    expect(dark.limitingMag).toBeLessThanOrEqual(6.8);
+    expect(dark.stars).toBeGreaterThan(2000);
+    expect(elapsed).toBeLessThan(5000 + 2000 * mags.length); // five steps, each with its frames, within the five seconds a person drags
+    const after = await page.evaluate(() => { const n = window.__skyline.night; return { ...n.skyglow.stats, programs: window.__skyline.renderer.info.programs ? window.__skyline.renderer.info.programs.length : null }; });
+    expect(after.volumeBuilds).toBe(before.volumeBuilds);
+    expect(after.tables).toBe(before.tables);
+    if (before.programs !== null) expect(after.programs).toBe(before.programs);
+    await expect(page.locator('#sky-readout')).toContainText('mag/arcsec');
+    // double-click goes back to Real; a reload is always honest
+    await page.locator('#sky-lights').dblclick();
+    await expect(page.locator('#sky-lights-out')).toHaveText('Real');
+    await page.locator('#sky-lights').fill('30');
+    await page.reload();
+    await page.waitForFunction(() => window.__skyline && window.__skyline.attractions);
+    expect(await page.evaluate(() => window.__skyline.env.state.lights.cityFactor)).toBe(1);
+    await expect(page.locator('#sky-lights')).toHaveValue('100');
+  });
+
+  test('Salt Lake City has its own night: lights, glow and stars from its own data', async ({ page }) => {
+    await boot(page, 'slc', 'backend=webgl&nobench=1');
+    await night(page, 'ensign');
+    const r = await page.evaluate(() => ({ readout: window.__skyline.night.readout(), source: window.__skyline.night.nightlights.source, emitters: window.__skyline.night.registry.all().length }));
+    test.info().annotations.push({ type: 'slc', description: JSON.stringify(r) });
+    expect(r.source).toBeTruthy();
+    expect(r.emitters).toBeGreaterThan(10);
+    expect(r.readout.artificialCdM2).toBeGreaterThan(0);
+    expect(r.readout.stars).toBeGreaterThan(5);
+  });
+});
+
+test.describe('sky glow (T4.6)', () => {
+  test('the dome over the GPU equals the CPU twin at five places, and hiding every tower changes it as the CPU predicts', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await night(page, 'aerial');
+    const rows = [];
+    for (const pos of [[0, 30, 0], [1600, 30, 0], [8000, 30, 6000], [-15000, 30, -12000], [25000, 30, 20000]]) {
+      await pose(page, pos, [0, 1, 0]);
+      const r = await page.evaluate(async () => {
+        const s = window.__skyline, n = s.night;
+        // five points about the centre, the median: a star's sprite may sit on one of them
+        const pts = [[0, 0], [0.06, 0.04], [-0.05, 0.06], [0.04, -0.06], [-0.06, -0.04]];
+        const med = (a) => a.map((v) => v.luminanceCdM2).sort((x, y) => x - y)[2];
+        const on = med(await s.pipeline.probeMany(pts));
+        s.env.setCityFactor(0); s.invalidate();
+        await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        const off = med(await s.pipeline.probeMany(pts));
+        s.env.setCityFactor(1); s.invalidate();
+        await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        const cpu = n.skyglow.zenith().cdM2;
+        return { gpu: on - off, cpu, on, off };
+      });
+      rows.push({ pos, ...r, ratio: r.gpu / r.cpu });
+    }
+    test.info().annotations.push({ type: 'gpu-cpu', description: JSON.stringify(rows) });
+    for (const r of rows) expect(Math.abs(r.ratio - 1), JSON.stringify(r)).toBeLessThan(0.1);
+
+    // hide every tall building: the glow overhead falls by what the CPU model says their light was
+    await pose(page, [0, 30, 0], [0, 1, 0]);
+    const pred = await page.evaluate(() => { const n = window.__skyline.night; const ids = window.__skyline.tall.map((t) => t.data.id); return { before: n.skyglow.zenith().cdM2, share: n.glowShareOf(ids) }; });
+    await page.locator('#toggle-all').evaluate((b) => b.click());
+    const afterHide = await page.evaluate(async () => { const n = window.__skyline.night; await n.ready(); return n.skyglow.zenith().cdM2; });
+    const drop = (pred.before - afterHide) / pred.before;
+    test.info().annotations.push({ type: 'hide-all', description: JSON.stringify({ pred, afterHide, drop }) });
+    expect(drop).toBeGreaterThan(0);
+    expect(Math.abs(drop - pred.share) / pred.share).toBeLessThan(0.1);
+  });
+
+  test('the dome stands over the city: brightest toward it from 30 km, a pool of lit haze from 10,668 m', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await night(page, 'aerial');
+    // from 30 km west, the sky 5 degrees up toward the city against away from it
+    await pose(page, [-30000, 50, 0], [1, 0.09, 0]);
+    const toward = await page.evaluate(async () => (await window.__skyline.probe(0, 0)).luminanceCdM2);
+    await pose(page, [-30000, 50, 0], [-1, 0.09, 0]);
+    const away = await page.evaluate(async () => (await window.__skyline.probe(0, 0)).luminanceCdM2);
+    // from 10,668 m above the city, looking down: the haze over the city carries its light
+    await pose(page, [0, 10668, 2000], [0, -0.99, -0.14]);
+    const pool = await page.evaluate(async () => { const n = window.__skyline.night; return n.skyglow.luminance(window.__skyline.camera.position, [0, -0.99, -0.14]); });
+    test.info().annotations.push({ type: 'dome', description: JSON.stringify({ toward, away, pool }) });
+    expect(toward).toBeGreaterThan(3 * away);
+    expect(pool.cdM2).toBeGreaterThan(0);
+  });
+});
+
+test.describe('the ground and the registry (T4.4, T4.5)', () => {
+  test('from the aerial view the ground over a cell emits what the grid says, within 20 %', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await night(page, 'aerial');
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, n = s.night;
+      // points of the frame and the ground they show: the ray meets the ground (here, at the Strip, within a few
+      // metres of y = 0) and no tall or low building stands in front of it (those have bounds trees; the terrain's
+      // full-resolution meshes do not, and a ray test against them took minutes)
+      const pts = [], hits = [];
+      const ray = new s.three.Raycaster();
+      const blockers = [...s.tall.map((t) => t.mesh)];
+      s.scene.traverse((o) => { if (o.isMesh && o.geometry && o.geometry.boundsTree && !blockers.includes(o)) blockers.push(o); });
+      for (let y = -0.95; y <= 0.4; y += 0.035) for (let x = -0.95; x <= 0.95; x += 0.035) {
+        ray.setFromCamera({ x, y }, s.camera);
+        const d = ray.ray.direction, o = ray.ray.origin;
+        if (d.y > -0.05) continue;
+        const t = -o.y / d.y;
+        const p = o.clone().addScaledVector(d, t);
+        const b = ray.intersectObjects(blockers, false)[0];
+        if (b && b.distance < t - 5) continue;
+        pts.push([x, y]); hits.push(p);
+      }
+      const w = n.skyglow.weights.slice(); // (the weights while the lights are on)
+      const on = await s.pipeline.probeMany(pts);
+      // the ground's own emission alone: its uniform off, everything else (the haze's glow in front of it) as it was
+      n.ground.on.value = 0; s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      const off = await s.pipeline.probeMany(pts);
+      n.ground.on.value = 1;
+      // group by the grid's 500 m cell; compare the cell's mean emission with upwardLuminance at its centre
+      const cells = new Map();
+      hits.forEach((p, i) => {
+        const key = `${Math.floor(p.x / 500)},${Math.floor(-p.z / 500)}`;
+        const c = cells.get(key) || { n: 0, sum: 0, x: (Math.floor(p.x / 500) + 0.5) * 500, z: -(Math.floor(-p.z / 500) + 0.5) * 500 };
+        c.n++; c.sum += on[i].luminanceCdM2 - off[i].luminanceCdM2;
+        cells.set(key, c);
+      });
+      return [...cells.values()].filter((c) => c.n >= 6).map((c) => {
+        const em = n.city.emission, g = n.city.metro;
+        const i = Math.floor((c.x - g.x0) / g.step), j = Math.floor((-c.z - g.y0) / g.step), k = j * g.nx + i;
+        const expect = em.street.a[k] * w[0] + em.rest.a[k] * w[1];
+        return { ...c, probed: c.sum / c.n, expect, ratio: (c.sum / c.n) / expect };
+      }).filter((c) => c.expect > 0.05);
+    });
+    test.info().annotations.push({ type: 'cells', description: JSON.stringify(r) });
+    expect(r.length).toBeGreaterThan(0);
+    const ratios = r.map((c) => c.ratio).sort((a, b) => a - b);
+    const median = ratios[Math.floor(ratios.length / 2)];
+    expect(Math.abs(median - 1)).toBeLessThan(0.2);
+  });
+
+  test('the registry: base plus emitters reproduces the grid, every building is an emitter, a moved one carries its light', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await night(page, 'aerial');
+    const r = await page.evaluate(() => {
+      const s = window.__skyline, n = s.night, reg = n.registry, c = n.city;
+      const share = reg.satelliteShare(c.metro, c.k);
+      let base = 0, sh = 0, rad = 0;
+      const { base: b } = reg.baseRadiance(c.metro.radiance, share);
+      for (let i = 0; i < b.length; i++) { base += b[i]; sh += share[i]; rad += c.metro.radiance[i]; }
+      const tall = s.tall.length, emitters = reg.all().filter((e) => e.buildingId && e.distribution === 'facade').length;
+      const t0 = reg.totals().lumens;
+      const id = s.tall[0].data.id;
+      const lm = reg.totals().byBuilding.get(id);
+      return { conservation: (base + sh) / rad, capped: c.baseCapped, tall, emitters, t0, id, lm };
+    });
+    test.info().annotations.push({ type: 'registry', description: JSON.stringify(r) });
+    expect(Math.abs(r.conservation - 1)).toBeLessThan(0.01);
+    expect(r.emitters).toBe(r.tall);
+    // hide one, then move it: the totals and the emitter's position follow
+    const moved = await page.evaluate(async (id) => {
+      const s = window.__skyline, n = s.night, e = s.tall.find((t) => t.data.id === id);
+      s.place(e, 300, 0);
+      await n.ready();
+      const em = n.registry.current().find((x) => x.buildingId === id);
+      const home = n.registry.all().find((x) => x.buildingId === id);
+      return { dx: em.position[0] - home.position[0] };
+    }, r.id);
+    expect(moved.dx).toBeCloseTo(300, 0);
+  });
+});
+
+test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
+  test('the Milky Way: lost on the Strip, plain with the lights out, Sagittarius in the south in July', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    // 14 July 2026, near new Moon, 23:00 PDT: the galactic centre low in the south
+    await page.evaluate(async () => { const s = window.__skyline; s.attractions.freeze(47); s.env.freeze({ time: Date.UTC(2026, 6, 15, 6, 0) }); s.invalidate(); await s.night.ready(); });
+    const gc = await page.evaluate(() => {
+      const s = window.__skyline, m = s.env.ephemeris.eqjToScene(s.env.state.timeMs);
+      const ra = (266.405 * Math.PI) / 180, dec = (-28.936 * Math.PI) / 180;
+      const v = new s.three.Vector3(Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)).applyMatrix3(m);
+      return v.toArray();
+    });
+    const azDeg = ((Math.atan2(gc[0], -gc[2]) * 180) / Math.PI + 360) % 360, altDeg = (Math.asin(gc[1]) * 180) / Math.PI;
+    expect(Math.abs(azDeg - 180)).toBeLessThan(30);
+    expect(altDeg).toBeGreaterThan(10);
+    // the faint sky's share of the sky toward the galactic centre: the same direction with its texture on and off
+    // (src/sky/milkyWay.js), on the Strip and with the lights out
+    const contrast = async () => page.evaluate(async (gc) => {
+      const s = window.__skyline, c = s.camera, U = s.night.milky.uniforms;
+      await s.night.milky.load('4k');
+      s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
+      c.position.set(0, 30, 0); c.up.set(0, 1, 0);
+      c.lookAt(gc[0] * 1000, 30 + gc[1] * 1000, gc[2] * 1000); c.updateMatrixWorld(true);
+      const read = async () => { s.invalidate(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await s.night.ready(); const r = await s.pipeline.probeMany([[0, 0], [0.04, 0.03], [-0.04, -0.03], [0.03, -0.04], [-0.03, 0.04]]); return r.map((x) => x.luminanceCdM2).sort((a, b) => a - b)[2]; };
+      const on = await read();
+      const keep = [U.scale.value, U.loaded.value];
+      U.scale.value = 0; U.loaded.value = 0;
+      const off = await read();
+      [U.scale.value, U.loaded.value] = keep;
+      return { on, off, contrast: (on - off) / off, mw: s.night.milky.loaded };
+    }, gc);
+    const strip = await contrast();
+    await page.evaluate(async () => { window.__skyline.env.setCityFactor(0); await window.__skyline.night.ready(); });
+    const dark = await contrast();
+    test.info().annotations.push({ type: 'milky-way', description: JSON.stringify({ azDeg, altDeg, strip, dark }) });
+    expect(Math.abs(strip.contrast)).toBeLessThan(0.02);
+    expect(dark.mw).toBeTruthy();
+    expect(dark.contrast).toBeGreaterThan(0.2);
+  });
+
+  test('the Luxor beam: seen from the Strat deck, gone with Luxor hidden, on the apex when Luxor is dragged', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
+    await night(page, 'strat');
+    const probe = () => page.evaluate(async () => {
+      const s = window.__skyline, b = s.night.beam;
+      const apex = b.uniforms.apex.value.clone();
+      const p = apex.clone().add(new s.three.Vector3(0, 1200, 0)).project(s.camera);
+      // on the beam and 30 pixels beside it
+      const dx = 30 / (s.renderer.domElement.clientWidth / 2);
+      const r = await s.pipeline.probeMany([[p.x, p.y], [p.x + dx, p.y]]);
+      return { on: r[0].luminanceCdM2, off: r[1].luminanceCdM2, apex: apex.toArray(), visible: b.mesh.visible };
+    });
+    const lit = await probe();
+    expect(lit.visible).toBe(true);
+    expect(lit.on).toBeGreaterThan(1.5 * lit.off);
+    // hidden with Luxor
+    const id = 'w27858544';
+    await page.evaluate(async (id) => { const s = window.__skyline; s.select(id); await new Promise((r) => setTimeout(r, 100)); }, id);
+    await page.locator('#card [data-act="hide"]').click();
+    await frames(page, 3);
+    const hidden = await page.evaluate(() => window.__skyline.night.beam.mesh.visible);
+    expect(hidden).toBe(false);
+    // T4.8: the toast states the sky glow's change with one significant figure and "about", or a fixed phrase
+    const toast = await page.locator('#toast span').textContent();
+    expect(toast).toMatch(/^Hidden: Luxor.*\. Sky glow overhead( about [−+]\d+ %|: less than 1 %|: no measurable change)$/);
+    await page.evaluate(() => window.__skyline.night.beam && document.querySelector('#toast button') && document.querySelector('#toast button').click());
+    await frames(page, 3);
+    // dragged 400 m east: the beam stands on the apex where the pyramid now is
+    const moved = await page.evaluate(async (id) => {
+      const s = window.__skyline, e = s.tall.find((t) => t.data.id === id);
+      if (!e.mesh.visible) return null;
+      s.place(e, 400, 0); s.invalidate();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return s.night.beam.uniforms.apex.value.toArray();
+    }, id);
+    test.info().annotations.push({ type: 'beam', description: JSON.stringify({ lit, hidden, moved }) });
+    expect(moved).not.toBeNull();
+    expect(moved[0] - lit.apex[0]).toBeCloseTo(400, 0);
+  });
+});
+
+test.describe('the twinkle switch (T4.10, the second pass)', () => {
+  test('in #sky, saved with the settings, and off with its switch disabled when the device asks for reduced motion', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await page.locator('#sky-toggle').click();
+    const box = page.locator('#sky-twinkle');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    expect(await page.evaluate(() => window.__skyline.settings.twinkle)).toBe(false);
+    await box.check();
+    expect(await page.evaluate(() => window.__skyline.settings.twinkle)).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(box).toBeDisabled();
+    await expect(box).not.toBeChecked();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(box).toBeEnabled();
+    await expect(box).toBeChecked();
+  });
+});
+
+test.describe('an idle night (T4.10, decision 41)', () => {
+  test('with the clock paused and the camera still, a night with stars, glow and the beam draws no frame', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
+    await night(page, 'strat');
+    await page.evaluate(() => window.__skyline.loop.settle());
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, f0 = s.loop.frames, t0 = s.night.stars.uniforms.time.value;
+      await new Promise((d) => setTimeout(d, 3000));
+      return { frames: s.loop.frames - f0, twinkleClockMoved: s.night.stars.uniforms.time.value !== t0, tier: s.loop.tier };
+    });
+    expect(r).toEqual({ frames: 0, twinkleClockMoved: false, tier: 'idle' });
+  });
+});

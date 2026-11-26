@@ -1,0 +1,18 @@
+{
+ "note": "Plan 01, section 8.3; task T4.7. Measured zenith brightness (mag/arcsec2) on clear, moonless nights around Las Vegas. Coordinates are APPROXIMATE (WGS84, decimal degrees) from public place names, not yet the papers' own site coordinates, which T4.7 asks for and which were not available offline here: each is marked `coordinates: approximate`. Distances in section 8.3 were computed from approximate coordinates too.",
+ "natural": {"cdM2": 0.000174, "source": "Falchi et al. 2016: the natural zenith they assume (22.0 mag/arcsec2); the Park Service's own reference is 171 ucd/m2"},
+ "sites": [
+  {"id": "strip-east-1mi", "name": "A mile east of the Strip", "lat": 36.1147, "lon": -115.1550, "mag": [16.61, 16.67, 16.96], "date": "2011-03-26", "method": "sky-quality meter (Globe at Night)", "source": "Globe at Night", "coordinates": "approximate (1.6 km east of Las Vegas Boulevard at Flamingo Road)"},
+  {"id": "valley-ring", "name": "Las Vegas valley outside the core", "ring": {"radiusKm": 12, "azimuths": 8}, "mag": [17.5], "statistic": "median of 79 clear-sky readings, 5 to 20 km out", "method": "sky-quality meter (Globe at Night)", "source": "Globe at Night", "coordinates": "a ring of eight points 12 km from the origin stands in for the readings' unknown places"},
+  {"id": "mt-charleston-us95", "name": "Mt. Charleston Road at US-95", "lat": 36.3940, "lon": -115.3580, "mag": [19.4], "zenithRatio": 10.35, "method": "all-sky camera (Park Service)", "source": "Duriscoe et al. 2018", "coordinates": "approximate"},
+  {"id": "tule-springs", "name": "Tule Springs", "lat": 36.3200, "lon": -115.2700, "mag": [20.7], "zenithRatio": 2.22, "method": "all-sky camera (Park Service)", "source": "Duriscoe et al. 2018", "coordinates": "approximate"},
+  {"id": "government-wash", "name": "Government Wash, Lake Mead", "lat": 36.1330, "lon": -114.8290, "mag": [20.12, 20.1], "zenithRatio": 4.96, "method": "all-sky camera (Park Service)", "source": "Park Service 2004-05; Duriscoe et al. 2018", "coordinates": "approximate"},
+  {"id": "temple-bar", "name": "Temple Bar, Lake Mead", "lat": 36.0300, "lon": -114.3300, "mag": [21.76, 21.8], "zenithRatio": 0.22, "method": "all-sky camera (Park Service)", "source": "Park Service 2004-05; Duriscoe et al. 2018", "coordinates": "approximate"},
+  {"id": "sunrise-rock", "name": "Sunrise Rock, Mojave National Preserve", "lat": 35.2700, "lon": -115.6400, "mag": [21.53], "method": "all-sky camera (Park Service)", "source": "Park Service 2004-05", "coordinates": "approximate"},
+  {"id": "furnace-creek", "name": "Furnace Creek, Death Valley", "lat": 36.4570, "lon": -116.8660, "mag": [22.12], "method": "all-sky camera (Park Service)", "source": "Park Service 2004-05", "coordinates": "approximate"},
+  {"id": "great-basin", "name": "Great Basin National Park", "lat": 39.0050, "lon": -114.2200, "mag": [21.90], "method": "all-sky camera (Park Service)", "source": "Park Service", "coordinates": "approximate"}
+ ],
+ "fallOff": {"note": "The Park Service's published Garstang-model run for Las Vegas: artificial zenith luminance (mcd/m2) at distances from the city centre", "km": [5, 10, 20, 40], "mcdM2": [38.8, 9.62, 2.25, 0.40], "tolerance": 1.6},
+ "total": {"lumens": 1.5e10, "perPerson": 7680, "people": 1950000, "source": "Duriscoe, Luginbuhl and Elvidge 2014", "tolerance": 1.5},
+ "dome": {"site": "furnace-creek", "reachDeg": 30, "accept": [20, 40], "source": "the Park Service's all-sky image from Death Valley"}
+}

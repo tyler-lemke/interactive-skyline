@@ -34,8 +34,17 @@ export const PHOTOMETRY = {
   glowCdM2PerUnit: 30,
   ledCdM2: 1200,
   ledNightDim: 0.03,
-  streetCdM2: 2.2, // at the legacy near-grid street glow of 0.26
+  streetCdM2: 2.2, // at the legacy near-grid street glow of 0.26 (the classic renderer and the parity specs; phase 4's
+  // ground emits from the night-lights grid, src/sky/nightlightsGpu.js)
   streetLegacyNear: 0.26,
+  /**
+   * Phase 4: the prior's city terms from the data (src/sky/nightSky.js cityTerms) replace the interim cityLux and
+   * cityEmissionLux above: at each city's own reference night (22:00, every light on, nothing hidden) they are these
+   * values, the phase 2-3 interim ones the night's exposure was tuned with; from there they follow the night-lights
+   * grid's emission (street lamps and the rest, each at its switch-on and the hour's curve) and the light registry
+   * (the tall buildings' facades at the windows' switch-on), times the lights-out factor. See plan 01, phase 4.
+   */
+  cityPrior: { lux: 1, emissionLux: 1 },
 };
 
 const DEG = Math.PI / 180;

@@ -177,8 +177,26 @@ export function createMirrors({ renderer, scene, session, car, carGroup, faces, 
     c.geometry.setDrawRange(0, index.length);
     rebuilt.count++; rebuilt.lastMs = ms; rebuilt.maxMs = Math.max(rebuilt.maxMs, ms); rebuilt.totalMs += ms; rebuilt.indices = index.length;
   };
-  function swapGround(on, x, y) {
-    if (on && Number.isFinite(x)) {
+  function swapGround(on, x, y, complete = false) {
+    if (on && Number.isFinite(x) && complete) {
+      // plan 01 phase 4 (the rain-on-glass check): a paused frame shows the fine patch for exactly where the car is,
+      // finished in this frame. Built in budgeted steps across frames, the patch a seek left half-done (or centred on a
+      // place within FINE_STEP_M) made the mirrors' ground, and the lamp pools it shows, depend on how many frames the
+      // pose had been drawn: the same moment differed after a seek away and back.
+      const t0 = performance.now();
+      for (const c of coarse) {
+        if (c.mesh.geometry.index !== c.full) { c.full = c.mesh.geometry.index; c.cells = null; c.at = null; }
+        if (c.at && c.at[0] === x && c.at[1] === y && !(job && job.c === c)) continue;
+        if (job && job.c === c) job = null;
+        c.cells ||= gridCells(c.full.array, c.nx, c.ny);
+        const it = coarseGridSteps(c.full.array, c.nx, c.ny, c.stride, fineOf(c, x, y), c.cells);
+        let r;
+        do r = it.next(); while (!r.done);
+        c.at = [x, y];
+        done(c, r.value, measure(t0));
+      }
+      rebuilt.pending = job ? 1 : 0;
+    } else if (on && Number.isFinite(x)) {
       const t0 = performance.now(), end = t0 + GROUND_BUDGET_MS;
       for (const c of coarse) {
         if (c.mesh.geometry.index === c.full) continue;
@@ -280,7 +298,7 @@ export function createMirrors({ renderer, scene, session, car, carGroup, faces, 
     // bring the scene's matrices up to date once; the passes skip the scene graph's update, and so does the scene pass
     // that follows on this frame (heldMatrices: the cabin puts the flag back after the frame is drawn)
     scene.updateMatrixWorld();
-    swapGround(true, _body.elements[12], -_body.elements[14]);
+    swapGround(true, _body.elements[12], -_body.elements[14], !frame.playing); // paused: the patch finished for this pose
     if (heldMatrices === null) heldMatrices = scene.matrixWorldAutoUpdate;
     scene.matrixWorldAutoUpdate = false;
     const info = renderer.info.render;
