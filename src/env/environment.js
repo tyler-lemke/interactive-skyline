@@ -161,11 +161,11 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
   }
 
   /** The weather a state at timeMs holds (phase 6 asks for other times too: the clouds' advection integrates the wind). */
-  function weatherAt(timeMs, pinned = mode === 'pinned') {
+  function weatherAt(timeMs, pinned = mode === 'pinned', opts = undefined) {
     let weather = frozen.weather && typeof frozen.weather === 'object' ? frozen.weather : null;
     if (!weather && !pinned) {
       // a preset id from freeze(), else the provider's sample; ask for the provider if it has not loaded yet
-      if (wx.provider) weather = typeof frozen.weather === 'string' ? wx.provider.preset(frozen.weather, timeMs) : wx.provider.sample(timeMs);
+      if (wx.provider) weather = typeof frozen.weather === 'string' ? wx.provider.preset(frozen.weather, timeMs) : wx.provider.sample(timeMs, opts);
       else if (wx.request) wx.request();
     }
     return weather || clearWeather(timeMs);
@@ -300,7 +300,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
         visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
     },
     /** Phase 6: the weather at any instant, as a state built then would hold it (src/weather/clouds/ integrates its wind). */
-    weatherAt: (t) => weatherAt(t),
+    weatherAt: (t, opts) => weatherAt(t, undefined, opts), // opts { load: false }: what is loaded, no fetch (phase 7)
     /** Phase 6: the cloud field's answer for env.at() ((pos) => { cloudDensity, inCloud, visibilityM }), or null. */
     setCloudQuery(fn) { cloudQuery = fn || null; },
     lightAt() {

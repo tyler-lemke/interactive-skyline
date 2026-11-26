@@ -164,8 +164,8 @@ export function createWeatherService({ cityId, city, fetch: doFetch = (...a) => 
   }
 
   /** The data at time t (live or archive), fused and interpolated between hours, before overrides; null if none yet. */
-  function dataAt(t) {
-    need(t);
+  function dataAt(t, load = true) {
+    if (load) need(t);
     const h0 = Math.floor(t / H) * H;
     const a = hourly(h0), b = hourly(h0 + H);
     if (!a) return b;
@@ -187,13 +187,14 @@ export function createWeatherService({ cityId, city, fetch: doFetch = (...a) => 
 
   const service = {
     /** The sample at clock time t: the source's, overrides applied. Never null: the clear preset until data arrives. */
-    sample(t) {
-      lastUse = { t, at: now() };
+    sample(t, { load = true } = {}) {
+      // load: false (phase 7's wet-surface history looking back two days): what is loaded, nothing fetched for it
+      if (load) lastUse = { t, at: now() };
       let base;
       if (source.kind === 'preset') base = presetSample(source.id, t, groundM);
       else {
         const dt = dataTime(t);
-        const d = dataAt(dt);
+        const d = dataAt(dt, load);
         base = d ? { ...d, t } : presetSample('clear', t, groundM);
       }
       return applyOverrides(base, overrides, { groundM });

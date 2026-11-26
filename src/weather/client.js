@@ -15,7 +15,7 @@ export function startWeather(app) {
   const { city, cityId, env } = app;
   const service = createWeatherService({ cityId, city });
   env.setWeather({
-    sample: (t) => service.sample(t),
+    sample: (t, o) => service.sample(t, o),
     preset: (id, t) => presetSample(id, t, service.groundM),
     medium: (s) => atmosphereMedium(s, { elevationM: city.base }), // the scene's ground, where the atmosphere starts
   });
@@ -31,7 +31,9 @@ export function startWeather(app) {
   const sunAltAt = (t) => { const x = t / SUN_GRID_MS, k = Math.floor(x); return sunAtGrid(k) + (sunAtGrid(k + 1) - sunAtGrid(k)) * (x - k); };
   // phase 7: rain, wet surfaces and lightning over the same weather and the clouds' storm cells (src/weather/storms.js)
   const storms = createStorms({
-    weatherAt: (t) => env.weatherAt(t), sunAltAt, groundM: city.base, zone: city.tz,
+    // the history looks back up to two days: what is loaded, no fetch for it (a month's archive asked for at the clock's
+    // own time was a request the weather specs do not expect); what loads later drops the caches ('weather')
+    weatherAt: (t) => env.weatherAt(t, { load: false }), sunAltAt, groundM: city.base, zone: city.tz,
     seed: () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED,
   });
   env.on('weather', () => storms.reset());
