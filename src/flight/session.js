@@ -448,6 +448,7 @@ export async function createFlightSession({ app, fe, terrain, meta, data, onFram
       await Promise.all([world.whenSettled(), airframe.ready, cabin.ready, rigLoad]);
       if (active) place();
       await world.whenSettled();
+      if (app.env && app.env.cloudsSettled) await app.env.cloudsSettled(); // plan 01 phase 6: the weather's clouds are in, not fading
       // the first time, the new materials (the wide ground, the aircraft) are compiled before the frame is waited for
       // (at most 8 s: it is only a head start, and under load it has been seen not to settle)
       if (!compiled && app.renderer.compileAsync) {
