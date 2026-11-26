@@ -203,11 +203,19 @@ export function createClouds({ fe, scene, haze = null }) {
   return {
     group,
     /** Place everything round the camera for this frame (after the camera is placed, before the render). */
-    update(camera) {
+    update(camera, { plan01 = false } = {}) {
       camera.getWorldPosition(_eye);
       const alt = altitudeOf(_eye, city);
       const sky = fe.sky();
       const here = cloudAt(sky.layers, alt, { belowBaseM: sky.belowBaseM });
+      // plan 01 phase 6: plan 01's clouds draw the weather: no deck and no veil of the flight's own (what the eye is in
+      // is still the flight's record)
+      if (plan01) {
+        for (const s of shells) s.mesh.visible = false;
+        for (const d of decks) d.mesh.visible = false;
+        last = { veil: [], decks: [], visibilityM: here.visibilityM, inCloud: here.inCloud, source: sky.source, altitudeM: alt, replaced: true };
+        return last;
+      }
       // the veil
       const sigma = here.visibilityM < VEIL_FROM_M ? KOSCHMIEDER / here.visibilityM : 0;
       const list = veilShells(sigma);

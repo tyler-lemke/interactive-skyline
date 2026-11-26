@@ -19,7 +19,7 @@ import { createCloudNodes, layerState, fillLayerState, mapTexture } from './node
 import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
 import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
-import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
+import { cityLightNode, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
 export const FADE_MS = 1500;
@@ -57,6 +57,8 @@ async function detailTexture(seed) {
 export function createCloudSystem(app) {
   const { env, renderer, scene, pipeline, city, cityId } = app;
   const atm = app.atmosphere;
+  // phase 4's sky glow (src/sky/skyglow.js): the city's light at a point, for the night cloud
+  const skyglow = app.nightSky ? app.nightSky.skyglow : null;
   const groundM = city.base;
   const groundR = EFFECTIVE_RADIUS + groundM;
   const centre = new Vector3(0, -groundR, 0);
@@ -116,7 +118,7 @@ export function createCloudSystem(app) {
   function rendererFor(kind) {
     if (kind === 'volumetric' && !detailNode) kind = 'slabs';
     if (!renderers[kind]) {
-      const o = { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) };
+      const o = { shadow, city: (Q) => cityLightNode(skyglow, Q, groundR) };
       renderers[kind] = kind === 'shells' ? createShells(cn, atm, o) : createSlabs(cn, atm, { ...o, detail: kind === 'volumetric' ? detailNode : null });
       for (const m of renderers[kind].meshes) scene.add(m);
     }
@@ -127,7 +129,7 @@ export function createCloudSystem(app) {
   let cubeShells = null;
   function build(level) {
     shadow = createCloudShadowMap(cn, { level, lookup: app.cloudShadow });
-    cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
+    cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(skyglow, Q, groundR) });
     atm.cubeExtra.objects = cubeShells.meshes;
     shells = rendererFor(kindFor(level));
     if (shells.kind !== 'shells') cirrus = rendererFor('shells');
@@ -277,7 +279,6 @@ export function createCloudSystem(app) {
         const c = field.cells[i];
         U.cells[i].value.set(c ? c.x : 0, c ? c.z : 0, c ? c.radiusM : 1, c ? c.strength : 0);
       }
-      U.cityLux.value = cityBaseLux(cityId, s.lights.street || 0, s.lights.cityFactor ?? 1);
     },
 
     /** Before each draw, for the camera that draws. */
@@ -376,6 +377,7 @@ export function createCloudSystem(app) {
      * layer's drift across the sky stays under about a fifth of a degree a frame; fading, every frame.
      */
     demand() {
+      if (shadow && shadow.pending) return 'animated'; // the cloud shadow's draw was skipped: drawn on the next frame
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
       if (cloudy && !stats.compiled) return 'animated'; // loading, making the maps, compiling: not settled yet
       if (!field || (fade <= 0 && !want)) return 'idle';
@@ -396,10 +398,12 @@ export function createCloudSystem(app) {
     /** Nothing loading, compiling or fading. */
     settled() {
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
+      if (shadow && shadow.pending) return false; // and the cloud shadow has really been drawn
       return cloudy ? stats.compiled && fade >= 1 : fade <= 0;
     },
-    /** CPU: the city's light from below at world (x, z), lux (stand-in, cityLight.js). */
-    cityLux: (x, z) => cityLuxCpu(U.cityLux.value, x, z),
+    /** CPU: the city's light on a cloud base at world (x, z) and y metres above the ground, lux (phase 4's sky glow,
+     * cityLight.js). */
+    cityLux: (x, z, y = 1500) => cityLuxCpu(skyglow, x, y, z),
   };
   return system;
 }

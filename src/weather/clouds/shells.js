@@ -20,6 +20,13 @@ import {
 import { exposure } from '../../render/materials/shared.js';
 import { horizonDistance } from '../../core/earth.js';
 
+/**
+ * The draw order of the clouds seen from outside (shells and slabs, at 95 % of the far plane): first of the transparent
+ * objects, as the farthest. Drawn at 10 to 13 they painted over everything transparent nearer and drawn before them
+ * that does not write depth: the city's light sprites and their halos, Drive's lamps and the rain on its glass.
+ */
+export const CLOUD_ORDER = -40;
+
 /** A polar grid: rings at s = (k / rings)^2 of the cap's radius, `segments` around. Attribute polar = (s, azimuth). */
 export function polarGrid(rings = 48, segments = 96) {
   const pos = [], polar = [], index = [];
@@ -192,7 +199,7 @@ export function createShells(cn, atm, { shadow, city }) {
     m.name = `cloud shell ${i}`;
     m.frustumCulled = false;
     m.matrixAutoUpdate = false;
-    m.renderOrder = 10 + (3 - i); // higher layers first, so lower (nearer from below) blend over them
+    m.renderOrder = CLOUD_ORDER + (3 - i); // higher layers first, so lower (nearer from below) blend over them
     m.visible = false;
     m.userData.cloudLayer = null;
     m.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(m.position); m.updateMatrix(); m.updateMatrixWorld(true); };
@@ -213,7 +220,7 @@ export function createShells(cn, atm, { shadow, city }) {
         m.userData.cloudLayer = s;
         m.visible = !!(s && s.on);
         // from above, the higher layers are nearer: draw the lower ones first
-        if (s) m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
+        if (s) m.renderOrder = camAltM > s.mid ? CLOUD_ORDER + i : CLOUD_ORDER + (3 - i);
       });
     },
     dispose() { geometry.dispose(); material.dispose(); fogMesh.geometry.dispose(); fogMaterial.dispose(); },
