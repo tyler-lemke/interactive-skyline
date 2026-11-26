@@ -27,16 +27,17 @@
 //               air-density correction in the fit). Clipped at 0 below D 0.12 mm, where it turns negative.
 //   drop size   the median volume diameter D0 = 0.89 R^0.21 mm of the Marshall-Palmer distribution (Marshall and
 //               Palmer 1948; Lambda = 4.1 R^-0.21 mm^-1, D0 = 3.67 / Lambda). RECALLED, not re-read at its source.
-//   virga       the survival depth below the base, VIRGA_DEPTH_M (R / 5)^0.3 (10 / depression)^1.5: a model with a tuned
-//               scale, not a published fit; it gives about a kilometre for 5 mm/h through air 10 degrees from
-//               saturation, and a few hundred metres in Las Vegas' July air (depression 25 to 35 degrees).
+//   virga       the survival depth below the base, VIRGA_DEPTH_M (R / 5)^0.3 (10 / depression)^0.75: a model with a tuned
+//               scale, not a published fit: 2.5 km for 5 mm/h through air 10 degrees from saturation, about 800 m for
+//               2 mm/h in Las Vegas' July air (depression 33 degrees), the streamers of a high-based desert storm (the
+//               first tuning, a depth of 1 km and an exponent of 1.5, left 130 m there: invisible).
 
 /** sigma = A R^B km^-1 (see above). */
 export const RAIN_EXTINCTION = Object.freeze({ a: 0.11, b: 0.88 });
 /** Atlas et al. 1973 (see above). */
 export const FALL_SPEED = Object.freeze({ a: 9.65, b: 10.3, c: 0.6 });
 /** The model's survival depth (m) for 5 mm/h through air 10 degrees from saturation. */
-export const VIRGA_DEPTH_M = 1000;
+export const VIRGA_DEPTH_M = 2500;
 /** The rate (mm/h) a virga shaft carries aloft when the sample gives none (virga reports no rate at the ground). */
 export const VIRGA_ALOFT_MMH = 2;
 /** The station's own core (convective rain reported at the ground): radius in metres. */
@@ -82,7 +83,7 @@ export function rainFallSpeedMs(R) {
  */
 export function virgaSurvivalM(R, depressionC) {
   const r = Math.max(R, 0.1), d = Math.max(depressionC, 0.5);
-  return VIRGA_DEPTH_M * (r / 5) ** 0.3 * (10 / d) ** 1.5;
+  return VIRGA_DEPTH_M * (r / 5) ** 0.3 * (10 / d) ** 0.75;
 }
 
 /**

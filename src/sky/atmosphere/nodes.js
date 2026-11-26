@@ -116,7 +116,7 @@ export function atmosphereNodes(U) {
  * it), `shadow` (fn(sampleIndexT: node, positionKm: node) -> float node, the light's visibility at a sample, e.g. the
  * far terrain shadow; key light only), `msScale` (float node: the multiple-scattering term's scale; phase 6's clouds). Returns { L, T, f } nodes (vec3).
  */
-export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null }) {
+export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null, medium = null }) {
   const r0 = pos.length();
   const mu0 = dot(pos, dir).div(r0);
   const hitsGround = A.intersectsGround(r0, mu0);
@@ -126,7 +126,8 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
   const N = float(samples);
   const phases = lights.map((l) => {
     const nu = dot(dir, l.dir);
-    return iso ? { pr: float(1 / (4 * Math.PI)), pm: float(1 / (4 * Math.PI)) } : { pr: A.rayleighPhase(nu), pm: A.miePhase(nu) };
+    const hg = (g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g * g).sub(nu.mul(2 * g)), 1e-4), 1.5)); // phase 7
+    return iso ? { pr: float(1 / (4 * Math.PI)), pm: float(1 / (4 * Math.PI)), pRain: float(1 / (4 * Math.PI)) } : { pr: A.rayleighPhase(nu), pm: A.miePhase(nu), pRain: medium ? hg(0.85) : null };
   });
   Loop({ start: int(0), end: int(samples) }, ({ i }) => {
     const a = float(i).div(N), b = float(i).add(1).div(N);
@@ -139,13 +140,17 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
     const r = P.length();
     const up = P.div(r);
     const { ray, mie } = A.scatteringAt(r);
-    const ext = A.extinctionAt(r);
-    const scat = ray.add(mie);
+    // phase 7: rain (medium(t, P) -> km^-1, grey, conservative): its extinction joins the air's, its scattering the
+    // haze's, forward-peaked (Henyey-Greenstein g 0.85: large drops diffract most of their light forward)
+    const rain = medium ? medium(t, P) : null;
+    const ext = rain ? A.extinctionAt(r).add(vec3(rain)) : A.extinctionAt(r);
+    const scat = rain ? ray.add(mie).add(vec3(rain)) : ray.add(mie);
     let S = vec3(0);
     lights.forEach((l, k) => {
       const muS = dot(up, l.dir);
       const tl = texture(transmittance, A.transmittanceUv(r, muS)).level(0).rgb.mul(A.sunVisibility(r, muS));
       let direct = tl.mul(ray.mul(phases[k].pr).add(mie.mul(phases[k].pm)));
+      if (rain) direct = direct.add(tl.mul(rain).mul(phases[k].pRain)); // phase 7
       if (shadow && k === 0) direct = direct.mul(shadow(t, P));
       let term = direct;
       if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE).mul(msScale || 1)); // phase 6: msScale, the clouds' dimming of the sky's light

@@ -38,7 +38,7 @@ describe('the published fits', () => {
 
 describe('virga', () => {
   it('the drier the air below the base, the higher the shaft ends; humid air lets it reach the ground', () => {
-    expect(virgaSurvivalM(5, 10)).toBeCloseTo(1000, 6);
+    expect(virgaSurvivalM(5, 10)).toBeCloseTo(2500, 6);
     const humid = { tempC: 22, dewPointC: 19 }, dry = { tempC: 35, dewPointC: 2 };
     expect(virgaFadeAglM(humid, 1500, 5)).toBe(0);
     const fade = virgaFadeAglM(dry, 3200, 2);

@@ -36,6 +36,7 @@ export const FROXEL_SAMPLES = 12;
  */
 export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   let cloudShadow = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
+  let rainMedium = null; // phase 7: the rain's extinction (km^-1) at a world position (setRainMedium), with the clouds
   const { U, A, luts } = atm;
   let n = Math.min(n0, N_MAX);
   const target = lutTarget(N_MAX * N_MAX, N_MAX);
@@ -93,10 +94,15 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       const terrain = terrainShadow ? terrainShadow(world) : float(1);
       return cloudShadow ? terrain.mul(cloudShadow(world)) : terrain;
     } : null;
+    // phase 7: the rain below cloud base (src/weather/rain/field.js), at each sample, back in world metres
+    const medium = rainMedium ? (t, P) => {
+      const r = length(P);
+      return rainMedium(P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre));
+    } : null;
     const res = integrateNode(A, U, {
       pos: U2.camKm, dir,
       lights: [{ dir: U2.sunDir, weight: U2.sunWeight }, { dir: U2.moonDir, weight: U2.moonWeight }],
-      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs,
+      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs, medium,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
     return vec4(res.L, T);
@@ -143,6 +149,14 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     setCloudShadow(fn) {
       if (fn === cloudShadow) return;
       cloudShadow = fn;
+      quad.material.dispose();
+      quad = makePass(n);
+      last.key = '';
+    },
+    /** phase 7: the rain in the march (a node function of a world position, km^-1); rebuilds the pass, redraws next. */
+    setRainMedium(fn) {
+      if (fn === rainMedium) return;
+      rainMedium = fn;
       quad.material.dispose();
       quad = makePass(n);
       last.key = '';

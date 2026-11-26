@@ -19,6 +19,9 @@ import { createCloudNodes, layerState, fillLayerState, mapTexture } from './node
 import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
 import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
+import { createRainField } from '../rain/field.js'; // phase 7
+import { createRainShafts } from '../rain/shafts.js'; // phase 7
+import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
 import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
@@ -204,6 +207,13 @@ export function createCloudSystem(app) {
   pipeline.around.push((on) => {
     if (on) return;
     unhookCompile();
+    // phase 7: the rain's sky pass, compiled in the background the first time it rains (as the inside program)
+    if (rain && rain.compile.priming) {
+      rain.compile.priming = false;
+      rain.compile.restore();
+      rain.shafts.mesh.visible = false;
+      Promise.all(rain.compile.promises).then(() => { rain.ready = true; app.invalidate(); });
+    }
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
@@ -218,6 +228,44 @@ export function createCloudSystem(app) {
     }
   });
   const insideCompile = { done: false, promises: null, priming: false, restore: null, camInside: false };
+
+  // phase 7: rain below the bases (src/weather/rain/): the field the haze march and the sky pass read, made the first
+  // time the storms' state has any rain, so a dry sky, cloudy or not, makes and compiles none of it
+  let rain = null, rainKey = '';
+  const rainFor = () => {
+    if (!rain) {
+      // virga hangs from the lowest layer (layer set 0: the field's layers are sorted by base)
+      const field = createRainField({ coverageAt: (xz) => cn.coverage(cn.U.layerSets[0], xz, 2) });
+      const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null });
+      scene.add(shafts.mesh);
+      rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null } };
+    }
+    return rain;
+  };
+  /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
+  function updateRain() {
+    const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
+    const sh = st ? st.precipitation.shafts(env.state.timeMs) : null;
+    const any = !!sh && sh.kind !== 'none';
+    if (!any && !rain) return '';
+    const R = rainFor();
+    const rates = sh ? [sh.rateMmH || 0, sh.aloftMmH || 0, ...sh.cores.map((c) => c.rateMmH)] : [0];
+    R.field.update(any ? sh : null, env.state.wind, rainFallSpeedMs(Math.max(...rates, 1)), groundM);
+    if (any && !R.hazeOn) { atm.froxels.setRainMedium(R.field.sigmaKm); R.hazeOn = true; }
+    // (only once the clouds' own compile is done: its hook on the pipelines would otherwise be the "original" this one
+    // restores, after it had finished)
+    if (any && !R.ready && !R.compile.promises && stats.compiled && !(compile && compile.hooked)) {
+      const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
+      pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
+      R.compile.promises = promises;
+      R.compile.restore = () => { pipelines.updateForRender = original; };
+      R.compile.priming = true;
+      R.shafts.mesh.visible = true;
+    } else R.shafts.update(any && R.ready, app.look && app.look.current ? app.look.current.ambientLux : 0);
+    stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn };
+    if (!any) return '';
+    return `${sh.kind}|${Math.round(sh.rateMmH * 10)}|${Math.round(sh.fadeAglM / 50)}|${sh.cores.map((c) => `${Math.round(c.x / 200)},${Math.round(c.z / 200)},${Math.round(c.rateMmH)}`).join(';')}`;
+  }
 
   /** The weather's clouds as a key (layers, seed). */
   const keyOf = (w) => `${seed}|${(w.clouds || []).map((c) => `${c.genus}:${c.baseM.toFixed(0)}:${c.topM.toFixed(0)}:${c.cover.toFixed(3)}`).join(',')}`;
@@ -336,7 +384,7 @@ export function createCloudSystem(app) {
         cubeShells.setFog(0, [0, 0, 0]);
         const d = layers[0] ? layers[0].displacement : [0, 0];
         atm.cubeExtra.key = `${summaryKey}|${fade.toFixed(2)}|${Math.round(d[0] / 200)},${Math.round(d[1] / 200)}|${L ? L.key.lux.toPrecision(2) : ''}`;
-        atm.cloudKey = `${stats.shadowDraws}|${fade.toFixed(2)}`; // the haze volume follows the shadow map
+        atm.cloudKey = `${stats.shadowDraws}|${fade.toFixed(2)}|${rainKey}`; // the haze volume follows the shadow map (and the rain)
       }
       if (shells.setFog) {
         // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
@@ -344,6 +392,7 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
+      rainKey = updateRain(); // phase 7
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
       if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {
