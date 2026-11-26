@@ -71,7 +71,11 @@ test.describe('T3.8: section 8.2 in the app', () => {
       const X = -3000, Z = 0, terrain = await sh.terrainAt(X, Z);
       const { Mesh, PlaneGeometry, MeshLambertNodeMaterial: Mat } = s.webgpu;
       const d = s.env.state.key.dir.clone();
-      const g = s.cameraLimits.groundAt(X, Z) + 150;
+      // the panels in the penumbra: the far terrain shadow lights what stands above the ground by its own height (the
+      // Fly merge, 25 November), so they go where the shadow at their height is nearest a half, in the first 300 m
+      const ground = s.cameraLimits.groundAt(X, Z);
+      let g = ground + 150, best = Infinity;
+      for (let dy = 5; dy <= 300; dy += 5) { const v = await sh.terrainAt(X, Z, ground + dy); if (Math.abs(v - 0.5) < best) { best = Math.abs(v - 0.5); g = ground + dy; } }
       // two white panels side by side facing the key light: one receives the cascades' shadow (as buildings and the
       // terrain grids do), one does not (as Drive's road, the wide terrain and the apron do)
       const side = new s.three.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(60);
@@ -84,7 +88,7 @@ test.describe('T3.8: section 8.2 in the app', () => {
         return m;
       });
       const sAt = [];
-      for (const m of panels) sAt.push(await sh.terrainAt(m.position.x, m.position.z));
+      for (const m of panels) sAt.push(await sh.terrainAt(m.position.x, m.position.z, m.position.y));
       // from the Sun's side, above the panels: along the Sun's 3 degrees the valley rising west would hide them (a
       // Lambert panel's luminance does not depend on where it is seen from). Placed again before every read: an await
       // lets the app's frames run, and they put the camera back on its view
@@ -109,7 +113,7 @@ test.describe('T3.8: section 8.2 in the app', () => {
       panels.forEach((m) => s.scene.remove(m));
       const out = {};
       ['receives', 'not'].forEach((k, i) => { out[k] = { s: sAt[i], with: withT[i], without: withoutT[i], ratio: withT[i] / withoutT[i] }; });
-      return { terrain, ...out, alt: s.env.state.sun.altDeg, street: s.env.state.lights.street };
+      return { terrain, aboveGroundM: g - ground, ...out, alt: s.env.state.sun.altDeg, street: s.env.state.lights.street };
     });
     test.info().annotations.push({ type: 'key-light term in a penumbra', description: JSON.stringify(r) });
     // once: the ratio is s (within 0.05); twice it would be s squared (0.25 for s = 0.5)

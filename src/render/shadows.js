@@ -36,7 +36,7 @@ import {
   requiredRegion, fitCascade, fitHolds, lightRect, fitContains, boxCorners, planRedraws, angleDeg, LIGHT_SAME_DEG,
   LIGHT_STEP_DEG, PENUMBRA_TAN, terrainStepDeg, SNAP_TEXELS,
 } from './shadowMath.js';
-import { terrainSlots, TERRAIN_SLOTS, terrainShadowNode, terrainShadowStrength, slotUv, EMPTY_SHADOW, EMPTY_HEIGHTS } from './terrainShadowNode.js';
+import { terrainSlots, TERRAIN_SLOTS, SLOT_TEXELS, terrainShadowNode, terrainShadowStrength, slotUv, EMPTY_HEIGHTS } from './terrainShadowNode.js';
 import { setShadowTarget } from './shadowCompat.js';
 import { PROFILES } from './quality.js';
 import { curveDrop } from '../core/earth.js';
@@ -478,27 +478,50 @@ export function createShadows(app) {
       const g = tMax.div(t0).pow(float(1).div(marchSteps.sub(1))).toVar();
       const dist = t0.toVar();
       const worst = float(1e9).toVar();
+      // how far above this texel's surface the light begins and is full: the lift each step needs, less and plus its
+      // penumbra, at its worst (a point raised by a height raises its whole ray by it)
+      const liftFrom = float(-1e4).toVar(), liftFull = float(-1e4).toVar();
       // the count is a uniform, so no shader compiler unrolls the loop (SwiftShader took 20 s to compile 64 unrolled
       // steps of three texture reads, and lost the WebGL context doing it)
       Loop({ start: int(0), end: marchStepsInt, type: 'int', condition: '<' }, () => {
         const hx = x.add(marchDir.x.mul(dist)), hy = y.add(marchDir.y.mul(dist));
-        const margin = h0.add(dist.mul(slope)).sub(heightAt(hx, hy)).div(dist.mul(PENUMBRA_TAN));
+        const lift = heightAt(hx, hy).sub(h0.add(dist.mul(slope))), pen = dist.mul(PENUMBRA_TAN);
+        const margin = lift.negate().div(pen);
         worst.assign(min(worst, margin));
+        liftFrom.assign(max(liftFrom, lift.sub(pen)));
+        liftFull.assign(max(liftFull, lift.add(pen)));
         dist.mulAssign(g);
       });
       const s = worst.add(1).mul(0.5).clamp(0, 1);
       const vis = s.mul(s).mul(float(3).sub(s.mul(2))).mul(marchDir.w);
-      return vec4(vis, vis, vis, 1);
+      // r: the surface's visibility; g, b: the heights (scene metres) where the light begins and is full above it, which
+      // terrainShadowNode uses for what stands above the surface (a tower's top, a summit's panel, the haze); with the
+      // light below the horizon nothing above is lit either
+      const up = marchDir.w.greaterThan(0.5);
+      const from = up.select(h0.add(liftFrom).clamp(-2e4, 6e4), float(6e4)), full = up.select(h0.add(liftFull).clamp(-2e4, 6e4), float(6e4));
+      return vec4(vis, from, full, 1);
     })();
     return m;
   }
 
-  /** Put the registered fields in the shader's slots, coarsest first. */
+  // Each slot's march result is shown from a render target the slot owns for the app's life (SLOT_TEXELS a side), its
+  // texture put in the slot's node once, here, before the city's materials are built: three rebinds a built material's
+  // textures only when the material needs a full refresh, and a swap of the node's texture is not one. A field's
+  // finished march is copied into the slot that holds it. With a target per field (the join of 25 November) a field
+  // registered later (Drive's corridor) still swapped the slot's texture, and the materials built before it never saw
+  // its shadow (part 2 of the Fly merge, 25 November; tests/e2e/shadows.spec.js, "a material built before a height
+  // field is registered").
+  const white = new Color(1, 1, 1);
+  const slotDisplays = terrainSlots.map(() => new RenderTarget(SLOT_TEXELS, SLOT_TEXELS, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false }));
+  slotDisplays.forEach((d, k) => { fillDisplay(d, null); terrainSlots[k].shadow.value = d.texture; });
+  let slotLayout = '';
+
+  /** Put the registered fields in the shader's slots, coarsest first, and show each one's march in its slot. */
   function assignSlots() {
     const order = [...fields].sort((a, b) => b.hf.step - a.hf.step).slice(0, TERRAIN_SLOTS);
     terrainSlots.forEach((slot, k) => {
       const f = order[k];
-      if (!f) { slot.xf.value.set(0, -1, 0, -1); slot.xfH.value.set(0, -1, 0, -1); slot.heights.value = EMPTY_HEIGHTS; slot.shadow.value = EMPTY_SHADOW; slot.offset.value = 0; return; }
+      if (!f) { slot.xf.value.set(0, -1, 0, -1); slot.xfH.value.set(0, -1, 0, -1); slot.heights.value = EMPTY_HEIGHTS; slot.offset.value = 0; fillDisplay(slotDisplays[k], null); return; }
       const { hf } = f;
       const ax = 1 / (hf.step * hf.nx), ay = 1 / (hf.step * hf.ny);
       slot.xfH.value.set(ax, -hf.x0 * ax + 0.5 / hf.nx, ay, -hf.y0 * ay + 0.5 / hf.ny);
@@ -506,14 +529,18 @@ export function createShadows(app) {
       slot.xf.value.set(bx, -f.x0 * bx + 0.5 / f.nxo, by, -f.y0 * by + 0.5 / f.nyo);
       slot.heights.value = f.heights;
       slot.offset.value = f.offset;
-      // the field's display target, fixed for its life (white until its first march is done): three rebinds a built
-      // material's textures only when the material needs a full refresh, and a swap of the node's texture is not one, so
-      // the city's materials (built at load) kept sampling the empty texture while later ones saw the march (the joined
-      // phase 3, 25 November: no mountain shadow on the ground and the buildings)
-      slot.shadow.value = f.display.texture;
+      fillDisplay(slotDisplays[k], f.done ? f.copies[f.front] : null); // white until its first march is done
     });
     marchTop.value = Math.max(0, ...fields.map((f) => f.maxH)) + 10;
+    // the marches read every slot's heights (a finer field's ground shades a coarser one's): when the fields in the
+    // slots change, each march's material is built again, for the same reason as above
+    const layout = order.map((f) => f.id).join(',');
+    if (layout !== slotLayout) {
+      slotLayout = layout;
+      for (const f of fields) { if (f.material) f.material.dispose(); f.material = marchMaterial(f); }
+    }
   }
+  let fieldIds = 0;
 
   shadows.registerHeightField = (hf) => {
     if (software && hf.step < TERRAIN.softwareMinStepM) return NOOP; // the coarse field covers it (see TERRAIN)
@@ -526,11 +553,9 @@ export function createShadows(app) {
     Object.assign(heights, { minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, generateMipmaps: false, needsUpdate: true });
     const nxo = Math.ceil(hf.nx / downsample), nyo = Math.ceil(hf.ny / downsample);
     const stepo = (hf.step * (hf.nx - 1)) / Math.max(1, nxo - 1);
-    const rt = () => new RenderTarget(nxo, nyo, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
-    const f = { hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], display: rt(), front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false };
-    f.material = marchMaterial(f);
-    // a finished march is copied into `display`, which the shader's slot holds: one quad per buffer, each with its own
-    // fixed texture (a swapped texture would be the same problem again)
+    const rt = () => new RenderTarget(nxo, nyo, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
+    const f = { id: ++fieldIds, hf, heights, offset: lo, maxH: hi, out: [rt(), rt()], front: 0, nxo, nyo, stepo, x0: hf.x0, y0: hf.y0, done: false, material: null };
+    // a finished march is copied into its slot's target: one quad per buffer, each with its own fixed texture
     f.copies = f.out.map((o) => {
       const m = new MeshBasicNodeMaterial();
       m.vertexNode = vec4(positionGeometry.xy, 0, 1);
@@ -539,7 +564,8 @@ export function createShadows(app) {
       q.frustumCulled = false;
       return q;
     });
-    fillDisplay(f, null);
+    // a march under way leaves this field out (and would mark it done): it starts again with every field
+    if (terrain.job) { terrain.job.cancelled = true; terrain.job = null; clearTimeout(terrain.timer); }
     fields.push(f);
     assignSlots();
     terrain.dir = null; // recompute everything with the new field
@@ -548,7 +574,7 @@ export function createShadows(app) {
       if (i < 0) return;
       fields.splice(i, 1);
       if (terrain.job) terrain.job.cancelled = true, terrain.job = null;
-      f.out.forEach((r) => r.dispose()); f.display.dispose(); heights.dispose(); f.material.dispose();
+      f.out.forEach((r) => r.dispose()); heights.dispose(); f.material.dispose();
       f.copies.forEach((q) => { q.geometry.dispose(); q.material.dispose(); });
       assignSlots();
       terrain.dir = null;
@@ -556,11 +582,10 @@ export function createShadows(app) {
     };
   };
 
-  /** Fill a field's display target: with a finished buffer (its copy quad), or with white (no shadow) when `quad` is null. */
-  const white = new Color(1, 1, 1);
-  function fillDisplay(f, quad) {
+  /** Fill a slot's target: with a finished buffer (its copy quad), or with white (no shadow) when `quad` is null. */
+  function fillDisplay(display, quad) {
     const target = renderer.getRenderTarget(), autoClear = renderer.autoClear, clear = renderer.getClearColor(new Color()), alpha = renderer.getClearAlpha();
-    renderer.setRenderTarget(f.display);
+    renderer.setRenderTarget(display);
     if (quad) { renderer.autoClear = false; renderer.render(quad, terrainCam); }
     else { renderer.setClearColor(white, 1); renderer.clear(); renderer.setClearColor(clear, alpha); }
     renderer.autoClear = autoClear;
@@ -592,11 +617,11 @@ export function createShadows(app) {
       const rows = Math.max(1, Math.floor(budget / (f.nxo * steps * Math.max(1, fields.length))));
       for (let r = 0; r < f.nyo; r += rows) work.push([f, r, Math.min(f.nyo, r + rows)]);
     }
-    const job = { dir: [...dir], alt: altDeg, work, t0: performance.now(), cancelled: false };
+    const job = { dir: [...dir], alt: altDeg, work, t0: performance.now(), cancelled: false, fields: [...fields] };
     terrain.job = job;
     const finish = () => {
-      for (const f of fields) { f.front = 1 - f.front; f.done = true; fillDisplay(f, f.copies[f.front]); }
-      assignSlots();
+      for (const f of job.fields) if (fields.includes(f)) { f.front = 1 - f.front; f.done = true; }
+      assignSlots(); // copies each field's new front into its slot
       terrain.dir = job.dir; terrain.alt = job.alt; terrain.job = null;
       stats.terrainPasses++;
       stats.terrainMs.push(performance.now() - job.t0);
@@ -726,8 +751,9 @@ export function createShadows(app) {
       terrainShadowStrength.value = terrainV;
       loop.invalidate();
     },
-    /** The far terrain shadow (0..1) at world (x, z), read through env.nodes.terrainShadow's own node. */
-    async terrainAt(x, z) {
+    /** The far terrain shadow (0..1) at world (x, z) on the ground, or at height y (scene metres), read through
+     * env.nodes.terrainShadow's own node. */
+    async terrainAt(x, z, y = -1e5) {
       if (!probe) {
         const target = new RenderTarget(1, 1, { depthBuffer: false });
         const at = uniform(new Vector4()).setGroup(renderGroup);
@@ -738,7 +764,7 @@ export function createShadows(app) {
         mesh.frustumCulled = false;
         probe = { target, at, mesh };
       }
-      probe.at.value.set(x, 0, z, 0);
+      probe.at.value.set(x, y, z, 0);
       const target = renderer.getRenderTarget();
       renderer.setRenderTarget(probe.target);
       renderer.render(probe.mesh, terrainCam);
