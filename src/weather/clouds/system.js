@@ -247,7 +247,10 @@ export function createCloudSystem(app) {
       const field = createRainField({ coverageAt: (xz) => cn.coverage(cn.U.layerSets[0], xz, 2) });
       const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null });
       scene.add(shafts.mesh);
-      rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null } };
+      rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null }, drawn: { shafts: 0, streaks: 0 } };
+      // what has really been drawn: a compile's promise can resolve before the renderer draws the object (a program
+      // still linking on the WebGL2 backend is skipped), so readiness counts draws
+      shafts.mesh.onAfterRender = () => { rain.drawn.shafts++; };
     }
     return rain;
   };
@@ -260,6 +263,7 @@ export function createCloudSystem(app) {
     const meshes = r.meshes || [r.mesh];
     for (const m of meshes) scene.add(m);
     R.streaks = { r, meshes, compile: { promises: null, priming: false, restore: null, ready: false } };
+    meshes[0].onAfterRender = () => { R.drawn.streaks++; };
     return R.streaks;
   }
   function updateStreaks(R) {
@@ -330,6 +334,22 @@ export function createCloudSystem(app) {
       U.flash.value.set(p.x, p.y - groundM, p.z, f.last.peakCandela * e);
     } else U.flash.value.w = 0;
   }
+  /**
+   * Whether rain that should show has not yet been drawn: shafts while any rain is in the shafts' state, streaks while
+   * it rains at the camera; each must have been drawn twice (the frame it first drew and one after).
+   */
+  function rainPending() {
+    if (env.mode !== 'clock' || !env.state || !app.storms) return false;
+    const sh = app.storms.precipitation.shafts(env.state.timeMs);
+    const wantShafts = sh.kind !== 'none';
+    const wantStreaks = env.state.rain && env.state.rain.rateMmH > 0;
+    if (!wantShafts && !wantStreaks) return false;
+    if (!stats.compiled) return true;
+    if (!rain) return true;
+    if (wantShafts && (!rain.ready || rain.drawn.shafts < 2)) return true;
+    if (wantStreaks && (!rain.streaks || !rain.streaks.compile.ready || rain.drawn.streaks < 2)) return true;
+    return false;
+  }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
@@ -351,7 +371,7 @@ export function createCloudSystem(app) {
       R.compile.priming = true;
       R.shafts.mesh.visible = true;
     } else R.shafts.update(any && R.ready, app.look && app.look.current ? app.look.current.ambientLux : 0);
-    stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn };
+    stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn, drawn: { ...R.drawn } };
     updateStreaks(R);
     if (!any) return '';
     return `${sh.kind}|${Math.round(sh.rateMmH * 10)}|${Math.round(sh.fadeAglM / 50)}|${sh.cores.map((c) => `${Math.round(c.x / 200)},${Math.round(c.z / 200)},${Math.round(c.rateMmH)}`).join(';')}`;
@@ -484,7 +504,9 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
-      rainKey = updateRain(); // phase 7
+      const nextRainKey = updateRain(); // phase 7
+      if (rain && nextRainKey !== rainKey) rain.drawn = { shafts: 0, streaks: 0 }; // a new rain is drawn anew
+      rainKey = nextRainKey;
       updateLightning(); // phase 7 (dry thunder too)
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
@@ -518,8 +540,9 @@ export function createCloudSystem(app) {
      * layer's drift across the sky stays under about a fifth of a degree a frame; fading, every frame.
      */
     demand() {
-      // phase 7: falling rain at the camera needs its frames while the clock plays
+      // phase 7: falling rain at the camera needs its frames while the clock plays; rain not yet drawn needs frames too
       if (rain && rain.streaksOn && app.clock && app.clock.playing) return 'animated';
+      if (rainPending()) return 'animated';
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
       if (cloudy && !stats.compiled) return 'animated'; // loading, making the maps, compiling: not settled yet
       if (!field || (fade <= 0 && !want)) return 'idle';
@@ -540,7 +563,12 @@ export function createCloudSystem(app) {
     /** Nothing loading, compiling or fading. */
     settled() {
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
+      if (rainPending()) return false; // phase 7: and the rain that should show has been drawn
       return cloudy ? stats.compiled && fade >= 1 : fade <= 0;
+    },
+    /** phase 7: resolves once the rain that should show has been drawn (cloudsSettled waits for it too). */
+    async rainSettled() {
+      while (rainPending()) { app.invalidate(); await new Promise((r) => setTimeout(r, 50)); }
     },
     /** CPU: the city's light from below at world (x, z), lux (stand-in, cityLight.js). */
     cityLux: (x, z) => cityLuxCpu(U.cityLux.value, x, z),

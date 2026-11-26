@@ -15,6 +15,7 @@ import {
 } from 'three/tsl';
 import { Color } from 'three';
 import { exposure } from '../../render/materials/shared.js';
+import { CORE_REACH } from '../precipitation.js';
 
 export const SAMPLES = 16;
 export const MAX_DISTANCE_M = 60000;
@@ -75,18 +76,22 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
         // uniform rain (stratiform, or virga with no cores): the band's whole span, in a few samples (it varies only
         // through the streaks and the light)
         If(F.strat.add(F.aloft).greaterThan(0), () => { segment(t0, t1, 6); });
-        // the cores: each one's chord, exactly (a ray-cylinder crossing in the ground plane, within the band's span):
-        // steps along the whole span alias against a shaft two kilometres wide 15 km away (horizontal bands)
-        const dxz = vec3(dir.x, 0, dir.z), a2 = dot(dxz, dxz);
+        // the cores: each one's chord, exactly (the ray against the leaning cylinder: in the frame carried up the fall
+        // vector to the base, q(t) = q0 + t dq, a circle of the core's reach), within the band's span: steps along the
+        // whole span alias against a shaft two kilometres wide 15 km away (horizontal bands)
+        const q0 = cam.xz.add(F.slant.mul(F.baseAgl.sub(cam.y)));
+        const dq = dir.xz.sub(F.slant.mul(dir.y));
+        const dxz = vec3(dq.x, 0, dq.y), a2 = dot(dxz, dxz);
         for (const k of F.cores) {
           If(k.z.greaterThan(0), () => {
-            const oc = vec3(cam.x.sub(k.x), 0, cam.z.sub(k.y));
-            const bq = dot(oc, dxz), cq = dot(oc, oc).sub(k.z.mul(k.z));
+            const reach = k.z.mul(CORE_REACH);
+            const oc = vec3(q0.x.sub(k.x), 0, q0.y.sub(k.y));
+            const bq = dot(oc, dxz), cq = dot(oc, oc).sub(reach.mul(reach));
             const disc = bq.mul(bq).sub(a2.mul(cq));
             If(disc.greaterThan(0).and(a2.greaterThan(1e-8)), () => {
               const sq = disc.sqrt();
               const ta = max(bq.negate().sub(sq).div(a2), t0), tb = min(bq.negate().add(sq).div(a2), t1);
-              If(tb.greaterThan(ta.add(1)), () => { segment(ta, tb, 4); });
+              If(tb.greaterThan(ta.add(1)), () => { segment(ta, tb, 6); });
             });
           });
         }

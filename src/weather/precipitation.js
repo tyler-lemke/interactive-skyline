@@ -39,7 +39,7 @@ export const FALL_SPEED = Object.freeze({ a: 9.65, b: 10.3, c: 0.6 });
 /** The model's survival depth (m) for 5 mm/h through air 10 degrees from saturation. */
 export const VIRGA_DEPTH_M = 2500;
 /** The rate (mm/h) a virga shaft carries aloft when the sample gives none (virga reports no rate at the ground). */
-export const VIRGA_ALOFT_MMH = 2;
+export const VIRGA_ALOFT_MMH = 5;
 /** The station's own core (convective rain reported at the ground): radius in metres. */
 export const STATION_CORE_M = 4000;
 
@@ -133,9 +133,12 @@ function fadeOf(sample, baseAgl, cores) {
   return virgaFadeAglM(sample, baseAgl, R);
 }
 
-/** A core's rate at distance d (m): full inside 70 % of its radius, falling to 0 at the radius. */
+/** How far past its radius a core's rain reaches: its rate falls from 0.2 of the radius to CORE_REACH of it. */
+export const CORE_REACH = 1.3;
+/** A core's rate at distance d (m): full in its middle, falling smoothly over hundreds of metres to 0 at 1.3 radii
+ * (a shaft is soft at its sides; the first version fell over the outer 30 % and drew a box). */
 export function coreRate(core, d) {
-  return core.rateMmH * (1 - smoothstep(0.7 * core.radiusM, core.radiusM, d));
+  return core.rateMmH * (1 - smoothstep(0.2 * core.radiusM, CORE_REACH * core.radiusM, d));
 }
 
 /**

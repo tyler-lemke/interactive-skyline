@@ -36,6 +36,8 @@ async function helpers(page) {
           const shaftMesh = s.scene.getObjectByName('rain shafts');
           const rainReady = (!wantShafts || (rain && rain.ready && shaftMesh && shaftMesh.visible)) && (!wantStreaks || (rain && rain.streaks && rain.streaks.compile.ready));
           if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1)) && rainReady && s.loop.tier === 'idle') {
+            // the rain that should show has been drawn (its compile's promise can resolve before the renderer draws it)
+            if (c && c.rainSettled) await c.rainSettled();
             await s.loop.settle();
             // a few drawn frames, so the picture on the canvas is the settled one
             await new Promise((done) => { let k = 3; const step = () => (k-- <= 0 ? done() : (s.invalidate(), requestAnimationFrame(step))); requestAnimationFrame(step); });
@@ -110,9 +112,7 @@ test('a shaft against the sky: darker through a cell\'s rain than beside it; a v
     await s.loadWeather(); s.clock.pause();
     s.env.freeze({ time: '2026-07-14T16:00:00-07:00', weather: 'monsoon', seed: 1 });
     await rn.settle();
-    // (the shafts' first frames after their background compile on this backend: three seconds, as the probe scripts take;
-    // the readiness above does not yet capture it)
-    await rn.sleep(3000); await rn.settle();
+
     const sh = s.storms.precipitation.shafts(s.env.state.timeMs);
     const c = sh.cores.filter((k) => !k.station).sort((a, b) => b.rateMmH - a.rateMmH)[0];
     const d = Math.hypot(c.x, c.z);
@@ -132,14 +132,17 @@ test('a shaft against the sky: darker through a cell\'s rain than beside it; a v
     const vs = s.storms.precipitation.shafts(s.env.state.timeMs);
     const above = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM + 100, z: 0 });
     const below = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM - 100, z: 0 });
-    return { withRain: withRain.map(Math.round), without: without.map(Math.round), ratios: withRain.map((v, i) => v / Math.max(without[i], 1e-6)), fade: vs.fadeAglM, baseAgl: vs.baseM - 620, above, below };
+    return { drawn: s.clouds.stats.rain ? s.clouds.stats.rain.drawn.shafts : 0, withRain: withRain.map(Math.round), without: without.map(Math.round), ratios: withRain.map((v, i) => v / Math.max(without[i], 1e-6)), fade: vs.fadeAglM, baseAgl: vs.baseM - 620, above, below };
   });
   console.log('shaft', JSON.stringify({ ...r, ratios: r.ratios.map((x) => +x.toFixed(2)) }));
-  // (points whose reference reads 0 are a probe's miss at the frame's edge, left out)
-  const ok = r.ratios.filter((x, i) => r.without[i] > 0);
-  const through = Math.min(...ok), beside = [ok[0], ok[ok.length - 1]];
-  expect(through, 'through the shaft').toBeLessThan(0.85);
-  for (const b of beside) expect(b, 'beside the shaft').toBeGreaterThan(0.97);
+  // through the shaft (the darkest of the middle third of the row) against beside it (the row's two ends): the rain is
+  // in the sky pass and in the haze in front of the mountains behind, so the row itself is the comparison (with the
+  // haze ready, hiding the sky pass alone no longer removes the shaft)
+  const row = r.withRain.filter((x) => x > 0), n = row.length;
+  const through = Math.min(...row.slice(Math.floor(n / 3), Math.ceil((2 * n) / 3)));
+  const beside = (row[0] + row[n - 1]) / 2;
+  expect(r.drawn, 'the shafts were drawn').toBeGreaterThanOrEqual(2);
+  expect(through / beside, 'through the shaft against beside it').toBeLessThan(0.8);
   expect(r.fade).toBeGreaterThan(300);
   expect(r.fade).toBeLessThan(r.baseAgl);
   expect(r.above).toBeGreaterThan(0);

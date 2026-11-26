@@ -266,6 +266,9 @@ export function createFlightEnv(app) {
     return { layers, belowBaseM: Number.isFinite(env.state?.visibilityM) ? env.state.visibilityM : null, rain };
   }
 
+  // plan 01 phase 6: plan 01's clouds draw this weather (its cloud system compiled and showing): the flight's own deck and
+  // veil stand down, as Drive's rain block will (the pane, the rain on the glass and the cabin stay the flight's)
+  const plan01Clouds = () => !!(app.clouds && app.clouds.stats && app.clouds.stats.compiled && app.clouds.fade > 0 && env.state && env.state.weather && env.state.weather.clouds.length);
   // ---- the cloud drawn round the aircraft while a journey is attached (src/flight/clouds.js, loaded on first use)
   const cloud = { mod: null, clouds: null, off: null, want: false, loading: null };
   function showClouds(on) {
@@ -280,8 +283,8 @@ export function createFlightEnv(app) {
     if (on && !cloud.off) {
       app.scene.add(cloud.clouds.group);
       // after the mode has placed the camera (order 20), before the environment (40) and the render (60)
-      cloud.off = app.loop.add({ update: () => cloud.clouds.update(app.camera) }, 25);
-      cloud.clouds.update(app.camera);
+      cloud.off = app.loop.add({ update: () => cloud.clouds.update(app.camera, { plan01: plan01Clouds() }) }, 25);
+      cloud.clouds.update(app.camera, { plan01: plan01Clouds() });
       fe.invalidate();
     } else if (!on && cloud.off) {
       cloud.off();

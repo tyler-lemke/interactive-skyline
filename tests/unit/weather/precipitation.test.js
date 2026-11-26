@@ -73,7 +73,7 @@ describe('stratiform and convective rain', () => {
     const sh = p.shafts(T);
     expect(sh.kind).toBe('convective');
     expect(p.rateAt(T, { x: 0, y: 0, z: 0 })).toBe(s.precip.rateMmH); // the station's own core
-    expect(p.rateAt(T, { x: STATION_CORE_M * 1.01, y: 0, z: 0 })).toBe(0);
+    expect(p.rateAt(T, { x: STATION_CORE_M * 1.31, y: 0, z: 0 })).toBe(0); // (cores reach 1.3 radii)
     // each raining cell's core rains at its rate at its centre; a point between cells far away is dry
     for (const c of sh.cores.filter((k) => !k.station)) expect(p.rateAt(T, { x: c.x, y: 0, z: c.z })).toBeCloseTo(c.rateMmH, 6);
     let dry = 0;

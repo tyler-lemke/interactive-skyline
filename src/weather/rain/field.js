@@ -8,7 +8,7 @@
 // a value noise of the position carried back along the fall to the base, 0.6 to 1.4 of the rate.
 import { Vector2, Vector3, Vector4 } from 'three';
 import { uniform, renderGroup, float, vec2, vec3, max, min, smoothstep, length, pow, select, floor, fract, sin, dot, mix, Fn, If } from 'three/tsl';
-import { RAIN_EXTINCTION } from '../precipitation.js';
+import { RAIN_EXTINCTION, CORE_REACH } from '../precipitation.js';
 
 export const MAX_CORES = 6;
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
@@ -53,20 +53,24 @@ export function createRainField({ coverageAt = null } = {}) {
   const rateAt = (P) => Fn(() => {
     const R = float(0).toVar();
     If(U.on.greaterThan(0.5).and(P.y.greaterThanEqual(U.fadeAgl)).and(P.y.lessThanEqual(U.baseAgl)), () => {
-      // the position carried up the fall vector to the base: a streak keeps its place along the fall
+      // the position carried up the fall vector to the base: a streak keeps its place along the fall, and a shaft
+      // leans downwind (drops drift with the wind as they fall: the core at a height is the core at the base, moved by
+      // the drift down to that height), so the cores are found at q
       const q = P.xz.add(U.slant.mul(U.baseAgl.sub(P.y)));
-      const streak = valueNoise(q.div(180)).mul(0.5).add(valueNoise(q.div(47)).mul(0.5)).mul(0.8).add(0.6);
+      const streak = valueNoise(q.div(70)).mul(0.6).add(valueNoise(q.div(19)).mul(0.4)).mul(1.4).add(0.3);
       // virga falls from the clouds: where the layer above is thin it is thin (the CPU field keeps a uniform rate aloft)
       const under = coverageAt ? smoothstep(0.02, 0.35, coverageAt(q)) : float(1);
       let c = max(U.strat, U.aloft.mul(streak).mul(under));
       for (const k of U.cores) {
-        const d = length(P.xz.sub(k.xy));
-        const core = k.w.mul(float(1).sub(smoothstep(k.z.mul(0.7), max(k.z, 1), d))).mul(select(k.z.greaterThan(0), float(1), float(0)));
+        const d = length(q.sub(k.xy));
+        const core = k.w.mul(float(1).sub(smoothstep(k.z.mul(0.2), max(k.z.mul(CORE_REACH), 1), d))).mul(select(k.z.greaterThan(0), float(1), float(0)));
         c = max(c, core.mul(streak));
       }
-      // the base and the fade edges soften over 150 m, so a shaft does not end on a line
-      const edge = smoothstep(U.fadeAgl, U.fadeAgl.add(150), P.y).mul(float(1).sub(smoothstep(U.baseAgl.sub(150), U.baseAgl, P.y)));
-      R.assign(c.mul(select(U.fadeAgl.greaterThan(1), edge, float(1).sub(smoothstep(U.baseAgl.sub(150), U.baseAgl, P.y)))));
+      // the shaft fades into the cloud over its last 600 m (no flat cap under the base) and out at a virga's fade height
+      // over 400 m (curtains that end in mid-air, softly)
+      const top = float(1).sub(smoothstep(U.baseAgl.sub(600), U.baseAgl, P.y));
+      const edge = smoothstep(U.fadeAgl, U.fadeAgl.add(400), P.y).mul(top);
+      R.assign(c.mul(select(U.fadeAgl.greaterThan(1), edge, top)));
     });
     return R;
   })();
