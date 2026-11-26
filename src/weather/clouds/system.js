@@ -22,9 +22,9 @@ import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
 import { createRainField } from '../rain/field.js'; // phase 7
 import { createRainShafts } from '../rain/shafts.js'; // phase 7
 import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
-import { createStreaks, createStreakLayers, densityFor, flashLux, STREET_LUX } from '../rain/streaks.js'; // phase 7
+import { createStreaks, createStreakLayers, densityFor, flashLux } from '../rain/streaks.js'; // phase 7
 import { createBolts } from '../rain/bolt.js'; // phase 7
-import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
+import { cityLightNode, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
 export const FADE_MS = 1500;
@@ -62,6 +62,8 @@ async function detailTexture(seed) {
 export function createCloudSystem(app) {
   const { env, renderer, scene, pipeline, city, cityId } = app;
   const atm = app.atmosphere;
+  // phase 4's sky glow (src/sky/skyglow.js): the city's light at a point, for the night cloud and the drops
+  const skyglow = app.nightSky ? app.nightSky.skyglow : null;
   const groundM = city.base;
   const groundR = EFFECTIVE_RADIUS + groundM;
   const centre = new Vector3(0, -groundR, 0);
@@ -121,7 +123,7 @@ export function createCloudSystem(app) {
   function rendererFor(kind) {
     if (kind === 'volumetric' && !detailNode) kind = 'slabs';
     if (!renderers[kind]) {
-      const o = { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) };
+      const o = { shadow, city: (Q) => cityLightNode(skyglow, Q, groundR) };
       renderers[kind] = kind === 'shells' ? createShells(cn, atm, o) : createSlabs(cn, atm, { ...o, detail: kind === 'volumetric' ? detailNode : null });
       for (const m of renderers[kind].meshes) scene.add(m);
     }
@@ -132,7 +134,7 @@ export function createCloudSystem(app) {
   let cubeShells = null;
   function build(level) {
     shadow = createCloudShadowMap(cn, { level, lookup: app.cloudShadow });
-    cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(env, U, Q, groundR) });
+    cubeShells = createShells(cn, atm, { shadow, city: (Q) => cityLightNode(skyglow, Q, groundR) });
     atm.cubeExtra.objects = cubeShells.meshes;
     shells = rendererFor(kindFor(level));
     if (shells.kind !== 'shells') cirrus = rendererFor('shells');
@@ -317,7 +319,11 @@ export function createCloudSystem(app) {
     S.ambient.value = app.look && app.look.current ? app.look.current.ambientLux || 0 : 0;
     const L = st.lightning;
     S.flashLux.value = L && L.last ? flashLux(L.last, L.flash, { x: cam.x, y: cam.y + groundM, z: cam.z }) : 0;
-    S.street.value = STREET_LUX * (st.lights ? (st.lights.street || 0) * (st.lights.cityFactor ?? 1) : 0); // STAND-IN (phase 4)
+    // the city's light at the camera (phase 4's sky glow, the CPU twin: the scalar illuminance, with the switch-on and
+    // the lights-out factor in it); half of it on a drop's cross-section, as the sky's on the horizontal (0 before the
+    // volume is in)
+    const fl = skyglow ? skyglow.fluence([cam.x, Math.max(0, cam.y), cam.z]) : null;
+    S.city.value = fl ? fl.E / 2 : 0;
     const sh = env.precipitation.shelter;
     if (sh && sh.matrixWorld && sh.halfSize) { S.shelterInv.value.copy(sh.matrixWorld).invert(); S.shelterHalf.value.copy(sh.halfSize); } else S.shelterHalf.value.set(0, 0, 0);
     const spots = env.precipitation.illuminators || [];
@@ -455,7 +461,6 @@ export function createCloudSystem(app) {
         const c = field.cells[i];
         U.cells[i].value.set(c ? c.x : 0, c ? c.z : 0, c ? c.radiusM : 1, c ? c.strength : 0);
       }
-      U.cityLux.value = cityBaseLux(cityId, s.lights.street || 0, s.lights.cityFactor ?? 1);
     },
 
     /** Before each draw, for the camera that draws. */
@@ -590,8 +595,9 @@ export function createCloudSystem(app) {
     async rainSettled() {
       while (rainPending()) { app.invalidate(); await new Promise((r) => setTimeout(r, 50)); }
     },
-    /** CPU: the city's light from below at world (x, z), lux (stand-in, cityLight.js). */
-    cityLux: (x, z) => cityLuxCpu(U.cityLux.value, x, z),
+    /** CPU: the city's light on a cloud base at world (x, z) and y metres above the ground, lux (phase 4's sky glow,
+     * cityLight.js). */
+    cityLux: (x, z, y = 1500) => cityLuxCpu(skyglow, x, y, z),
   };
   return system;
 }

@@ -281,7 +281,7 @@ test('rain at the camera: fall speed 6 to 9 m/s measured on screen, density risi
   expect(counted.inside, 'streak pixels inside the shelter').toBeLessThan(counted.outside * 0.1);
 });
 
-test('a drop under the street light at night is brighter than with the lights out (the stand-in for phase 4) (T7.2)', async ({ page }) => {
+test('a drop in the city at night against one in the dark: lit by phase 4\'s city light (T7.2)', async ({ page }) => {
   test.skip(software(), 'probes on the GPU');
   await boot(page, 'lv', 'backend=webgl&q=high');
   await helpers(page);
@@ -290,23 +290,38 @@ test('a drop under the street light at night is brighter than with the lights ou
     await s.loadWeather(); s.clock.pause();
     const t = Date.parse('2026-07-14T23:00:00-07:00');
     s.env.freeze({ time: '2026-07-14T23:00:00-07:00', weather: rn.rainAt(5, t) });
-    rn.look([-300, 20, 1500], [-300, 20, 1300]);
-    await rn.settle();
-    rn.backdrop(30);
-    const S = s.clouds.rain.streaks.r.uniforms;
-    const dir = s.camera.getWorldDirection(s.camera.position.clone());
-    const p = s.camera.position.clone().addScaledVector(dir, 8);
-    S.probe.value.set(p.x, p.y, p.z, 1);
-    s.invalidate(); await rn.settle();
-    // the brightest probe over the drop's few pixels
-    const peak = async () => { let m = 0; for (let y = -0.02; y <= 0.06; y += 0.005) m = Math.max(m, (await s.probe(0, y)).luminanceCdM2); return m; };
-    const lit = await peak();
+    // the city's light is the sky glow's volume, built in a worker
+    await s.night.ready();
+    const S = () => s.clouds.rain.streaks.r.uniforms;
+    // one drop 8 m ahead against a black backdrop 30 m ahead, the brightest probe over its few pixels
+    const dropAt = async (x, z) => {
+      const g = s.cameraLimits.groundAt ? s.cameraLimits.groundAt(x, z) : 0;
+      const y = (Number.isFinite(g) ? g : 0) + 20;
+      rn.look([x, y, z], [x, y, z - 200]);
+      await rn.settle();
+      const back = rn.backdrop(30);
+      const dir = s.camera.getWorldDirection(s.camera.position.clone());
+      const p = s.camera.position.clone().addScaledVector(dir, 8);
+      S().probe.value.set(p.x, p.y, p.z, 1);
+      s.invalidate(); await rn.settle();
+      let m = 0; for (let yy = -0.02; yy <= 0.06; yy += 0.005) m = Math.max(m, (await s.probe(0, yy)).luminanceCdM2);
+      const city = S().city.value;
+      s.scene.remove(back);
+      return { cdM2: m, cityLux: city, cam: s.camera.position.toArray().map(Math.round), ground: g };
+    };
+    const strip = await dropAt(-300, 1500);
+    const desert = await dropAt(-20000, 1500); // 20 km west, toward Red Rock (40 km east, 300 m under the city, no rain falls at the camera)
     s.env.freeze({ lights: 0 }); s.invalidate(); await rn.settle();
-    const out = await peak();
-    return { lit, out, street: S.street.value };
+    const lightsOut = await dropAt(-300, 1500);
+    return { strip, desert, lightsOut };
   });
-  console.log('street light on a drop', JSON.stringify(r));
-  expect(r.lit).toBeGreaterThan(r.out * 1.5);
+  console.log('a drop at night', JSON.stringify(r));
+  // the city's light reaches the drop on the Strip, and hardly in the desert or with the lights out
+  expect(r.strip.cityLux).toBeGreaterThan(0.5);
+  expect(r.strip.cityLux).toBeGreaterThan(r.desert.cityLux * 5);
+  expect(r.strip.cityLux).toBeGreaterThan(r.lightsOut.cityLux * 5);
+  expect(r.strip.cdM2).toBeGreaterThan(r.desert.cdM2 * 1.5);
+  expect(r.strip.cdM2).toBeGreaterThan(r.lightsOut.cdM2 * 1.5);
 });
 
 test('still: paused, the rain is a function of its instant (the same picture twice, and after a reload)', async ({ page, browser }) => {

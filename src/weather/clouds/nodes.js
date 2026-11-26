@@ -115,10 +115,6 @@ export function createCloudNodes() {
     moonToa: rg(new Color(0, 0, 0), 'clMoonToa'),
     sunDir: rg(new Vector3(0, 1, 0), 'clSunDir'),
     moonDir: rg(new Vector3(0, 1, 0), 'clMoonDir'),
-    /** the city's light from below (the interim stand-in, cityLight.js): lux at the base near the centre, x the
-     * street lights and the lights-out factor, and its falloff distance */
-    cityLux: rg(0, 'clCityLux'),
-    cityFalloff: rg(9200, 'clCityFalloff'),
     /** 1 while the Moon lights the sky (its terms are skipped otherwise, a uniform branch) */
     moonOn: rg(0, 'clMoonOn'),
     /** the two maps' means (A, B): the fine samples' value where they are skipped */

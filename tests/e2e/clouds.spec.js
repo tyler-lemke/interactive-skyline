@@ -36,7 +36,11 @@ async function helpers(page) {
         while (performance.now() - t0 < timeoutMs) {
           const c = s.clouds;
           const cloudy = s.env.mode === 'clock' && s.env.state.weather.clouds.length > 0;
-          if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1)) && s.loop.tier === 'idle') return true;
+          if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1 && c.settled())) && s.loop.tier === 'idle') {
+            // phase 4: the night's lights, its sky-glow volume (the city's light on a cloud base) and the camera's tables
+            if (s.night && s.night.ready) { await s.night.ready(); s.invalidate(); await s.loop.settle(); }
+            return true;
+          }
           await sleep(100);
         }
         return false;

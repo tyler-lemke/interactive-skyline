@@ -11,7 +11,7 @@
 // Animated by the simulation's time (env.state.timeMs), so a paused clock is still and an instant is the same picture.
 // Nothing is drawn inside the shelter box a mode supplies (env.precipitation.setShelter). The light on a drop: the sky
 // under the clouds, the lightning flash (the strikes' schedule: its peak intensity over the distance squared), the city's
-// street light (STAND-IN until phase 4's env.nodes.artificialLight: the lit streets' illuminance, marked below) and up
+// light at the camera (phase 4's sky glow: its scalar illuminance there, half of it on the drop) and up
 // to four spot illuminators a mode supplies (env.precipitation.setIlluminators: headlights, a lamp over the car).
 import { Mesh, InstancedBufferGeometry, InstancedBufferAttribute, BufferAttribute, PlaneGeometry, Matrix4, Vector3, Vector4, Color, DoubleSide } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
@@ -27,9 +27,6 @@ export const BOX_M = 20;
 export const EXPOSURE_S = 1 / 60;
 /** A drop's width (m): the median drop's at moderate rain, before the pixel floor. */
 export const DROP_M = 0.0015;
-/** STAND-IN for phase 4: the street lights' illuminance on the streets of the city (lux) at full switch-on. */
-export const STREET_LUX = 15;
-export const STREET_FALLOFF_M = 6000;
 /** The share of the drops drawn at R mm/h: (R / 10)^0.5, all of them from 10 mm/h. */
 export const densityFor = (R) => (R > 0 ? Math.min(1, (R / 10) ** 0.5) : 0);
 export const LAYER_DEPTHS = [3, 7, 15];
@@ -51,7 +48,7 @@ function lightUniforms() {
     camVel: rg(new Vector3(), 'rsCamVel'),
     ambient: rg(0, 'rsAmbient'), // lux, the sky under the clouds
     flashLux: rg(0, 'rsFlash'), // lux from the lightning at the camera
-    street: rg(0, 'rsStreet'), // lux, the stand-in's strength at the centre (street switch-on x lights-out x STREET_LUX)
+    city: rg(0, 'rsCity'), // lux, the city's light on a drop at the camera (phase 4's sky glow; the drops within 20 m share it)
     shelterInv: rg(new Matrix4(), 'rsShelterInv'),
     shelterHalf: rg(new Vector3(), 'rsShelterHalf'), // 0: none
     /** tests: one drop at xyz (world), the others hidden, while w is 1 (the streak's length measured on screen) */
@@ -65,10 +62,8 @@ function lightUniforms() {
 }
 /** The light (lux, rgb) arriving at a drop at world P. */
 function lightAt(S, P) {
-  const d = length(P.xz).div(STREET_FALLOFF_M);
-  // STAND-IN: street light near the ground in the city, falling off with the distance from the centre and with height
-  const street = S.street.div(d.mul(d).add(1)).mul(float(1).sub(smoothstep(10, 60, P.y)));
-  let E = vec3(S.ambient.add(S.flashLux)).add(vec3(1, 0.82, 0.6).mul(street));
+  // the city's light (sodium and LED streets, signs, windows: a warm white), the sky's, the flash's, the spots'
+  let E = vec3(S.ambient.add(S.flashLux)).add(vec3(1, 0.82, 0.6).mul(S.city));
   for (const sp of S.spots) {
     const v = P.sub(sp.pos.xyz), dist2 = max(dot(v, v), 0.25);
     const inCone = smoothstep(sp.dir.w, sp.dir.w.add(0.02), dot(normalize(v), sp.dir.xyz));
