@@ -51,7 +51,7 @@ describe('createShadowSizer', () => {
   });
 });
 
-// decision 38: the bloom at a quarter of the frame and four levels on WebGL2 at High; the profile's own elsewhere
+// decision 61: the bloom at a quarter of the frame and four levels on WebGL2 at High; the profile's own elsewhere
 import { bloomFor } from '../../../src/render/setupQuality.js';
 import { describe as d38, it as i38, expect as e38 } from 'vitest';
 d38('bloomFor', () => {

@@ -72,7 +72,7 @@ export function createShadowSizer(renderer, light) {
 }
 
 /**
- * [atmosphere-2] The bloom's resolution and levels for a profile on a backend (decision 38). On the WebGL2 backend at
+ * [atmosphere-2] The bloom's resolution and levels for a profile on a backend (decision 61). On the WebGL2 backend at
  * High, a quarter of the frame and four levels: the halo shows within 0.24 levels of 255 on average of the half-frame,
  * five-level one (0.15 % of pixels by more than 8) and costs 0.3 to 0.6 ms less a frame at night (Salt Lake City's
  * Ensign 1.25 ms -> 0.96, Las Vegas from the east 0.94 -> 0.30; tests/e2e/bloom.bench.spec.js and the second
@@ -127,8 +127,12 @@ export function initQuality(app) {
     if (quality.choice === 'auto' && quality.detected.level !== quality.level) quality.set('auto');
     return ms;
   };
+  // phase 4: benchDone resolves once the boot's benchmark has run (at once if none runs): the night's setup (the sky
+  // glow's worker, its uploads, the stars) waits for it, since GPU work in flight made the benchmark read slow
+  let benchOver;
+  quality.benchDone = new Promise((r) => { benchOver = r; });
   if (!classic && !pipeline.legacy && fillRateMs === null && detected.level !== 'low' && !/[?&]nobench=1/.test(location.search)) {
-    setTimeout(() => { quality.bench().catch((e) => console.warn('fill-rate benchmark failed', e)); }, 1500);
-  }
+    setTimeout(() => { quality.bench().catch((e) => console.warn('fill-rate benchmark failed', e)).finally(benchOver); }, 1500);
+  } else benchOver();
   return quality;
 }

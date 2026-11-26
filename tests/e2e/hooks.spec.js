@@ -64,6 +64,32 @@ for (const city of CITIES) {
       expect(r.zone).toBe(city === 'lv' ? 'America/Los_Angeles' : 'America/Denver');
     });
 
+    test('phase 4 members: night (stars, sky glow, registry, night lights, readout), env.setCityFactor', async ({ page }) => {
+      const r = await page.evaluate(() => {
+        const s = window.__skyline, n = s.night;
+        return {
+          night: !!n,
+          members: ['skyglow', 'stars', 'milky', 'registry', 'nightlights', 'readout', 'cityTerms', 'glowShareOf', 'ready', 'settled', 'attachCity', 'attachBeam']
+            .filter((k) => !(k in n)),
+          skyglow: ['nodes', 'zenith', 'luminance', 'fluence', 'tableLuminance', 'emittersZenith', 'settled', 'stats'].filter((k) => !(k in n.skyglow)),
+          fluenceNode: typeof n.skyglow.nodes.fluence,
+          registry: ['register', 'setBuildingState', 'version', 'totals', 'current', 'buildingEmitters', 'satelliteShare'].filter((k) => !(k in s.env.lights)),
+          nightlights: ['radiance', 'baseRadiance', 'upwardLuminance', 'groundEmission', 'texture', 'toUV', 'setDrawnMask', 'setLampCells'].filter((k) => !(k in s.env.nightlights)),
+          setCityFactor: typeof s.env.setCityFactor, cityFactor: s.env.cityFactor,
+          sameRegistry: s.env.lights === n.registry,
+        };
+      });
+      expect(r.night).toBe(true);
+      expect(r.members).toEqual([]);
+      expect(r.skyglow).toEqual([]);
+      expect(r.fluenceNode).toBe('function');
+      expect(r.registry).toEqual([]);
+      expect(r.nightlights).toEqual([]);
+      expect(r.setCityFactor).toBe('function');
+      expect(r.cityFactor).toBe(1);
+      expect(r.sameRegistry).toBe(true);
+    });
+
     test('camera limits: enabled, bounds inside the terrain grid', async ({ page }) => {
       const r = await page.evaluate(() => {
         const L = window.__skyline.cameraLimits, b = L.bounds, g = L.terrain;

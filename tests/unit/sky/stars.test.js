@@ -65,3 +65,71 @@ describe('stars.bin', () => {
     }
   });
 });
+
+// ------------------------------------------------------------------ T4.1 and T4.10: the renderer's arithmetic
+import { Body, Observer, DefineStar, Equator, Horizon, MakeTime } from 'astronomy-engine';
+import { createEphemeris, dirFromAzAlt } from '../../../src/sky/ephemeris.js';
+import { Vector3 } from 'three';
+import { starLux, twinkleAt, STAR_SIGMA_PX, STAR_HALF_PX, LUX_AT_MAG0 } from '../../../src/sky/stars.js';
+
+describe('the star field on the sky (T4.1)', () => {
+  const lv = { lat: 36.1147, lon: -115.1728, elevationM: 620 };
+  const eph = createEphemeris(lv);
+  const observer = new Observer(lv.lat, lv.lon, lv.elevationM);
+  const deg = (a, b) => (Math.acos(Math.min(1, a.dot(b))) * 180) / Math.PI;
+  it.each(['Sirius', 'Vega', 'Betelgeuse'])('puts %s within 0.02° of astronomy-engine\'s DefineStar at three dates', (name) => {
+    const i = star(name);
+    const d = dir(i);
+    const ra = ((Math.atan2(d[1], d[0]) * 180) / Math.PI / 15 + 24) % 24, dec = (Math.asin(d[2]) * 180) / Math.PI;
+    DefineStar(Body.Star1, ra, dec, 1000);
+    for (const t of [Date.UTC(1955, 5, 1, 6), Date.UTC(2025, 0, 15, 4), Date.UTC(2026, 9, 3, 9)]) {
+      const ours = new Vector3(...d).applyMatrix3(eph.eqjToScene(t));
+      const eq = Equator(Body.Star1, MakeTime(new Date(t)), observer, true, false);
+      const h = Horizon(MakeTime(new Date(t)), observer, eq.ra, eq.dec);
+      expect(deg(ours, dirFromAzAlt(h.azimuth, h.altitude))).toBeLessThan(0.02);
+    }
+  });
+
+  it('keeps Polaris within 0.8° of the pole in the sky (its altitude is the latitude)', () => {
+    const p = new Vector3(...dir(star('Polaris'))).applyMatrix3(eph.eqjToScene(Date.UTC(2026, 2, 19, 5)));
+    expect(Math.abs((Math.asin(p.y) * 180) / Math.PI - lv.lat)).toBeLessThan(0.8);
+  });
+
+  it('delivers each star\'s flux within 2 %: the sprite\'s pixels sum to E whatever its sub-pixel position', () => {
+    // the shader: peak = E / (2 pi sigma^2 (1 - e^-4.5) pixel^2), a Gaussian cut at 3 sigma; summed over whole pixels
+    const norm = 1 / (2 * Math.PI * STAR_SIGMA_PX ** 2 * (1 - Math.exp(-4.5)));
+    for (const [ox, oy] of [[0, 0], [0.5, 0.5], [0.25, 0.8], [0.9, 0.1]]) {
+      let sum = 0;
+      for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) {
+        // the pixel's centre relative to the star
+        const dx = x + 0.5 - ox, dy = y + 0.5 - oy, r2 = dx * dx + dy * dy;
+        if (Math.abs(dx) > STAR_HALF_PX || Math.abs(dy) > STAR_HALF_PX || r2 >= STAR_HALF_PX ** 2) continue;
+        sum += norm * Math.exp(-r2 / (2 * STAR_SIGMA_PX ** 2));
+      }
+      expect(Math.abs(sum - 1)).toBeLessThan(0.02);
+    }
+    expect(starLux(0)).toBe(LUX_AT_MAG0);
+    expect(starLux(5) / starLux(0)).toBeCloseTo(0.01, 6);
+  });
+});
+
+describe('twinkle (T4.10)', () => {
+  it('varies a star near the horizon more than five times as much as one at the zenith, and more slowly', () => {
+    // 120 frames of the shader's noise for a star at 85 degrees and one at 12 degrees altitude
+    const series = (altDeg, seed) => {
+      const { sigma, hz } = twinkleAt(Math.sin((altDeg * Math.PI) / 180));
+      const s1 = ((seed * 7.31) % 1) * 6.283, s2 = ((seed * 13.7) % 1) * 6.283, s3 = ((seed * 29.3) % 1) * 6.283;
+      return Array.from({ length: 120 }, (_, f) => {
+        const ph = (f / 60) * hz * 2 * Math.PI;
+        const noise = (Math.sin(ph + s1) + Math.sin(ph * 1.73 + s2) + Math.sin(ph * 2.91 + s3)) * Math.sqrt(2 / 3);
+        return Math.max(1 + sigma * noise, 0);
+      });
+    };
+    const variance = (a) => { const m = a.reduce((x, y) => x + y) / a.length; return a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length; };
+    const low = series(12, 0.37), high = series(85, 0.37);
+    expect(variance(low) / variance(high)).toBeGreaterThan(5);
+    expect(twinkleAt(Math.sin((12 * Math.PI) / 180)).hz).toBeLessThan(twinkleAt(1).hz);
+    // the zenith's twinkle is not worth noticing
+    expect(twinkleAt(1).sigma).toBeLessThan(0.1);
+  });
+});

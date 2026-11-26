@@ -1,0 +1,842 @@
+{
+"note": "The light registry's facade emitters of this city (src/sky/lightRegistry.js registerBuildings), exported by tools/night-probe.mjs for scripts/calibrate_skyglow.py, which calibrates the model as the app runs it (ground and buildings). World metres (x east, y up, z south).",
+"city": "slc",
+"emitters": [
+{
+"id": "w995054717",
+"position": [
+269.1,
+61.2,
+553.6
+],
+"intensityCd": 64124,
+"upCd": 22083,
+"lumens": 702255
+},
+{
+"id": "w238255654",
+"position": [
+105.4,
+55.4,
+779.6
+],
+"intensityCd": 35155,
+"upCd": 2540,
+"lumens": 354948
+},
+{
+"id": "w32333201",
+"position": [
+213.7,
+68.9,
+-66.5
+],
+"intensityCd": 163762,
+"upCd": 28403,
+"lumens": 1705493
+},
+{
+"id": "w172543251",
+"position": [
+345.9,
+53.4,
+300.8
+],
+"intensityCd": 58423,
+"upCd": 25509,
+"lumens": 656754
+},
+{
+"id": "w445788207",
+"position": [
+110.1,
+64.9,
+397.3
+],
+"intensityCd": 43145,
+"upCd": 129554,
+"lumens": 832825
+},
+{
+"id": "w537029448",
+"position": [
+-138.4,
+55.3,
+158.9
+],
+"intensityCd": 121162,
+"upCd": 20401,
+"lumens": 1259915
+},
+{
+"id": "w1281061869",
+"position": [
+255.7,
+71.1,
+231.6
+],
+"intensityCd": 38681,
+"upCd": 1288,
+"lumens": 385816
+},
+{
+"id": "w33193517",
+"position": [
+114.2,
+47.7,
+647.6
+],
+"intensityCd": 100825,
+"upCd": 29955,
+"lumens": 1089208
+},
+{
+"id": "w33192009",
+"position": [
+17.2,
+53.6,
+152.6
+],
+"intensityCd": 151541,
+"upCd": 47920,
+"lumens": 1646197
+},
+{
+"id": "w1275295291",
+"position": [
+589.4,
+31.5,
+793.1
+],
+"intensityCd": 50964,
+"upCd": 29346,
+"lumens": 595190
+},
+{
+"id": "r6144703",
+"position": [
+167.6,
+13.9,
+1443.8
+],
+"intensityCd": 110720,
+"upCd": 315477,
+"lumens": 2083866
+},
+{
+"id": "w1150797303",
+"position": [
+-207.3,
+48.8,
+531.9
+],
+"intensityCd": 69070,
+"upCd": 34371,
+"lumens": 789671
+},
+{
+"id": "w537033364",
+"position": [
+-34.5,
+51.9,
+773.3
+],
+"intensityCd": 91756,
+"upCd": 56736,
+"lumens": 1083840
+},
+{
+"id": "w1281061870",
+"position": [
+233.4,
+66.2,
+161
+],
+"intensityCd": 62755,
+"upCd": 1357,
+"lumens": 623634
+},
+{
+"id": "w223915616",
+"position": [
+24.8,
+49.8,
+670
+],
+"intensityCd": 70597,
+"upCd": 6661,
+"lumens": 717686
+},
+{
+"id": "w32920861",
+"position": [
+310.8,
+110.1,
+-777.9
+],
+"intensityCd": 71209,
+"upCd": 290306,
+"lumens": 1614830
+},
+{
+"id": "w595951732",
+"position": [
+405,
+40.2,
+163.3
+],
+"intensityCd": 34728,
+"upCd": 3997,
+"lumens": 355309
+},
+{
+"id": "w33192016",
+"position": [
+118.7,
+55.7,
+149.7
+],
+"intensityCd": 37099,
+"upCd": 11443,
+"lumens": 402106
+},
+{
+"id": "w157327544",
+"position": [
+142.8,
+50.3,
+312.4
+],
+"intensityCd": 43445,
+"upCd": 49323,
+"lumens": 583734
+},
+{
+"id": "w33155164",
+"position": [
+431,
+11.5,
+1203.5
+],
+"intensityCd": 76551,
+"upCd": 13788,
+"lumens": 798844
+},
+{
+"id": "w223918433",
+"position": [
+102.5,
+30.8,
+567.9
+],
+"intensityCd": 20524,
+"upCd": 4385,
+"lumens": 216335
+},
+{
+"id": "w172543265",
+"position": [
+2.2,
+30.2,
+632.1
+],
+"intensityCd": 19932,
+"upCd": 16697,
+"lumens": 249172
+},
+{
+"id": "w33193213",
+"position": [
+23.5,
+36,
+555.1
+],
+"intensityCd": 28422,
+"upCd": 13767,
+"lumens": 323766
+},
+{
+"id": "w835836211",
+"position": [
+361.2,
+40.2,
+508.7
+],
+"intensityCd": 21824,
+"upCd": 43039,
+"lumens": 350610
+},
+{
+"id": "r15568838",
+"position": [
+-0.9,
+42.7,
+-3.9
+],
+"intensityCd": 122137,
+"upCd": 27122,
+"lumens": 1290652
+},
+{
+"id": "w172543270",
+"position": [
+24.7,
+21.9,
+887.5
+],
+"intensityCd": 26000,
+"upCd": 80810,
+"lumens": 510482
+},
+{
+"id": "w595951903",
+"position": [
+642.1,
+21.8,
+644.7
+],
+"intensityCd": 33057,
+"upCd": 30789,
+"lumens": 422982
+},
+{
+"id": "w226319125",
+"position": [
+-89.1,
+23.5,
+1013.6
+],
+"intensityCd": 50981,
+"upCd": 0,
+"lumens": 503159
+},
+{
+"id": "w172543258",
+"position": [
+107.6,
+24.6,
+1117.9
+],
+"intensityCd": 21276,
+"upCd": 37403,
+"lumens": 327493
+},
+{
+"id": "w595951078",
+"position": [
+360.6,
+22.5,
+792.6
+],
+"intensityCd": 44294,
+"upCd": 11075,
+"lumens": 471963
+},
+{
+"id": "w595951359",
+"position": [
+689.5,
+41.6,
+543.6
+],
+"intensityCd": 18136,
+"upCd": 0,
+"lumens": 178991
+},
+{
+"id": "w595951880",
+"position": [
+1333.8,
+43.3,
+304.1
+],
+"intensityCd": 23974,
+"upCd": 0,
+"lumens": 236613
+},
+{
+"id": "w33192533",
+"position": [
+-120.9,
+28.3,
+719.1
+],
+"intensityCd": 32082,
+"upCd": 294944,
+"lumens": 1243232
+},
+{
+"id": "w35920390",
+"position": [
+-6.1,
+18.5,
+1398.3
+],
+"intensityCd": 18059,
+"upCd": 23909,
+"lumens": 253350
+},
+{
+"id": "w32333198",
+"position": [
+117,
+45,
+56.1
+],
+"intensityCd": 70769,
+"upCd": 35425,
+"lumens": 809755
+},
+{
+"id": "w33195045",
+"position": [
+-500.8,
+28.5,
+165.8
+],
+"intensityCd": 54074,
+"upCd": 12366,
+"lumens": 572535
+},
+{
+"id": "w226288671",
+"position": [
+-1722.6,
+9.8,
+1925.9
+],
+"intensityCd": 15494,
+"upCd": 31089,
+"lumens": 250591
+},
+{
+"id": "w1434521688",
+"position": [
+-25.5,
+45.8,
+-406
+],
+"intensityCd": 33558,
+"upCd": 85286,
+"lumens": 599136
+},
+{
+"id": "w33192119",
+"position": [
+99.5,
+40.3,
+328.8
+],
+"intensityCd": 15287,
+"upCd": 20152,
+"lumens": 214183
+},
+{
+"id": "w595951347",
+"position": [
+344.9,
+33.5,
+561.1
+],
+"intensityCd": 17178,
+"upCd": 148443,
+"lumens": 635882
+},
+{
+"id": "w224521586",
+"position": [
+111.1,
+26.2,
+1019.9
+],
+"intensityCd": 16759,
+"upCd": 33447,
+"lumens": 270483
+},
+{
+"id": "w143796147",
+"position": [
+19.3,
+33.2,
+468
+],
+"intensityCd": 36860,
+"upCd": 6028,
+"lumens": 382736
+},
+{
+"id": "w224521587",
+"position": [
+110.7,
+27.6,
+978.3
+],
+"intensityCd": 15863,
+"upCd": 38950,
+"lumens": 278931
+},
+{
+"id": "w595952093",
+"position": [
+346.4,
+21.9,
+654.1
+],
+"intensityCd": 100081,
+"upCd": 34026,
+"lumens": 1094654
+},
+{
+"id": "w227678198",
+"position": [
+2183.3,
+69.7,
+225.5
+],
+"intensityCd": 10162,
+"upCd": 8959,
+"lumens": 128441
+},
+{
+"id": "w35967063",
+"position": [
+-102.8,
+21.9,
+797.5
+],
+"intensityCd": 16428,
+"upCd": 16,
+"lumens": 162188
+},
+{
+"id": "w565196374",
+"position": [
+2006.4,
+68.3,
+41.5
+],
+"intensityCd": 41485,
+"upCd": 26718,
+"lumens": 493381
+},
+{
+"id": "w223923170",
+"position": [
+275.9,
+33.3,
+679.7
+],
+"intensityCd": 48175,
+"upCd": 11009,
+"lumens": 510055
+},
+{
+"id": "w31553521",
+"position": [
+-103.8,
+28,
+316.1
+],
+"intensityCd": 28762,
+"upCd": 26734,
+"lumens": 367859
+},
+{
+"id": "w238249914",
+"position": [
+-504.4,
+24.9,
+434.5
+],
+"intensityCd": 10272,
+"upCd": 18387,
+"lumens": 159150
+},
+{
+"id": "w224554407",
+"position": [
+110.7,
+26.1,
+479.2
+],
+"intensityCd": 9807,
+"upCd": 8493,
+"lumens": 123470
+},
+{
+"id": "w595951312",
+"position": [
+403.5,
+18.3,
+405.8
+],
+"intensityCd": 30237,
+"upCd": 55186,
+"lumens": 471802
+},
+{
+"id": "w595951117",
+"position": [
+1404.2,
+49.4,
+213.9
+],
+"intensityCd": 17772,
+"upCd": 51097,
+"lumens": 335931
+},
+{
+"id": "w227736000",
+"position": [
+-970.3,
+12.4,
+24.2
+],
+"intensityCd": 61952,
+"upCd": 19718,
+"lumens": 673390
+},
+{
+"id": "w224519048",
+"position": [
+-29.5,
+36.9,
+157.5
+],
+"intensityCd": 12194,
+"upCd": 20,
+"lumens": 120414
+},
+{
+"id": "w224519047",
+"position": [
+-73.8,
+38.3,
+159.8
+],
+"intensityCd": 9817,
+"upCd": 66702,
+"lumens": 306438
+},
+{
+"id": "w23335190",
+"position": [
+-776.6,
+9.4,
+236.7
+],
+"intensityCd": 46411,
+"upCd": 35822,
+"lumens": 570598
+},
+{
+"id": "w172543253",
+"position": [
+22.8,
+23.2,
+808.5
+],
+"intensityCd": 42086,
+"upCd": 47945,
+"lumens": 565994
+},
+{
+"id": "w224509151",
+"position": [
+159.6,
+31.1,
+395.3
+],
+"intensityCd": 14725,
+"upCd": 97216,
+"lumens": 450742
+},
+{
+"id": "w396972970",
+"position": [
+-1074,
+0.7,
+237.8
+],
+"intensityCd": 181291,
+"upCd": 1775,
+"lumens": 1794846
+},
+{
+"id": "w1025251117",
+"position": [
+223.8,
+31.1,
+309.1
+],
+"intensityCd": 32788,
+"upCd": 7462,
+"lumens": 347043
+},
+{
+"id": "w595951268",
+"position": [
+498.9,
+18.6,
+401.5
+],
+"intensityCd": 25057,
+"upCd": 41784,
+"lumens": 378566
+},
+{
+"id": "w35961941",
+"position": [
+-271.7,
+14.1,
+1628.8
+],
+"intensityCd": 18364,
+"upCd": 0,
+"lumens": 181242
+},
+{
+"id": "w595951861",
+"position": [
+477.8,
+10.6,
+1035.5
+],
+"intensityCd": 21603,
+"upCd": 0,
+"lumens": 213214
+},
+{
+"id": "w224014497",
+"position": [
+-225.7,
+23.3,
+641.9
+],
+"intensityCd": 13460,
+"upCd": 99149,
+"lumens": 444327
+},
+{
+"id": "w595952025",
+"position": [
+593.3,
+26.7,
+404.9
+],
+"intensityCd": 20234,
+"upCd": 54588,
+"lumens": 371192
+},
+{
+"id": "w127834901",
+"position": [
+834.5,
+30,
+564.9
+],
+"intensityCd": 7937,
+"upCd": 0,
+"lumens": 78332
+},
+{
+"id": "w1147771471",
+"position": [
+356.9,
+13,
+718.6
+],
+"intensityCd": 16646,
+"upCd": 1040,
+"lumens": 167552
+},
+{
+"id": "w1188140573",
+"position": [
+-596.9,
+17,
+402
+],
+"intensityCd": 21243,
+"upCd": 8850,
+"lumens": 237465
+},
+{
+"id": "w33647823",
+"position": [
+1023.8,
+110.9,
+-936.8
+],
+"intensityCd": 36458,
+"upCd": 3457,
+"lumens": 370684
+},
+{
+"id": "w595951190",
+"position": [
+492.8,
+26.8,
+270
+],
+"intensityCd": 12095,
+"upCd": 17786,
+"lumens": 175251
+},
+{
+"id": "w230130107",
+"position": [
+2527.2,
+68.4,
+1379.2
+],
+"intensityCd": 11673,
+"upCd": 81138,
+"lumens": 370112
+},
+{
+"id": "w33192128",
+"position": [
+-92.7,
+32.4,
+155
+],
+"intensityCd": 7616,
+"upCd": 237,
+"lumens": 75910
+},
+{
+"id": "w227696400",
+"position": [
+457.8,
+48.5,
+-189.1
+],
+"intensityCd": 18962,
+"upCd": 27802,
+"lumens": 274492
+},
+{
+"id": "w1318908404",
+"position": [
+26.5,
+30.7,
+311.6
+],
+"intensityCd": 14133,
+"upCd": 7112,
+"lumens": 161828
+},
+{
+"id": "w33155179",
+"position": [
+245,
+6.5,
+1203.5
+],
+"intensityCd": 61919,
+"upCd": 6110,
+"lumens": 630316
+}
+]
+}

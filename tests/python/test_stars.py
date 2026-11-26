@@ -36,12 +36,33 @@ def test_black_body_colour_runs_from_red_to_blue():
 
 def test_encode_layout_and_rounding():
     stars, _ = bs.parse(ROWS[3:])
-    rec = np.frombuffer(bs.encode(stars), dtype=[("v", "<i2", 3), ("mag", "<i2"), ("rgb", "u1", 3), ("flags", "u1")])
-    assert rec.itemsize == bs.RECORD == 12
+    rec = np.frombuffer(bs.encode(stars), dtype=bs.DTYPE)
+    assert rec.itemsize == bs.RECORD == 10
     assert rec["mag"][0] == -1460
-    v = rec["v"][0] / 32767
-    assert abs(np.linalg.norm(v) - 1) < 1e-4
+    v = bs.oct_decode(*(rec["oct"][0] / bs.OCT_SCALE * 2 - 1))
+    assert abs(np.linalg.norm(v) - 1) < 1e-9
     assert rec["flags"][0] & bs.FLAGS["multiple"]
+
+
+def test_octahedral_round_trip_within_0_0035_degree():
+    rng = np.random.default_rng(7)
+    worst = 0
+    for v in rng.normal(size=(4000, 3)):
+        v = v / np.linalg.norm(v)
+        o = np.round((np.array(bs.oct_encode(v)) * 0.5 + 0.5) * bs.OCT_SCALE) / bs.OCT_SCALE * 2 - 1
+        back = bs.oct_decode(*o)
+        worst = max(worst, np.degrees(np.arccos(min(1, float(np.dot(back, v))))))
+    assert worst < 0.0036
+    # the poles and the octahedron's edges
+    for v in [(0, 0, 1), (0, 0, -1), (1, 0, 0), (0, -1, 0), (0.6, 0, -0.8)]:
+        o = np.round((np.array(bs.oct_encode(v)) * 0.5 + 0.5) * bs.OCT_SCALE) / bs.OCT_SCALE * 2 - 1
+        assert np.degrees(np.arccos(min(1, float(np.dot(bs.oct_decode(*o), v))))) < 0.0036
+
+
+def test_committed_output_is_within_its_gzip_budget():
+    import gzip
+    blob = (ROOT / "public/data/sky/stars.bin").read_bytes()
+    assert len(gzip.compress(blob, 9)) < 80_000  # plan 01, section 9.3
 
 
 def test_committed_output_matches_its_sidecar():

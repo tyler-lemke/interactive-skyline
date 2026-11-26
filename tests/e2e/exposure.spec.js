@@ -58,7 +58,10 @@ test('Camera mode: a seek lands within 0.3 EV of the settled exposure; settled, 
   await page.evaluate(() => window.__skyline.setSetting('exposureMode', 'camera'));
   expect(await page.evaluate(() => window.__skyline.look.exposure.metering)).toBe(true);
   // software frames take seconds; on a timeout, say where the exposure stood
-  const settle = () => page.waitForFunction(() => window.__skyline.look.exposure.state.settled, null, { timeout: 600_000 }).catch(async (e) => {
+  // phase 4: the night's own light (the city's lights and the sky glow's volume, from a worker, for each hour's air) is
+  // in before the exposure counts as settled: the first round of seeks came 3 to 5 s after boot, before it, and the
+  // revisit of 21 h then metered a sky with the glow (1.96 EV) against one without (0.97)
+  const settle = () => page.evaluate(() => window.__skyline.night && window.__skyline.night.ready()).then(() => page.waitForFunction(() => window.__skyline.look.exposure.state.settled, null, { timeout: 600_000 })).catch(async (e) => {
     console.log('not settled', JSON.stringify(await page.evaluate(() => { const x = window.__skyline.look.exposure, st = x.state; return { ...st, biases: st.biases.length, reading: x.lastReadingEv, frames: window.__skyline.perf.frames(), tier: window.__skyline.loop.tier }; })));
     throw e;
   });

@@ -55,5 +55,7 @@ export async function stage(page, { view, look }) {
   await page.waitForFunction(() => getComputedStyle(document.getElementById('loading')).opacity === '0');
   // phase 2: the exposure has settled (Eye mode, the default, at once; Camera mode once metered), so nothing then renders
   await page.waitForFunction(() => { const l = window.__skyline.look; return !l || l.exposure.state.settled; }, null, { timeout: 300_000 });
+  // phase 4: the city's lights, the sky glow's tables and the stars are in (they arrive from a worker and a fetch)
+  await page.evaluate(() => window.__skyline.night && window.__skyline.night.ready());
   await frames(page, 2);
 }

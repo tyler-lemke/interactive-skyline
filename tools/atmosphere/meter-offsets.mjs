@@ -12,7 +12,8 @@ const { chromium } = require('@playwright/test');
 const [base, outFile, query = 'backend=webgl&nobench=1&q=high'] = process.argv.slice(2);
 const NO_WEATHER = '--host-resolver-rules=MAP *.open-meteo.com ~NOTFOUND, MAP aviationweather.gov ~NOTFOUND, MAP api.weather.gov ~NOTFOUND, MAP mesonet.agron.iastate.edu ~NOTFOUND';
 const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', NO_WEATHER] });
-const ALTS = [60, 30, 10, 2, -3, -6, -9, 'night'];
+// phase 4: ALTS=night (comma-separated; 'night' or degrees) runs a subset
+const ALTS = process.env.ALTS ? process.env.ALTS.split(',').map((a) => (a === 'night' ? a : +a)) : [60, 30, 10, 2, -3, -6, -9, 'night'];
 const VIEWS = { lv: ['east', 'strat', 'aerial'], slc: ['ensign', 'aerial'] };
 const rows = [];
 for (const city of ['lv', 'slc']) {
@@ -40,6 +41,7 @@ for (const city of ['lv', 'slc']) {
         if (alt === 'night') s.env.unfreeze();
         s.env.freeze(alt === 'night' ? { time: Date.UTC(2026, 2, 19, 5) } : { time: Date.UTC(2026, 2, 19, 5), sunAzAlt: [245, alt] });
         ex.setMode('camera');
+        if (s.night) await s.night.ready(); // phase 4: the sky glow arrives from a worker; meter the night with it
         s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
         const out = [];
         const h = Math.hypot(pose.dir[0], pose.dir[2]);
