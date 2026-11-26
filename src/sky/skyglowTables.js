@@ -14,6 +14,7 @@ import {
   length, dot, Loop, If, Break, floor,
 } from 'three/tsl';
 import * as G from './skyglow.cpu.js';
+import { tableTargets } from './skyglowTargets.js';
 import { EFFECTIVE_RADIUS } from '../core/earth.js';
 
 const PT_G = 17, PT_MU = 33; // skyglow.cpu.js phaseTable's layout
@@ -32,20 +33,10 @@ function toHalfBits(v) {
  * @param {{ renderer: object, spec: object, volumes: object[] }} o  volumes: the three Data3DTextures (street, rest,
  *   buildings), rgba = net flux xyz, scalar illuminance, times STORE_SCALE
  */
-export function createGpuTables({ renderer, spec, volumes }) {
-  const target = (w, h, repeatU) => {
-    const rt = new RenderTarget(w, h, { type: HalfFloatType, depthBuffer: false });
-    const t = rt.texture;
-    t.minFilter = t.magFilter = LinearFilter;
-    t.wrapS = repeatU ? RepeatWrapping : ClampToEdgeWrapping;
-    t.wrapT = ClampToEdgeWrapping;
-    t.generateMipmaps = false;
-    return rt;
-  };
-  const { az: SA, el: SE } = G.SKY_TABLE;
+export function createGpuTables({ renderer, spec, volumes, targets = tableTargets() }) {
   const { az: HA, el: HE, slices: HS, maxM: HMAX } = G.HAZE_TABLE;
-  const skyRT = target(SA, SE, true);
-  const hazeRT = target(HA * HS, HE, false);
+  const { skyRT, hazeRT } = targets;
+  void HE;
 
   const phaseTex = new DataTexture(new Uint16Array(PT_MU * PT_G * 4), PT_MU, PT_G, RGBAFormat, HalfFloatType);
   phaseTex.minFilter = phaseTex.magFilter = LinearFilter;

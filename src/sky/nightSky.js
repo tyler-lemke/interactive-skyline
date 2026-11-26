@@ -15,12 +15,9 @@ import { createSkyglow, emitterZenith } from './skyglow.js';
 import * as G from './skyglow.cpu.js';
 import { createStars } from './stars.js';
 import { createMilkyWay, LOAD_BELOW_MAG } from './milkyWay.js';
-import { createBeam } from './beam.js';
 import { createLightRegistry, registerBuildings, restHourCurve } from './lightRegistry.js';
-import { decodeNightLightsGrid, decodeLampCells, createNightLights } from './nightlights.js';
 import { ground, setGroundEmission, setGroundMap, setDrawnMask, toUV } from './nightlightsGpu.js';
 import { mapBox } from './groundMap.js';
-import { decodeLampPack } from '../drive/lights/pack.js';
 import { limitingMagnitude, bortleClass, milkyWayVisible } from './visibility.js';
 import { zonedParts } from '../core/time.js';
 import { luminanceFromEv100, magArcsec2FromCdM2, cdM2FromMagArcsec2, luxFromMagnitude } from '../core/units.js';
@@ -112,7 +109,7 @@ export function createNightSky(app) {
     // High and Ultra, not under reduced motion. It depends on the state alone, never on how the loop happens to be
     // running (that made two captures of one paused instant differ, Drive's same-pose checks), and its time is the
     // simulation's, so an instant always shows the same stars and a paused clock holds them still
-    const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes
+    const twinkleOk = levelNow() !== 'low' && !reducedMotion.matches && !settings.reduceFlashes && settings.twinkle !== false
       && app.clock.playing && Math.abs(app.clock.rate) <= 10;
     st.lastTwinkleS = (t / 1000) % 86400;
     const look = app.look ? app.look.current : null;
@@ -139,6 +136,7 @@ export function createNightSky(app) {
 
   // ---------------------------------------------------------------- the city
   let cityPromise = null;
+  const NL = { createNightLights: null }; // the night-lights module, loaded with the city's lights
   let cityAttached; const cityAttachedP = new Promise((r) => { cityAttached = r; }); // whenever the city is attached
   /**
    * Ask for the city's lights (main.js, once the buildings exist): made once the boot's benchmark has run (or at once
@@ -164,6 +162,8 @@ export function createNightSky(app) {
     } catch (e) { console.warn('no night-lights grid for this city; the night has no city light', e.message); return false; }
     const [metroBuf, lampBuf] = await Promise.all([get(meta.grids.metro.file, 'bin'), lampMeta ? get(lampMeta.file, 'bin').catch(() => null) : null]);
     await benchWait(); // the boot's fill-rate benchmark first (src/render/setupQuality.js)
+    const { decodeNightLightsGrid, decodeLampCells, createNightLights } = await import('./nightlights.js'); // with the night
+    NL.createNightLights = createNightLights;
     city.meta = meta;
     city.lights = lights;
     city.metro = decodeNightLightsGrid(meta.grids.metro, metroBuf);
@@ -201,7 +201,7 @@ export function createNightSky(app) {
     const share = registry.satelliteShare(g, city.k);
     const { base, capped } = registry.baseRadiance(g.radiance, share);
     city.baseCapped = capped;
-    city.nl = createNightLights({ meta: { ...city.meta, calibration: { ...(city.meta.calibration || {}), k: city.k } }, metro: g, k: city.k, base });
+    city.nl = NL.createNightLights({ meta: { ...city.meta, calibration: { ...(city.meta.calibration || {}), k: city.k } }, metro: g, k: city.k, base });
     const cells = city.lampOverride || city.lamps;
     const lamps = cells ? { sodium: cells.sodiumLm, led: cells.ledLm, other: cells.otherLm } : null;
     const em = G.buildEmission({ grid: { x0: g.x0, y0: g.y0, step: g.step, nx: g.nx, ny: g.ny }, radiance: base, ratio: g.ratio, lamps, k: city.k, ledFactor: city.ledFactor });
@@ -243,6 +243,7 @@ export function createNightSky(app) {
       lampsP = fetch(base + 'lamps-drive.json').then((r) => (r.ok ? r.json() : null)).then(async (meta) => {
         if (!meta) return null;
         const buf = await fetch(base + (meta.file || 'lamps-drive.bin')).then((r) => r.arrayBuffer());
+        const { decodeLampPack } = await import('../drive/lights/pack.js');
         const p = decodeLampPack(meta, buf);
         let n = 0; for (let i = 0; i < p.count; i++) if (!p.enclosed[i]) n++;
         const x = new Float32Array(n), y = new Float32Array(n), lumens = new Float32Array(n);
@@ -446,6 +447,7 @@ export function createNightSky(app) {
       if (!city.beamSpec) return null;
       const extra = attractions.find(city.beamSpec.extra);
       if (!extra) return null;
+      const { createBeam } = await import('./beam.js'); // with the night, not at boot
       beam = createBeam({ atm, scene, peakCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, heightM: city.beamSpec.heightM });
       const owner = app.tall.find((t) => t.data.id === city.beamSpec.buildingId) || null;
       beam.attach(extra, owner);

@@ -19,7 +19,7 @@ import { exposure } from '../render/materials/shared.js';
 import { colorTemperatureToLinearSrgb, magArcsec2FromCdM2 } from '../core/units.js';
 import * as G from './skyglow.cpu.js';
 import { createSkyglowEngine } from './skyglow.worker.js';
-import { createGpuTables } from './skyglowTables.js';
+import { tableTargets } from './skyglowTargets.js';
 
 const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 /** Stored values are times this (mcd/m2, mlux) so faint light keeps its digits in half floats. */
@@ -94,8 +94,10 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
 
   // the camera's tables: marched on the GPU from the exact camera before each frame that moved it (skyglowTables.js),
   // so a moving frame holds the same tables as a settled one; without a renderer (unit tests) the worker's tables
-  const gpu = renderer ? createGpuTables({ renderer, spec, volumes: vols }) : null;
-  const skyTex = texture(gpu ? gpu.skyTexture : sky), hazeTex = texture(gpu ? gpu.hazeTexture : haze), volTex = vols.map((t) => texture3D(t));
+  // (the targets now, read by the sky's nodes; the passes' module with the night, in start())
+  const targets = renderer ? tableTargets() : null;
+  let gpu = null, gpuLoading = null;
+  const skyTex = texture(targets ? targets.skyRT.texture : sky), hazeTex = texture(targets ? targets.hazeRT.texture : haze), volTex = vols.map((t) => texture3D(t));
   /** rgb from the three channels' values `t` (vec3) with the weights and colours, pre-exposed (cd/m2 x exposure). */
   const colour = (t) => U.colours[0].mul(t.x.mul(U.weights.x)).add(U.colours[1].mul(t.y.mul(U.weights.y))).add(U.colours[2].mul(t.z.mul(U.weights.z)))
     .mul(exposure).mul(1 / STORE_SCALE);
@@ -167,6 +169,10 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
   function start() {
     if (st.started) return;
     st.started = true;
+    if (targets && !gpuLoading) {
+      gpuLoading = import('./skyglowTables.js').then((m) => { gpu = m.createGpuTables({ renderer, spec, volumes: vols, targets }); glow.gpuTables = gpu; if (glow.visible() && mayAskForFrame()) invalidate(); })
+        .catch((e) => console.warn('sky glow tables failed to load', e));
+    }
     if (useWorker) {
       try {
         worker = new Worker(new URL('./skyglow.worker.js', import.meta.url), { type: 'module' });
@@ -213,13 +219,13 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     if (!st.wanted || st.wanted === key) applyTables(entry);
     // a result lands at any moment; a frame it asked for in the middle of another mode's settling (Drive's camera
     // easing into a pose) changed what that mode drew (mayAskForFrame says when not to; that mode's settle draws it)
-    if ((!gpu || res.volume) && glow.visible() && mayAskForFrame()) invalidate();
+    if ((!targets || res.volume) && glow.visible() && mayAskForFrame()) invalidate();
     flushWaiters();
   }
   /** Put a set of tables on the GPU (sky, haze) and in the CPU twin's place. */
   function applyTables(entry) {
     st.skyTable = entry.sky;
-    if (gpu) { st.camera = entry.camera; st.zenith = entry.zenith; st.twinShown = entry.camera.join(','); return; } // the CPU twin's (the GPU marches its own)
+    if (targets) { st.camera = entry.camera; st.zenith = entry.zenith; st.twinShown = entry.camera.join(','); return; } // the CPU twin's (the GPU marches its own)
     sky.image.data.set(entry.skyHalf);
     sky.needsUpdate = true;
     haze.image.data.set(entry.hazeHalf);
@@ -246,7 +252,7 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
   const glow = {
     nodes, uniforms: U, textures: { sky, haze, volumes: vols }, spec,
     /** the GPU's tables (skyglowTables.js; null without a renderer): tests read them back */
-    gpuTables: gpu,
+    gpuTables: null,
     get stats() { return { ...st.stats, pending: st.pending, started: st.started, volumeVersion: st.volumeVersion, camera: st.camera && st.camera.slice() }; },
     /** Whether any city light is on (the textures matter). */
     visible: () => U.weights.value.x + U.weights.value.y + U.weights.value.z > 1e-6,
@@ -294,8 +300,8 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       // by day (no weight on any channel) neither the GPU's tables nor the twin's are made: nothing would show them
       if (!st.started || !lastSetup || !glow.visible()) return;
       const p = camera.getWorldPosition ? camera.getWorldPosition(tmpV) : camera;
+      st.camPos = [p.x, Math.max(p.y, 1), p.z];
       if (gpu) {
-        st.camPos = [p.x, Math.max(p.y, 1), p.z];
         if (gpu.update(st.camPos, st.medium, st.volume ? st.volumeVersion : 0)) { st.shown = st.camPos.join(','); st.stats.gpuTables = gpu.passes; onTables(); }
       }
       const cam = latticePoint([p.x, Math.max(p.y, 1), p.z]);
@@ -303,12 +309,15 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       if (key === st.wanted) return;
       st.wanted = key; st.wantedPoint = cam;
       const hit = cache.get(key);
-      if (hit) { if ((gpu ? st.twinShown : st.shown) !== key) applyTables(hit); return; } // (prepare runs inside a frame: it draws them)
+      if (hit) { if ((targets ? st.twinShown : st.shown) !== key) applyTables(hit); return; } // (prepare runs inside a frame: it draws them)
       st.sentCamera = cam;
       post({ camera: cam });
     },
     /** Wait until no rebuild is pending (tests, loop.settle). */
-    settled() { return new Promise((resolve) => { if (!st.pending && !st.editTimer) resolve(); else st.waiters.push(resolve); }); },
+    settled() {
+      const done = new Promise((resolve) => { if (!st.pending && !st.editTimer) resolve(); else st.waiters.push(resolve); });
+      return gpuLoading ? Promise.all([done, gpuLoading]).then(() => {}) : done;
+    },
     demand: () => ((st.pending || st.editTimer) && glow.visible() ? 'ambient' : 'idle'),
     get pending() { return st.pending || !!st.editTimer; },
     start,
@@ -322,7 +331,7 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     },
     /** The artificial zenith at `pos` (default: the camera the tables were made for): { cdM2, magArcsec2, channels }. */
     zenith(pos = null, w = weightsArr) {
-      const at = pos || (gpu ? st.camPos : null);
+      const at = pos || (targets ? st.camPos : null);
       const ch = at ? glow.luminance(at, [0, 1, 0], [1, 1, 1])?.channels : st.zenith;
       if (!ch) return null;
       const cdM2 = G.combine(ch, w);

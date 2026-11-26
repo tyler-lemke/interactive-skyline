@@ -321,6 +321,25 @@ test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
   });
 });
 
+test.describe('the twinkle switch (T4.10, the second pass)', () => {
+  test('in #sky, saved with the settings, and off with its switch disabled when the device asks for reduced motion', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1');
+    await page.locator('#sky-toggle').click();
+    const box = page.locator('#sky-twinkle');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    expect(await page.evaluate(() => window.__skyline.settings.twinkle)).toBe(false);
+    await box.check();
+    expect(await page.evaluate(() => window.__skyline.settings.twinkle)).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(box).toBeDisabled();
+    await expect(box).not.toBeChecked();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(box).toBeEnabled();
+    await expect(box).toBeChecked();
+  });
+});
+
 test.describe('an idle night (T4.10, decision 29)', () => {
   test('with the clock paused and the camera still, a night with stars, glow and the beam draws no frame', async ({ page }) => {
     await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');

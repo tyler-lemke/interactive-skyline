@@ -26,6 +26,22 @@ export function initNightRows(app) {
     schedule();
   };
   slider.addEventListener('input', () => set(Number(slider.value)));
+
+  // twinkle (T4.10): the visitor's switch, saved with the settings; off, and the switch with it, whenever the system
+  // asks for reduced motion
+  const twinkle = document.getElementById('sky-twinkle');
+  if (twinkle) {
+    const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const show = () => {
+      const r = !!(reduced && reduced.matches);
+      twinkle.disabled = r;
+      twinkle.checked = !r && app.settings.twinkle !== false;
+      twinkle.parentElement.title = r ? 'Off: this device asks for reduced motion' : '';
+    };
+    twinkle.addEventListener('change', () => { app.setSetting('twinkle', twinkle.checked); app.invalidate(); });
+    if (reduced && reduced.addEventListener) reduced.addEventListener('change', () => { show(); app.invalidate(); });
+    show();
+  }
   slider.addEventListener('dblclick', () => set(100));
   // another control (a test, freeze) may set the factor: follow it
   app.env.on('lights', (f) => { const v = Math.round(f * 100); if (Number(slider.value) !== v) { slider.value = String(v); out.value = label(v); } schedule(); });
