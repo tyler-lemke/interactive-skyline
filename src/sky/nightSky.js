@@ -129,6 +129,10 @@ export function createNightSky(app) {
   // made Drive's same-pose frames differ: the atmosphere's lazy table rebuilds depend on which frames were drawn);
   // tests and tools wait with ready()
   loop.add({ update: frame }, 45);
+  // work that will ask for its frame when it lands (the worker's rebuild, the ground's bake, the night's modules and
+  // files): loop.settle() waits for it (src/render/frameLoop.js pending), so a test that settles and then counts frames
+  // or takes a picture does not race it; no frame is asked for while it waits
+  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || (milky.loading && !milky.loaded));
   /** The boot's fill-rate benchmark has run: the night's GPU and worker work may begin (setupQuality.js benchDone). */
   /** A frame only if the night is near: by day the city's light changes nothing on screen (an idle day stays idle). */
   const askFrame = () => { const s = env.state; if (!s || s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) invalidate(); };
@@ -220,7 +224,8 @@ export function createNightSky(app) {
     city.emission = em;
     city.share = share;
     setGroundEmission(em);
-    city.bake = bakeGround(); // the fine map, in a worker
+    city.baking = true;
+    city.bake = bakeGround().finally(() => { city.baking = false; }); // the fine map, in a worker
     const streetLumens = cells ? sums(cells) : null;
     skyglow.setSources({ emission: em, emitters: glowEmitters(), medium: G.glowMedium(atm.params), gamma: city.gamma, streetLumens });
     city.terms = cityTermsFrom(em);
@@ -441,7 +446,10 @@ export function createNightSky(app) {
     const z = skyglow.zenith();
     if (!z || !(z.cdM2 > 0) || !skyglow.visible()) return null;
     const ids = new Set(buildingIds);
-    const ems = registry.all().filter((e) => ids.has(e.buildingId) && (e.distribution === 'facade')).map(escaped);
+    // what the volume holds of them, as glowEmitters() puts it there: facades (times the escape fraction) and upward
+    // emitters (the fountain) as faces looking up
+    const ems = registry.all().filter((e) => ids.has(e.buildingId) && (e.distribution === 'facade' || e.distribution === 'upward'))
+      .map((e) => (e.distribution === 'upward' ? { ...e, intensityCd: 0, upCd: e.intensityCd } : escaped(e)));
     const own = emitterZenith(ems, pos || (z && skyglow.stats.camera) || [0, 2, 0], G.glowMedium(atm.params), city.gamma) * skyglow.weights[2];
     return own / z.cdM2;
   }

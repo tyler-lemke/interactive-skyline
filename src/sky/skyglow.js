@@ -160,11 +160,17 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
   let worker = null, engine = null;
   const cache = new Map(); // lattice key -> tables (Map order: oldest first)
   const CACHE_SIZE = 32;
+  // each request carries a sequence number; a result answers the last one the engine had taken when it ran, so the
+  // sky glow is pending until the result for the latest request is in (the worker coalesces requests, and one sent
+  // during a long build is answered by a second result: the first alone must not end the wait)
+  let seq = 0;
   const post = (msg) => {
     st.pending = true;
-    if (worker) { worker.postMessage(msg); return; }
-    engine.take(msg);
-    setTimeout(() => { const res = engine.run(); onResult(res || { idle: true }); }, 0);
+    const m = { ...msg, seq: ++seq };
+    if (worker) { worker.postMessage(m); return; }
+    engine.take(m);
+    const asked = seq;
+    setTimeout(() => { const res = engine.run(); onResult({ ...(res || { idle: true }), seq: asked }); }, 0);
   };
   function start() {
     if (st.started) return;
@@ -187,7 +193,7 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
   function resend() { if (lastSetup) post({ ...lastSetup, emitters: lastSetup.emitters, camera: st.sentCamera || st.camera || [0, 2, 0] }); }
 
   function onResult(res) {
-    st.pending = false;
+    st.pending = res && res.seq !== undefined ? res.seq < seq : false;
     if (!res || res.idle) { flushWaiters(); return; }
     st.stats.results++;
     st.stats.ms = res.ms;
@@ -319,7 +325,7 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       return gpuLoading ? Promise.all([done, gpuLoading]).then(() => {}) : done;
     },
     demand: () => ((st.pending || st.editTimer) && glow.visible() ? 'ambient' : 'idle'),
-    get pending() { return st.pending || !!st.editTimer; },
+    get pending() { return st.pending || !!st.editTimer || !!(gpuLoading && !gpu); },
     start,
 
     // ---------------------------------------------------------------- the CPU twin (section 5.4)
