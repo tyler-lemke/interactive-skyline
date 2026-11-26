@@ -54,11 +54,23 @@ export function glowMedium(p) {
     mieSca: p.mieScattering[i] / 1000, mieExt: p.mieExtinction[i] / 1000, mieH: p.mieScaleHeight * 1000,
     bgSca: p.bgScattering[i] / 1000, bgExt: p.bgExtinction[i] / 1000, bgH: p.bgScaleHeight * 1000,
     ozone: 0, g: p.miePhaseG,
+    // the aerosol layer's top and fade (decision 34 of the sky branch; m): its scale height may be negative (a layer
+    // that grows toward its top, the day's aerosol left aloft after sunset), so it must end there
+    mieTop: Number.isFinite(p.mieTop) && p.mieTop < 900 ? p.mieTop * 1000 : Infinity, mieFade: (p.mieTopFade ?? 1) * 1000,
   };
 }
 
+/** The aerosol layer's density at height h (m) above the ground, relative to the ground's (src/sky/atmosphere/cpu.js mieDensity). */
+export function mieDensity(m, h) {
+  if (!Number.isFinite(m.mieTop)) return Math.exp(-h / m.mieH);
+  const t = Math.min(1, Math.max(0, (h - (m.mieTop - m.mieFade)) / m.mieFade)), s = 1 - t * t * (3 - 2 * t);
+  return Math.exp(-Math.min(h, m.mieTop) / m.mieH) * s * s;
+}
+/** Where an optical depth takes the layer to end: its top less half the fade (a sharp edge in place of the fade). */
+const mieEdge = (m) => (Number.isFinite(m.mieTop) ? m.mieTop - m.mieFade / 2 : Infinity);
+
 /** The vertical optical depth from the ground to space (550 nm). */
-export const verticalDepth = (m) => m.ray * m.rayBase * m.rayH + m.mieExt * m.mieH + m.bgExt * m.bgH;
+export const verticalDepth = (m) => m.ray * m.rayBase * m.rayH + m.mieExt * m.mieH * (1 - Math.exp(-mieEdge(m) / m.mieH)) + m.bgExt * m.bgH;
 
 /** e^(-dh/H) average over a segment, H (1 - e^(-dh/H)) / dh, robust at dh -> 0 */
 const layerMean = (dh, H) => {
@@ -68,8 +80,14 @@ const layerMean = (dh, H) => {
 /** Optical depth of a straight segment of length `len` from height h0 to h1 (above the ground). */
 export function slantDepth(m, h0, h1, len) {
   const lo = Math.max(0, Math.min(h0, h1)), dh = Math.abs(h1 - h0);
-  return len * (m.ray * m.rayBase * Math.exp(-lo / m.rayH) * layerMean(dh, m.rayH)
-    + m.mieExt * Math.exp(-lo / m.mieH) * layerMean(dh, m.mieH) + m.bgExt * Math.exp(-lo / m.bgH) * layerMean(dh, m.bgH));
+  // the aerosol layer up to its edge only (the share of the segment below it)
+  const edge = mieEdge(m);
+  let mie = 0;
+  if (lo < edge) {
+    const hi = lo + dh, top = Math.min(hi, edge), share = dh > 0 ? (top - lo) / dh : 1;
+    mie = m.mieExt * Math.exp(-lo / m.mieH) * layerMean(top - lo, m.mieH) * share;
+  }
+  return len * (m.ray * m.rayBase * Math.exp(-lo / m.rayH) * layerMean(dh, m.rayH) + mie + m.bgExt * Math.exp(-lo / m.bgH) * layerMean(dh, m.bgH));
 }
 
 export const rayleighPhase = (c) => (3 / (16 * Math.PI)) * (1 + c * c);
@@ -365,7 +383,7 @@ function lookupPhase(t, gIn, mu) {
 /** Light scattered toward -v per metre at height h from the 12 fluence numbers, per channel, into out[0..2]. */
 function inscatter(f, h, vx, vy, vz, m, out) {
   const ray = m.ray * m.rayBase * Math.exp(-h / m.rayH);
-  const mie = m.mieSca * Math.exp(-h / m.mieH) + m.bgSca * Math.exp(-h / m.bgH);
+  const mie = m.mieSca * mieDensity(m, h) + m.bgSca * Math.exp(-h / m.bgH);
   const t = m.phase || (m.phase = phaseTable(m.g));
   for (let c = 0; c < NC; c++) {
     const o = 4 * c, E = f[o];
@@ -556,7 +574,7 @@ export function directZenith(em, m, pos, { gamma = 0, samples = MARCH_SAMPLES, t
     tauV += slantDepth(m, prevH, h, h - prevH);
     prevH = h;
     const ray = m.ray * m.rayBase * Math.exp(-h / m.rayH);
-    const mie = m.mieSca * Math.exp(-h / m.mieH) + m.bgSca * Math.exp(-h / m.bgH);
+    const mie = m.mieSca * mieDensity(m, h) + m.bgSca * Math.exp(-h / m.bgH);
     const Tv = Math.exp(-tauV);
     for (let ch = 0; ch < 2; ch++) {
       const A = ch === 0 ? em.street.a : em.rest.a, B = ch === 0 ? em.street.b : em.rest.b;

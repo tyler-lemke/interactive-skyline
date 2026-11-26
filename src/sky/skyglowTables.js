@@ -48,6 +48,8 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
     cam: uniform(new Vector3()),
     ray: uniform(0), rayBase: uniform(1), rayH: uniform(8000),
     mieSca: uniform(0), mieExt: uniform(0), mieH: uniform(1200),
+    // the aerosol layer's top and fade (m; a top far above anything when there is none) and where optical depths end it
+    mieTop: uniform(1e9), mieFade: uniform(1000), mieEdge: uniform(1e9),
     bgSca: uniform(0), bgExt: uniform(0), bgH: uniform(1000),
   };
   const volTex = volumes.map((t) => texture3D(t));
@@ -62,9 +64,17 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
   // optical depth of a straight segment from height h0 to h1 (slantDepth)
   const slant = (h0, h1, len) => {
     const lo = max(min(h0, h1), 0), dh = abs(h1.sub(h0));
+    // the aerosol layer up to its edge only (skyglow.cpu.js slantDepth)
+    const top = min(lo.add(dh), U.mieEdge), share = select(dh.greaterThan(0), top.sub(lo).div(max(dh, 1e-9)), float(1));
+    const mie = select(lo.lessThan(U.mieEdge), U.mieExt.mul(exp(lo.negate().div(U.mieH))).mul(layerMean(max(top.sub(lo), 0), U.mieH)).mul(share), float(0));
     return len.mul(U.ray.mul(U.rayBase).mul(exp(lo.negate().div(U.rayH))).mul(layerMean(dh, U.rayH))
-      .add(U.mieExt.mul(exp(lo.negate().div(U.mieH))).mul(layerMean(dh, U.mieH)))
+      .add(mie)
       .add(U.bgExt.mul(exp(lo.negate().div(U.bgH))).mul(layerMean(dh, U.bgH))));
+  };
+  // the aerosol layer's density (skyglow.cpu.js mieDensity)
+  const mieDensity = (h) => {
+    const t = clamp(h.sub(U.mieTop.sub(U.mieFade)).div(U.mieFade), 0, 1), f = float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2))));
+    return exp(min(h, U.mieTop).negate().div(U.mieH)).mul(f).mul(f);
   };
   // the volume at a point (sampleVolume: clamp-to-edge trilinear at the warped coordinates, zero outside the box)
   const warp = (x) => x.sign().mul(sqrt(min(abs(x).div(halfM), 1))).mul(0.5).add(0.5);
@@ -76,7 +86,7 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
   // light scattered toward -v per metre at height h, per channel (inscatter, with phaseTable's bilinear lookup)
   const inscatter = (x, h, z, v) => {
     const ray = U.ray.mul(U.rayBase).mul(exp(h.negate().div(U.rayH)));
-    const mie = U.mieSca.mul(exp(h.negate().div(U.mieH))).add(U.bgSca.mul(exp(h.negate().div(U.bgH))));
+    const mie = U.mieSca.mul(mieDensity(h)).add(U.bgSca.mul(exp(h.negate().div(U.bgH))));
     const ch = [0, 1, 2].map((c) => {
       const f = sampleAt(x, h, z, c);
       const E = f.w, Fl = length(f.xyz);
@@ -178,7 +188,7 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
     /** Draw both tables for camera position `p` ([x, y, z]) if it, the volume or the medium changed. True if drawn. */
     update(p, medium, volumeVersion) {
       if (!medium || !volumeVersion) return false;
-      const key = `${p[0]},${p[1]},${p[2]}|${volumeVersion}|${medium.ray},${medium.mieSca},${medium.mieExt},${medium.bgSca},${medium.g}`;
+      const key = `${p[0]},${p[1]},${p[2]}|${volumeVersion}|${medium.ray},${medium.mieSca},${medium.mieExt},${medium.mieH},${medium.mieTop},${medium.bgSca},${medium.g}`;
       if (key === lastKey) return false;
       lastKey = key;
       if (medium.g !== phaseG) {
@@ -193,6 +203,9 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       U.cam.value.set(p[0], Math.max(p[1], 1), p[2]);
       U.ray.value = medium.ray; U.rayBase.value = medium.rayBase; U.rayH.value = medium.rayH;
       U.mieSca.value = medium.mieSca; U.mieExt.value = medium.mieExt; U.mieH.value = medium.mieH;
+      const finiteTop = Number.isFinite(medium.mieTop);
+      U.mieTop.value = finiteTop ? medium.mieTop : 1e9; U.mieFade.value = medium.mieFade || 1000;
+      U.mieEdge.value = finiteTop ? medium.mieTop - (medium.mieFade || 1000) / 2 : 1e9;
       U.bgSca.value = medium.bgSca; U.bgExt.value = medium.bgExt; U.bgH.value = medium.bgH;
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(skyRT); skyQuad.render(renderer);

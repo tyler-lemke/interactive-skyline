@@ -130,3 +130,29 @@ describe('the volume against the direct sums (the calibration\'s model)', () => 
     }
   });
 });
+
+// The sky branch's aerosol layer (its decision 34): a scale height that may be negative (the day's aerosol left aloft
+// after sunset grows toward its top) and a top with a fade; the glow's medium must end the layer there.
+import { glowMedium as gm2, slantDepth as sd2, verticalDepth as vd2, mieDensity as md2 } from '../../../src/sky/skyglow.cpu.js';
+describe('the glow medium with a residual layer', () => {
+  const base = { rayleighScattering: [0, 0.0116, 0], rayleighScaleHeight: 8.434, bottomRadius: 6371.6, seaRadius: 6371,
+    mieScattering: [0, 0.0127, 0], mieExtinction: [0, 0.0137, 0], bgScattering: [0, 0.0023, 0], bgExtinction: [0, 0.0025, 0], bgScaleHeight: 8, miePhaseG: 0.76 };
+  it('a negative scale height with a top gives finite, positive optical depths and no aerosol above the top', () => {
+    const m = gm2({ ...base, mieScaleHeight: -8.48, mieTop: 2.6, mieTopFade: 0.4 });
+    expect(Number.isFinite(m.mieTop)).toBe(true);
+    expect(md2(m, 3000)).toBe(0);
+    expect(md2(m, 1000)).toBeGreaterThan(md2(m, 0));
+    const v = vd2(m);
+    expect(v).toBeGreaterThan(0);
+    expect(Number.isFinite(v)).toBe(true);
+    const up = sd2(m, 0, 20000, 20000), half = sd2(m, 0, 2400, 2400);
+    expect(up).toBeGreaterThan(half);
+    expect(sd2(m, 5000, 5000, 1000)).toBeCloseTo(sd2({ ...m, mieExt: 0 }, 5000, 5000, 1000), 12); // no aerosol above
+  });
+  it('without a top it is the plain exponential layer, as before', () => {
+    const m = gm2({ ...base, mieScaleHeight: 1.2 });
+    expect(m.mieTop).toBe(Infinity);
+    expect(md2(m, 1200)).toBeCloseTo(Math.exp(-1), 12);
+    expect(vd2(m)).toBeCloseTo(m.ray * m.rayBase * m.rayH + m.mieExt * m.mieH + m.bgExt * m.bgH, 12);
+  });
+});

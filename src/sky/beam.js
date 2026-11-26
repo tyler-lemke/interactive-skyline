@@ -15,9 +15,9 @@
 // that mesh's material is turned off (the extra itself, and src/attractions.js, are left as they are).
 import { Mesh, CylinderGeometry, BackSide, AdditiveBlending, Vector3, Box3 } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { uniform, renderGroup, Fn, positionWorld, cameraPosition, normalize, vec3, vec4, float, dot, exp, max, min, sqrt, abs, clamp, Loop, int, length, screenSize, cameraProjectionMatrix } from 'three/tsl';
+import { uniform, renderGroup, Fn, positionWorld, cameraPosition, normalize, vec3, vec4, float, dot, exp, max, min, sqrt, abs, clamp, Loop, int, length, screenSize, cameraProjectionMatrix, smoothstep } from 'three/tsl';
 import { exposure, cityFactor, switchOn } from '../render/materials/shared.js';
-import { glowMedium } from './skyglow.cpu.js';
+import { glowMedium, mieDensity } from './skyglow.cpu.js';
 
 const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 export const BEAM_DEFAULTS = Object.freeze({ peakCd: 2e10, lumens: 18 * 7000 * 35, heightM: 15000, samples: 16 });
@@ -47,7 +47,7 @@ export function beamRadianceCpu({ cam, dir, apex, peakCd, sigma, medium, heightM
     const E = (peakCd * sigma * sigma * zz * zz / (sig * sig)) * Math.exp(-(r * r) / (2 * sig * sig)) / (zz * zz);
     const h = y; // above the ground
     const ray = medium.ray * medium.rayBase * Math.exp(-h / medium.rayH);
-    const mie = medium.mieSca * Math.exp(-h / medium.mieH) + medium.bgSca * Math.exp(-h / medium.bgH);
+    const mie = medium.mieSca * mieDensity(medium, h) + medium.bgSca * Math.exp(-h / medium.bgH);
     const c = -dir[1]; // light travels up; toward the viewer is -dir
     const g = medium.g, g2 = g * g;
     const pr = (3 / (16 * Math.PI)) * (1 + c * c);
@@ -93,7 +93,10 @@ export function createBeam({ atm, scene, peakCd = BEAM_DEFAULTS.peakCd, lumens =
       const E = U.peak.mul(U.sigma.mul(U.sigma)).div(sig.mul(sig)).mul(exp(r.mul(r).div(sig.mul(sig).mul(-2))));
       const hKm = max(p.y, 0).div(1000);
       const ray = A.rayleighScattering.y.mul(exp(hKm.add(seaKm).negate().div(A.rayleighScaleHeight)));
-      const mie = A.mieScattering.y.mul(exp(hKm.negate().div(A.mieScaleHeight))).add(A.bgScattering.y.mul(exp(hKm.negate().div(A.bgScaleHeight))));
+      // the aerosol layer ends at its top, faded out below it (the sky branch's decision 34; atmosphere/nodes.js)
+      const fade = float(1).sub(smoothstep(A.mieTop.sub(A.mieTopFade), A.mieTop, hKm));
+      const mieD = exp(min(hKm, A.mieTop).negate().div(A.mieScaleHeight)).mul(fade).mul(fade);
+      const mie = A.mieScattering.y.mul(mieD).add(A.bgScattering.y.mul(exp(hKm.negate().div(A.bgScaleHeight))));
       const c = v.y.negate();
       const g = A.miePhaseG, g2 = g.mul(g);
       const pr = c.mul(c).add(1).mul(3 / (16 * Math.PI));
