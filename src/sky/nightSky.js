@@ -175,6 +175,7 @@ export function createNightSky(app) {
     city.facadeEscape = cal.facadeEscape ?? 1;
     city.beamSpec = lights && lights.specials ? lights.specials.find((x) => x.distribution === 'beam') : null;
     registerTall();
+    registerSpecials();
     city.loaded = true;
     rebuildEmission();
     app.events.on('buildings:changed', (e) => onEdit(e));
@@ -190,6 +191,17 @@ export function createNightSky(app) {
     const r = registerBuildings(registry, app.tall, { photometry, isLandmark });
     unregisterTall = r.unregister;
     syncStates();
+  }
+  /**
+   * The upward specials of lights.json (the second pass: the Fountains of Bellagio), registered with the city so the
+   * grid gives up their share in its first build: at their centre (metres east and north), hidden and moved with their
+   * building like any emitter (src/fountain.js and src/attractions.js are left as they are).
+   */
+  function registerSpecials() {
+    const list = (city.lights && city.lights.specials ? city.lights.specials : []).filter((x) => x.distribution === 'upward' && x.center);
+    if (!list.length) return;
+    registry.register(list.map((x) => ({ id: x.id, buildingId: x.buildingId, name: x.name, position: [x.center[0], 2, -x.center[1]],
+      intensityCd: x.lumens / Math.PI, lumens: x.lumens, distribution: 'upward', inSatellite: x.inSatellite !== false })));
   }
   function syncStates() {
     for (const t of app.tall) registry.setBuildingState(t.data.id, { visible: t.mesh.visible, dx: t.offset.x, dz: t.offset.z });
@@ -522,4 +534,3 @@ export function createNightSky(app) {
   return api;
 }
 
-void Vector3;

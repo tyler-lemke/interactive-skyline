@@ -25,6 +25,19 @@
    "lumens": 4410000,
    "heightM": 15000,
    "source": "39 xenon lamps of 7 kW, about 18 lit on a typical night; 'we estimate we're at 40 billion candlepower' (the hotel's technical manager) for all 39, so about 2e10 cd; xenon short-arc lamps about 35 lm/W (plan 01, section 7.8). Its light is drawn as scattered light by src/sky/beam.js; it is not part of the fluence volume (its scattered light is the beam itself)."
+  },
+  {
+   "id": "bellagio-fountain",
+   "name": "Fountains of Bellagio",
+   "buildingId": "w25723909",
+   "distribution": "upward",
+   "lumens": 1500000,
+   "inSatellite": true,
+   "source": "ASSUMED. About 4,500 lights under the lake light the jets (the hotel's figure); at an assumed 1,000 lm each reaching the air past the water that is 4.5 Mlm while a show runs, and shows run a third of the time in the evening, so 1.5 Mlm on the satellite's average. At the lake's centre (public/models/lv/attractions/bellagio.json, metres east and north). Upward, a cosine lobe (I0 = lumens / pi). Part of what the satellite measured: the registry takes it out of the grid where it stands (src/sky/lightRegistry.js satelliteShare).",
+   "center": [
+    -98.8,
+    -173.6
+   ]
   }
  ]
 }
