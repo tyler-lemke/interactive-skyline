@@ -75,7 +75,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
   const sceneColor = scenePass.getTextureNode('output');
   const sceneDepth = scenePass.getTextureNode('depth');
   const stages = [];
-  const settings = { toneMapping: 'aces', bloom: 0, contrast: 0, saturation: 0, bloomScale: 0.5 };
+  const settings = { toneMapping: 'aces', bloom: 0, contrast: 0, saturation: 0, bloomScale: 0.5, bloomMips: 5 };
   const bloomStrength = uniform(0), contrast = uniform(0), sat = uniform(0);
   // [atmosphere-2, shared edit] the eye's adaptation to the colour of the light (setWhiteBalance; 1 leaves it)
   const whiteBalance = uniform(new Vector3(1, 1, 1));
@@ -132,7 +132,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     nodeStages('afterAA');
     if (settings.bloom > 0) {
       // bloom reads the scene pass's resolved colour (node stages before it do not reach the halo)
-      if (!bloom) bloom = createBloom(scenePass.getTexture('output'), settings.bloomScale);
+      if (!bloom) bloom = createBloom(scenePass.getTexture('output'), settings.bloomScale, settings.bloomMips);
       // mixed in, not added: a share of each pixel's light moves into the halo, so light is conserved
       color = vec4(mix(color.rgb, bloom.node.rgb, bloomStrength), color.a);
     } else if (bloom) { bloom.dispose(); bloom = null; }
@@ -198,6 +198,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       // the bloom's resolution changes in place: disposing it and rebuilding the graph in the same level change as the
       // MSAA count left a deleted texture bound on WebGL2 and the canvas blank (tests/unit/render/pipelineBuffers.test.js)
       if (o.bloomScale !== undefined && bloom && o.bloomScale !== settings.bloomScale) bloom.setScale(o.bloomScale);
+      if (o.bloomMips !== undefined && bloom) bloom.setMips(o.bloomMips); // [atmosphere-2]
       Object.assign(settings, o);
       bloomStrength.value = bloomOn ? settings.bloom : 0;
       contrast.value = settings.contrast;
