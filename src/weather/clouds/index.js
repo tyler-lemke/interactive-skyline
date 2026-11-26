@@ -7,11 +7,14 @@ import { createCloudShadowLookup } from './shadowLookup.js';
 export function initClouds(app) {
   if (!app.atmosphere || !app.pipeline || app.pipeline.legacy) return null;
   // the cloud shadow every lit thing reads (env.nodes.cloudShadow, section 11.5), its lookup in place from the start
-  // (a uniform branch skips it with no cloud); the haze march takes it when the clouds first load (system.js), and the
-  // key light after the shadows merge
+  // (a uniform branch skips it with no cloud); the haze march takes it when the clouds first load (system.js), the key
+  // light's node from the start
   const lookup = app.cloudShadow = createCloudShadowLookup();
   app.env.nodes.cloudShadow = lookup.node;
   app.atmosphere.cloudShadow = lookup.node;
+  // the key light's node multiplies it in per fragment (src/sky/atmosphere/lightNode.js), so the look's interim scaling
+  // of the key light by the clouds' mean beam transmission (decision C13) is off
+  app.atmosphere.keyLightCloudShadow = true;
   let system = null, loading = null;
   const load = () => (loading ||= import('./system.js').then((m) => { system = app.clouds = m.createCloudSystem(app); return system; }));
   const check = () => {

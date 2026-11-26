@@ -162,6 +162,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     /** phase 6: the cloud shadow node (src/weather/clouds/shadowLookup.js), set by the clouds at boot; and a key of the
      * clouds' state that rebuilds the haze volume when they change or drift */
     cloudShadow: null,
+    /** phase 6: true once the key light's node multiplies the cloud shadow in per fragment (the look then stops scaling
+     * the key light by the clouds' mean beam transmission, decision C13) */
+    keyLightCloudShadow: false,
     cloudKey: '',
     /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
     cubeExtra: { objects: [], key: '' },
