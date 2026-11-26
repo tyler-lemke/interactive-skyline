@@ -17,6 +17,7 @@ import { Mesh, CylinderGeometry, BackSide, AdditiveBlending, Vector3, Box3 } fro
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { uniform, renderGroup, Fn, positionWorld, cameraPosition, normalize, vec3, vec4, float, dot, exp, max, min, sqrt, abs, clamp, Loop, int, length, screenSize, cameraProjectionMatrix } from 'three/tsl';
 import { exposure, cityFactor, switchOn } from '../render/materials/shared.js';
+import { glowMedium } from './skyglow.cpu.js';
 
 const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 export const BEAM_DEFAULTS = Object.freeze({ peakCd: 2e10, lumens: 18 * 7000 * 35, heightM: 15000, samples: 16 });
@@ -121,6 +122,14 @@ export function createBeam({ atm, scene, peakCd = BEAM_DEFAULTS.peakCd, lumens =
     /** Tie to the extra (the Luxor Sky Beam object) and its building entry (tall entry or null). */
     attach(object, building) { extra = object; owner = building; },
     get attached() { return !!extra; },
+    /**
+     * The CPU twin (tests): the radiance (cd/m2, before the haze's transmittance and the switch-on states) a camera
+     * at `cam` sees along unit `dir`, with the atmosphere's medium and the pixel widening of a camera whose pixel
+     * subtends `pixelRad`.
+     */
+    radianceCpu(cam, dir, pixelRad = 0) {
+      return beamRadianceCpu({ cam, dir, apex: U.apex.value.toArray(), peakCd: U.peak.value, sigma, medium: glowMedium(atm.params), heightM, pixelRad: pixelRad * 0.7 });
+    },
     /**
      * Per frame: follow the extra (its building's hide and move are already applied to it by src/attractions.js), on
      * High and Ultra draw the scattered beam and turn the stand-in's material off; on Low the reverse.
