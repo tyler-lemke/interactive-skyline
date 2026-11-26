@@ -41,6 +41,12 @@ export function installHooks(app) {
     pipeline: app.pipeline, look: app.look || null, quality: app.quality || null,
     /** plan 01, phase 3: the atmosphere (src/sky/atmosphere/index.js) on the new renderer; null on the classic one */
     atmosphere: app.atmosphere || null,
+    /**
+     * plan 01, phase 4: the night (src/sky/nightSky.js): stars, the Milky Way, the night-lights grid, the light registry,
+     * sky glow and its CPU twin, the readout, the Luxor beam; ready() resolves when the city's lights and any pending
+     * rebuild are in. Null on the classic renderer.
+     */
+    night: app.nightSky || null,
     /** plan 01, T3.6: the shadows (section 11.6): castsFrom, addLocalCascade, registerHeightField; stats and debug */
     shadows: app.shadows || null,
     /** pipeline.probe(): scene-referred light at a point of the screen, before exposure (T2.4) */

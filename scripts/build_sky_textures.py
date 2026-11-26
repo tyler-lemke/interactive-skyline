@@ -178,9 +178,13 @@ def read_exr(path):
 
 def catalogue_stars():
     """(ra, dec, vmag) of every star in public/data/sky/stars.bin, decoded the way the app decodes it."""
+    # 10-byte records with octahedral directions since phase 4 (scripts/build_stars.py)
     rec = np.frombuffer((OUT / "stars.bin").read_bytes(),
-                        dtype=[("v", "<i2", 3), ("mag", "<i2"), ("rgb", "u1", 3), ("flags", "u1")])
-    v = rec["v"].astype(np.float64)
+                        dtype=[("oct", "<u2", 2), ("mag", "<i2"), ("rgb", "u1", 3), ("flags", "u1")])
+    o = rec["oct"].astype(np.float64) / 65535 * 2 - 1
+    z = 1 - np.abs(o[:, 0]) - np.abs(o[:, 1])
+    t = np.clip(-z, 0, None)
+    v = np.stack([o[:, 0] - np.sign(o[:, 0]) * t, o[:, 1] - np.sign(o[:, 1]) * t, z], axis=1)
     v /= np.linalg.norm(v, axis=1, keepdims=True)
     ra = np.degrees(np.arctan2(v[:, 1], v[:, 0])) % 360
     dec = np.degrees(np.arcsin(v[:, 2]))

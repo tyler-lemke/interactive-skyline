@@ -9,7 +9,9 @@ const require = createRequire(process.cwd() + '/');
 const { chromium } = require('@playwright/test');
 const [out, base, extra = '', labels = 'classic,shipped'] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu'] });
+// (phase 4: --enable-unsafe-webgpu only when WebGPU is asked for; with it, headless page screenshots of the WebGL2
+// backend came out blank, the page's background, about one time in three on this machine, on the base build too)
+const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', ...(/backend=webgpu/.test(extra) ? ['--enable-unsafe-webgpu'] : [])] });
 const SCENES = [['lv', 'aerial'], ['lv', 'east'], ['lv', 'strat'], ['slc', 'aerial'], ['slc', 'ensign']];
 const DUSK = { lv: 'strat', slc: 'ensign' };
 const ALTS = [10, 2, -3, -9, -18];
@@ -22,7 +24,9 @@ async function open(city, query) {
   await page.addStyleTag({ content: '#tip,#hint{visibility:hidden!important}' });
   return page;
 }
-const still = (page) => page.waitForFunction(() => { const s = window.__skyline; return s.loop.tier === 'idle' && (!s.look || s.look.exposure.state.settled) && getComputedStyle(document.getElementById('loading')).opacity === '0'; }, null, { timeout: 120000 });
+// phase 4: the sky glow and the city's lights arrive from a worker and a fetch; wait for them before the frame
+const still = async (page) => { await page.evaluate(() => window.__skyline.night && window.__skyline.night.ready()); return stillNow(page); };
+const stillNow = (page) => page.waitForFunction(() => { const s = window.__skyline; return s.loop.tier === 'idle' && (!s.look || s.look.exposure.state.settled) && getComputedStyle(document.getElementById('loading')).opacity === '0'; }, null, { timeout: 120000 });
 
 for (const [label, query] of [['classic', 'renderer=legacy'], ['shipped', 'backend=webgl']].filter(([l]) => labels.split(',').includes(l))) {
   for (const city of ['lv', 'slc']) {

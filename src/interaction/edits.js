@@ -57,7 +57,9 @@ export function initEdits(app) {
     if (hidden && changedEntries.includes(app.selected)) app.select(null);
     if (record) {
       const what = changedEntries.length === 1 ? label(changedEntries[0].data) : plural(changedEntries.length);
-      remember(`${hidden ? 'Hidden' : 'Shown'}: ${what}`, `${hidden ? 'Shown' : 'Hidden'} again: ${what}`, () => apply(changedEntries, !hidden, false));
+      // phase 4 (decision 8): what hiding or showing does to the sky glow overhead, when there is glow to speak of
+      const glow = app.glowToast ? app.glowToast(changedEntries, hidden) : '';
+      remember(`${hidden ? 'Hidden' : 'Shown'}: ${what}${glow ? `. ${glow}` : ''}`, `${hidden ? 'Shown' : 'Hidden'} again: ${what}`, () => apply(changedEntries, !hidden, false));
     }
     refresh();
     events.emit('buildings:changed', changed());

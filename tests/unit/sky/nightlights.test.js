@@ -56,7 +56,7 @@ describe('night-lights decoding', () => {
 const LV = path.resolve(import.meta.dirname, '../../../public/data/lv');
 const have = fs.existsSync(path.join(LV, 'nightlights.json'));
 
-describe.skipIf(!have)('Las Vegas night-lights grid (real VNP46A4 data)', () => {
+describe.skipIf(!have)('Las Vegas night-lights grid (VNP46A4, or the labelled stand-in until it is built)', () => {
   const meta = have ? JSON.parse(fs.readFileSync(path.join(LV, 'nightlights.json'), 'utf8')) : null;
   const load = (k) => decodeNightLightsGrid(meta.grids[k], fs.readFileSync(path.join(LV, meta.grids[k].file)));
   const metro = have ? load('metro') : null;

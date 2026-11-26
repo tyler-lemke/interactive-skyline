@@ -1,6 +1,6 @@
 // Reads the night-lights grids (scripts/build_nightlights.py; plan 01, T4.4 and section 11.7). Pure: decode and
-// lookup only, no three.js and no fetch. The texture, toUV, drawn-mask and lamp-cell parts of the NightLights
-// interface belong to the renderer and come with it.
+// lookup only, no three.js and no fetch. The texture, toUV and drawn-mask parts of the NightLights interface are the
+// renderer's (src/sky/nightlightsGpu.js); src/sky/nightSky.js puts the two together as env.nightlights.
 //
 // Each grid file holds a uint16 plane of radiance, R = (v / 256)^2 in nW cm-2 sr-1, then a uint8 plane of the
 // off-nadir to near-nadir ratio x 64; row 0 = south, column 0 = west, on local metres (x east, y north). World
@@ -53,7 +53,7 @@ export const upwardFraction = (ratio) => Math.min(0.2, Math.max(0.05, 0.05 + 0.1
  * @param {{ meta: object, metro: ReturnType<typeof decodeNightLightsGrid>, region?: ReturnType<typeof decodeNightLightsGrid>, k?: number }} o
  *   k: nW cm-2 sr-1 per cd/m2 toward the zenith; defaults to meta.calibration.k, set by T4.7
  */
-export function createNightLights({ meta, metro, region = null, k = meta?.calibration?.k ?? null }) {
+export function createNightLights({ meta, metro, region = null, k = meta?.calibration?.k ?? null, base = null }) {
   const G = meta?.calibration?.G ?? 0.15;
   const pick = (x, z) => (gridContains(metro, x, z) ? metro : region && gridContains(region, x, z) ? region : null);
   const radiance = (x, z) => {
@@ -68,9 +68,21 @@ export function createNightLights({ meta, metro, region = null, k = meta?.calibr
     if (!(k > 0)) throw new Error('night lights: the radiance-to-luminance constant k is not calibrated yet (T4.7)');
     return k;
   };
-  const baseRadiance = radiance; // no registered emitters yet (T4.5 subtracts them)
+  // the radiance less the registry's `inSatellite` emitters (T4.5, src/sky/lightRegistry.js), on the metro grid
+  const baseGrid = base ? { ...metro, radiance: base } : null;
+  const baseRadiance = baseGrid ? (x, z) => (gridContains(metro, x, z) ? sampleGrid(baseGrid, base, x, z) : radiance(x, z)) : radiance;
   const upwardLuminance = (x, z) => baseRadiance(x, z) / needK();
   // Garstang: i(0) = GLE * 2G(1 - F) / 2pi, so GLE = pi * i(0) / (G (1 - F))
   const groundEmission = (x, z) => (Math.PI * upwardLuminance(x, z)) / (G * (1 - upwardFraction(offNadirRatio(x, z))));
   return { radiance, baseRadiance, offNadirRatio, upwardLuminance, groundEmission, metro, region };
+}
+
+/** The street-lamp cells (lamp-cells.bin, T4.0): three float32 planes on the metro grid. */
+export function decodeLampCells(meta, data) {
+  const bytes = data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+  const f = new Float32Array(bytes);
+  const n = meta.nx * meta.ny;
+  if (f.length !== 3 * n) throw new Error(`lamp-cells: ${f.length} floats, expected ${3 * n}`);
+  return { x0: meta.x0, z0: meta.z0, y0: meta.y0, step: meta.step, nx: meta.nx, nz: meta.ny, ny: meta.ny,
+    sodiumLm: f.subarray(0, n), ledLm: f.subarray(n, 2 * n), otherLm: f.subarray(2 * n, 3 * n) };
 }

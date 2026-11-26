@@ -113,6 +113,7 @@ const dateSeed = (ms) => { const d = new Date(ms); return d.getUTCFullYear() * 1
  */
 export function createEnvironment({ city, clock, ephemeris, settings, seed = null }) {
   let mode = 'pinned', frozen = {}, derivedNight = null, skyProvider = null;
+  let cityFactorValue = 1; // phase 4: the lights-out slider (not persisted: a reload is always honest, section 4.4)
   const wx = { provider: null, request: null };
   const listeners = new Map();
   const emit = (type, payload) => { for (const fn of [...(listeners.get(type) || [])]) fn(payload); };
@@ -164,7 +165,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       sun, moon, key,
       sky: { ambientLux, horizontalLux, zenithCdM2, magArcsec2: mag, bortle: bortle(mag), limitingMag: limitingMag(mag), phase: phaseOf(sTrue) },
       exposure: { ev100: frozen.ev100 ?? ev100FromIlluminance(Math.max(horizontalLux, 1e-4)), scale: 1 },
-      lights: { cityFactor: frozen.lights ?? 1, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
+      lights: { cityFactor: frozen.lights ?? cityFactorValue, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
       weather, wind: new Vector3(Math.sin(toward) * wind.speedMs, 0, -Math.cos(toward) * wind.speedMs), visibilityM: weather.visibilityM,
       medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
       rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },
@@ -221,6 +222,17 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       skyProvider = fn || null;
       if (env.state) { if (mode === 'pinned') env.state = null; env.update(); }
     },
+
+    /**
+     * phase 4: the lights-out slider's factor, 0..1, on every artificial light (section 4.4). Applies in both states
+     * at once (no state rebuild); freeze({ lights }) still overrides it. Not persisted.
+     */
+    setCityFactor(f) {
+      cityFactorValue = Math.min(1, Math.max(0, +f || 0));
+      if (env.state) env.state.lights.cityFactor = frozen.lights ?? cityFactorValue;
+      emit('lights', env.state ? env.state.lights.cityFactor : cityFactorValue);
+    },
+    get cityFactor() { return frozen.lights ?? cityFactorValue; },
 
     /** Enter the clock state: settings.night becomes derived from the Sun and is no longer saved. */
     enterClock() {

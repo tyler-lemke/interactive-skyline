@@ -1,15 +1,16 @@
 {
  "file": "stars.bin",
  "count": 9096,
- "recordBytes": 12,
+ "recordBytes": 10,
  "order": "V magnitude, brightest first",
  "layout": [
   {
    "name": "direction",
-   "type": "int16",
-   "count": 3,
-   "scale": 3.051850947599719e-05,
-   "note": "J2000 equatorial unit vector at epoch 2000.0: x toward RA 0h, y toward RA 6h, z toward the north celestial pole"
+   "type": "uint16",
+   "count": 2,
+   "encoding": "octahedral",
+   "decode": "o = v / 65535 * 2 - 1; z = 1 - |ox| - |oy|; t = max(-z, 0); x = ox - sign(ox) t; y = oy - sign(oy) t; normalise",
+   "note": "J2000 equatorial unit vector at epoch 2000.0: x toward RA 0h, y toward RA 6h, z toward the north celestial pole; largest error 0.0035 degree"
   },
   {
    "name": "vmag",
@@ -97,13 +98,13 @@
  "source": {
   "catalogue": "Yale Bright Star Catalogue, 5th Revised Ed. (Preliminary Version), CDS V/50",
   "citation": "Hoffleit D., Warren Jr W.H. 1991, The Bright Star Catalogue, 5th Revised Ed., Astronomical Data Center, NSSDC/ADC (CDS V/50)",
-  "url": "https://cdsarc.cds.unistra.fr/ftp/V/50/catalog.gz",
-  "readme": "https://cdsarc.cds.unistra.fr/ftp/V/50/ReadMe",
+  "url": "https://vizier.cfa.harvard.edu/ftp/cats/V/50/catalog.gz",
+  "readme": "https://vizier.cfa.harvard.edu/ftp/cats/V/50/ReadMe",
   "mirrors": [
    "https://cdsarc.cds.unistra.fr/ftp/V/50/",
    "https://vizier.cfa.harvard.edu/ftp/cats/V/50/"
   ],
-  "retrieved": "2026-11-22",
+  "retrieved": "2026-11-25",
   "licence": "No licence or restriction stated in the catalogue's ReadMe",
   "records": 9110
  },

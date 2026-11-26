@@ -1,0 +1,15 @@
+{
+ "product": "stand-in for VNP46A4",
+ "source": "stand-in",
+ "standInNote": "STAND-IN, not a measurement: built by scripts/lib/nightlights_standin.py from the street-lamp inventories (lamp-cells.bin) and building footprints and heights (buildings.json), because the VNP46A4 tiles need a NASA Earthdata token this project does not have. `uv run scripts/build_nightlights.py <city> --raw <dir>` with the real tiles replaces it with no other change. Every constant fitted on it (calibrate_skyglow.py: k, the multiple-scattering factor, the LED correction) must be fitted again on the real grid.",
+ "year": [],
+ "units": "nW cm-2 sr-1",
+ "x0": -60000,
+ "y0": -80000,
+ "cell": 500,
+ "nx": 220,
+ "ny": 300,
+ "frame": "local metres, +proj=tmerc +lat_0=40.7704 +lon_0=-111.8919 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m; rows south to north, columns west to east; x0, y0 the south-west corner",
+ "overpassLocal": "01:30",
+ "band": "VIIRS Day/Night Band, 0.5-0.9 um (modelled)"
+}

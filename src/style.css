@@ -463,6 +463,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .selecting #sky { max-height: calc(100vh - 190px - 2 * var(--gap) - 54px); }
 }
 
+/* ---- the lights-out slider and the night's readout in #sky (plan 01, phase 4) */
+.sky-night { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.sky-night label { font-size: 13px; }
+#sky-readout { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+#sky-readout:empty { display: none; }
+
 /* ---- Fly (plan 03): the flight picker beside Map | Drive | Fly, the flight's bar above the journey bar, and the
    fade through black between the map and the seat. Map-style like the drive's: a chip that opens cards. */
 .flights { flex: none; min-width: 0; }
