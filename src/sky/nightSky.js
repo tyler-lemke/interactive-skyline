@@ -30,6 +30,14 @@ import { PHOTOMETRY } from '../render/photometry.js';
 const NATURAL_ZENITH_CDM2 = cdM2FromMagArcsec2(21.8);
 /** Stars are drawn once the Sun is this far down (all of them are invisible above it anyway). */
 const STARS_BELOW_DEG = -1;
+/**
+ * Below this altitude of the Sun the night's own work begins: the sky glow's worker builds its volume (seconds of a
+ * core) and the city's lights are attached at once. Above it (the boot by day) the worker waits, and the city is attached
+ * DAY_ATTACH_DELAY_MS after boot: both ran into the boot's fill-rate benchmark (src/render/setupQuality.js), which then
+ * read slow and dropped the quality a tier (the shadows' journey check, after the join).
+ */
+export const NIGHT_PREP_BELOW_DEG = 8;
+const DAY_ATTACH_DELAY_MS = 8000;
 const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
 
 export function createNightSky(app) {
@@ -87,12 +95,16 @@ export function createNightSky(app) {
     const s = env.state;
     if (!s) return;
     const t = s.timeMs;
+    if (!st.benchHooked && app.quality) { st.benchHooked = true; benchWait().then(() => { st.benchOver = true; askFrame(); }); }
     const w = weightsOf(s);
+    const prep = s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG;
+    if (prep && city.requested && !cityPromise) attachCityNowOnce();
+    skyglow.held = !prep; // the worker starts only when the night approaches (by day the windows' weight is not 0)
     skyglow.setWeights(w[0], w[1], w[2]);
     ground.weights.value.set(w[0], w[1]);
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
-    if (night && !stars.loaded) stars.load(scene).then((ok) => { if (ok) invalidate(); });
+    if (night && !stars.loaded && st.benchOver) stars.load(scene).then((ok) => { if (ok) invalidate(); });
     // twinkle (T4.10): only while the clock plays at up to 10 times real speed (which already asks for frames), on
     // High and Ultra, not under reduced motion. It depends on the state alone, never on how the loop happens to be
     // running (that made two captures of one paused instant differ, Drive's same-pose checks), and its time is the
@@ -106,7 +118,7 @@ export function createNightSky(app) {
     milky.update(st.eqj, s.sun.trueAltDeg < -6);
     if (beam) beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
     // the faint sky loads the first time the zenith is darker than 19 mag/arcsec2 (section 9.3)
-    if (!milky.loaded && night) {
+    if (!milky.loaded && night && st.benchOver) {
       const z = zenithParts();
       if (z && magArcsec2FromCdM2(z.total) > LOAD_BELOW_MAG) milky.load(levelNow() === 'low' ? '2k' : '4k').then((ok) => { if (ok) invalidate(); });
     }
@@ -115,12 +127,27 @@ export function createNightSky(app) {
   // made Drive's same-pose frames differ: the atmosphere's lazy table rebuilds depend on which frames were drawn);
   // tests and tools wait with ready()
   loop.add({ update: frame }, 45);
+  /** The boot's fill-rate benchmark has run: the night's GPU and worker work may begin (setupQuality.js benchDone). */
+  /** A frame only if the night is near: by day the city's light changes nothing on screen (an idle day stays idle). */
+  const askFrame = () => { const s = env.state; if (!s || s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) invalidate(); };
+  const benchWait = () => (app.quality && app.quality.benchDone) || Promise.resolve();
 
   // ---------------------------------------------------------------- the city
   let cityPromise = null;
+  let cityAttached; const cityAttachedP = new Promise((r) => { cityAttached = r; }); // whenever the city is attached
+  /**
+   * Ask for the city's lights (main.js, once the buildings exist): at once if the night is near (the next frame sees
+   * it), else after the boot (DAY_ATTACH_DELAY_MS), or whenever ready() is awaited.
+   */
   function attachCity() {
+    city.requested = true;
+    setTimeout(() => { if (!cityPromise) attachCityNowOnce(); }, DAY_ATTACH_DELAY_MS);
+    invalidate();
+  }
+  function attachCityNowOnce() {
+    if (cityPromise) return cityPromise;
     city.loading = true;
-    cityPromise = attachCityNow().finally(() => { city.loading = false; });
+    cityPromise = attachCityNow().finally(() => { city.loading = false; cityAttached(); });
     return cityPromise;
   }
   async function attachCityNow() {
@@ -131,6 +158,7 @@ export function createNightSky(app) {
       [meta, lights, lampMeta] = await Promise.all([get('nightlights.json'), get('lights.json').catch(() => null), get('lamp-cells.json').catch(() => null)]);
     } catch (e) { console.warn('no night-lights grid for this city; the night has no city light', e.message); return false; }
     const [metroBuf, lampBuf] = await Promise.all([get(meta.grids.metro.file, 'bin'), lampMeta ? get(lampMeta.file, 'bin').catch(() => null) : null]);
+    await benchWait(); // the boot's fill-rate benchmark first (src/render/setupQuality.js)
     city.meta = meta;
     city.lights = lights;
     city.metro = decodeNightLightsGrid(meta.grids.metro, metroBuf);
@@ -146,7 +174,7 @@ export function createNightSky(app) {
     rebuildEmission();
     // the per-cell pattern means from the photos, once the browser is idle (the ground's emission keeps each cell's mean)
     const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 200));
-    idle(() => { city.pattern = measurePattern(); if (city.pattern && city.emission) { setGroundEmission(city.emission, city.pattern); invalidate(); } });
+    idle(() => { city.pattern = measurePattern(); if (city.pattern && city.emission) { setGroundEmission(city.emission, city.pattern); askFrame(); } });
     app.events.on('buildings:changed', (e) => onEdit(e));
     app.events.on('buildings:rebuilt', () => { registerTall(); rebuildEmission(); });
     return true;
@@ -183,7 +211,7 @@ export function createNightSky(app) {
     city.terms = cityTermsFrom(em);
     // the anchor: this city as built, nothing hidden (a rebuild after an edit or a new cutoff keeps the first one)
     if (!city.anchor) city.anchor = { ...city.terms, buildingLm: city.terms.allBuildingLm };
-    invalidate();
+    askFrame();
   }
   const sums = (c) => ({ sodium: sum(c.sodiumLm), led: sum(c.ledLm), other: sum(c.otherLm) });
   const sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
@@ -360,7 +388,7 @@ export function createNightSky(app) {
     /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
     async attachBeam(attractions) {
       if (!attractions) return null;
-      if (cityPromise) await cityPromise;
+      await cityAttachedP; // by day after the boot (attachCity)
       await attractions.ready;
       if (!city.beamSpec) return null;
       const extra = attractions.find(city.beamSpec.extra);
@@ -370,7 +398,7 @@ export function createNightSky(app) {
       beam.attach(extra, owner);
       registry.register({ id: city.beamSpec.id, buildingId: city.beamSpec.buildingId, name: city.beamSpec.name, position: [extra.position.x, extra.position.y, extra.position.z],
         intensityCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, distribution: 'beam', halfAngleRad: beam.sigma * 2, inSatellite: false });
-      invalidate();
+      askFrame();
       return beam;
     },
     cityTerms,
@@ -409,13 +437,13 @@ export function createNightSky(app) {
      * stars are loaded at night (tests and screenshots wait on it after staging a scene).
      */
     async ready() {
-      if (cityPromise) await cityPromise;
+      if (city.requested || cityPromise) await attachCityNowOnce();
       // a frame first, so the switch-on states of the scene just staged reach the weights
       invalidate();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const s = env.state;
       if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) { const p = stars.load(scene); await p; }
-      if (skyglow.visible()) {
+      if (skyglow.visible() && s && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) {
         skyglow.start();
         await skyglow.settled();
         if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());

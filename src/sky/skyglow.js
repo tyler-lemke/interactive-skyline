@@ -277,9 +277,11 @@ export function createSkyglow({ invalidate = () => {}, spec = G.volumeSpec(), us
       weightsArr[0] = street; weightsArr[1] = rest; weightsArr[2] = buildings;
       U.weights.value.set(street, rest, buildings);
       U.on.value = street + rest + buildings > 1e-6 ? 1 : 0;
-      if (!st.started && lastSetup && street + rest + buildings > 1e-6) start();
+      if (!st.started && !glow.held && lastSetup && street + rest + buildings > 1e-6) start();
     },
     get weights() { return weightsArr.slice(); },
+    /** True holds the engine back (the night sky sets it while the Sun is high); start() still starts it. */
+    held: false,
     /** Changes whenever the haze's light does: the tables shown, the weights (the exposure is in the froxels' own key). */
     key: () => `${st.shown || ''}|${st.volumeVersion}|${weightsArr.map((w) => w.toPrecision(4)).join(',')}`,
     /** Before a camera draws: the tables of the lattice point it is at (cached, or asked of the worker). */

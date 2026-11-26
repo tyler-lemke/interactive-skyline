@@ -94,8 +94,12 @@ export function initQuality(app) {
     if (quality.choice === 'auto' && quality.detected.level !== quality.level) quality.set('auto');
     return ms;
   };
+  // phase 4: benchDone resolves once the boot's benchmark has run (at once if none runs): the night's setup (the sky
+  // glow's worker, its uploads, the stars) waits for it, since GPU work in flight made the benchmark read slow
+  let benchOver;
+  quality.benchDone = new Promise((r) => { benchOver = r; });
   if (!classic && !pipeline.legacy && fillRateMs === null && detected.level !== 'low' && !/[?&]nobench=1/.test(location.search)) {
-    setTimeout(() => { quality.bench().catch((e) => console.warn('fill-rate benchmark failed', e)); }, 1500);
-  }
+    setTimeout(() => { quality.bench().catch((e) => console.warn('fill-rate benchmark failed', e)).finally(benchOver); }, 1500);
+  } else benchOver();
   return quality;
 }
