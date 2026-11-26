@@ -61,10 +61,15 @@ const settle = (page) => page.evaluate(() => window.__cl.settle());
 test('clear means free: no cloud code, program or texture while the weather has none', async ({ page }) => {
   await boot(page, 'lv', 'backend=webgl');
   await helpers(page);
-  // the instant first, then its count: the joined phase 3's shadows make two textures once, on the first change of
-  // the instant after boot (not again on later ones), which is not the weather's doing
+  // the instant first, then its count: a new Sun re-marches the far terrain shadow (src/render/shadows.js), whose
+  // second buffer is a render target made the first time a march writes to it (685 x 1051 here, found by a stack at
+  // its creation): once, legitimately, and finished at a time of its own. The march can begin some frames after the
+  // freeze: wait for the count of marches to pass its value from before the freeze, then for that march to finish
+  const passes0 = await page.evaluate(() => window.__skyline.shadows.stats.terrainPasses);
   await page.evaluate(() => window.__skyline.env.freeze({ time: '2026-07-14T13:30:00-07:00' }));
   await settle(page);
+  await page.waitForFunction((p0) => { const s = window.__skyline; s.invalidate(); return s.shadows.stats.terrainPasses > p0; }, passes0, { timeout: 60_000, polling: 100 });
+  await page.evaluate(() => window.__skyline.shadows.debug.terrainSettled());
   await frames(page, 4);
   const before = await page.evaluate(() => window.__skyline.perf.info());
   await page.evaluate(() => window.__skyline.env.freeze({ weather: 'clear' }));
