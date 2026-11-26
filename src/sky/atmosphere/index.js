@@ -22,6 +22,7 @@ import { createLuts } from './luts.js';
 import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode, cityGlowNode } from './skyNode.js';
 import { createFroxels } from './froxels.js';
 import { ECLIPTIC_POLE_EQJ } from '../naturalSky.js';
+import { eclipsedFractionOf } from '../eclipse.js';
 import { keyLightUniforms } from './lightNode.js';
 import { texture, positionWorldDirection } from 'three/tsl';
 
@@ -184,7 +185,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
       const sun = state.sun, moon = state.moon;
-      const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
+      const ecl = 1 - eclipsedFractionOf(state, celestial);
       // the atmosphere's light directions (section 7.4.1); the discs use the true directions
       const sa = atmosphereLightDir([sun.dir.x, sun.dir.y, sun.dir.z], atm.twilightFactor);
       lights.sun.dir.set(sa[0], sa[1], sa[2]);
@@ -194,7 +195,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       const cm = celestial && celestial.moon ? celestial.moon : moon;
       const phaseDeg = cm.phaseAngleDeg ?? 90;
       const moonLux = luxFromMagnitude(cm.magnitude ?? -10) * oppositionSurge(phaseDeg);
-      lights.moon.weight = (moonLux / SUN_TOA_LUX) * exposure;
+      // a lunar eclipse (T8.1): the Moon's sky follows the disc's mean light; the disc itself is shaded per pixel
+      const lunar = cm.eclipse || null;
+      lights.moon.weight = (moonLux / SUN_TOA_LUX) * exposure * (lunar ? lunar.light : 1);
       // the Moon's sky is worth a table of its own only when the Sun no longer drowns it
       lights.moon.active = moon.altDeg > -3 && sun.altDeg < 5;
       S.sunAtm.value.copy(lights.sun.dir);
@@ -202,13 +205,24 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       // the Sun's disc: mean radiance E / (pi alpha^2)
       const a = sun.angularRadiusRad || 0.004675;
       S.sunRadius.value = a;
-      const k = (ecl * exposure) / (Math.PI * a * a);
+      // (uneclipsed: in an eclipse the Moon's disc is drawn over it, T8.1, and covers what eclipsedFraction removes)
+      const k = exposure / (Math.PI * a * a);
       S.sunRadiance.value.setRGB(SUN_LUX_RGB[0] * k, SUN_LUX_RGB[1] * k, SUN_LUX_RGB[2] * k);
       S.sunTrue.value.copy(trueDir(sun, tmp));
       // the Moon's disc
       const ma2 = moon.angularRadiusRad || 0.0045;
       S.moonRadius.value = ma2;
       S.moonTrue.value.copy(trueDir(moon, tmp));
+      // the bite: the Sun's pixels test the Moon's disc only while the two discs touch (no work on any other day)
+      S.sunEclipse.value = S.sunTrue.value.distanceTo(S.moonTrue.value) < 1.2 * (a + ma2) ? 1 : 0;
+      // the Earth's shadow on the Moon's pixels, only while the Moon is in it
+      S.moonEclipse.value = lunar ? 1 : 0;
+      if (lunar) {
+        S.shadowDir.value.copy(lunar.shadowDir);
+        S.umbraRad.value = lunar.umbraRad;
+        S.penumbraRad.value = lunar.penumbraRad;
+        S.earthToSun.value = lunar.earthToSun;
+      }
       // the Sun seen from the Moon: true (unrefracted) directions; refraction bends only the light that reaches us
       trueDir(sun, tmp2).multiplyScalar(SUN_DIST_M).addScaledVector(trueDir(moon, tmp), -(cm.distanceM || 3.844e8)).normalize();
       S.moonLight.value.copy(tmp2);

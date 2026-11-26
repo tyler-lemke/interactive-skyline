@@ -8,6 +8,7 @@
 import { Body, Observer, MakeTime, Equator, Horizon, Illumination, Libration, RotationAxis, Rotation_EQJ_HOR, RotateVector,
   Vector as AVector, SearchRiseSet, SearchAltitude, SearchHourAngle } from 'astronomy-engine';
 import { Vector3, Matrix3 } from 'three';
+import { discOverlap, solarEclipsedFraction, earthShadowAtMoon, lunarEclipseAt, LUNAR_GATE_DEG } from './eclipse.js';
 
 const AU_M = 149597870700;
 const SUN_RADIUS_M = 695700e3;
@@ -33,16 +34,8 @@ export function azAltFromDir(v) {
   return { azDeg: az, altDeg: alt };
 }
 
-/** Fraction of the solar disc's area covered by the Moon's: two discs of angular radii `rs`, `rm` whose centres
- * are `d` apart (any one unit). */
-export function discOverlap(rs, rm, d) {
-  if (d >= rs + rm) return 0;
-  if (d <= Math.abs(rm - rs)) return rm >= rs ? 1 : (rm * rm) / (rs * rs);
-  const a = rs * rs * Math.acos((d * d + rs * rs - rm * rm) / (2 * d * rs));
-  const b = rm * rm * Math.acos((d * d + rm * rm - rs * rs) / (2 * d * rm));
-  const c = 0.5 * Math.sqrt((-d + rs + rm) * (d + rs - rm) * (d - rs + rm) * (d + rs + rm));
-  return (a + b - c) / (Math.PI * rs * rs);
-}
+// the discs' overlap moved to eclipse.js with the rest of the eclipses (T8.1); exported here as before
+export { discOverlap };
 
 // Horizontal frame of Rotation_EQJ_HOR: x north, y west, z up. Scene: x = -y, y = z, z = -x.
 const horToScene = (v, out) => out.set(-v.y, v.z, -v.x);
@@ -97,14 +90,20 @@ export function createEphemeris({ lat, lon, elevationM }) {
     const toMoon = dirFromAzAlt(moon.azDeg, moon.trueAltDeg).multiplyScalar(moon.distanceM);
     const moonToSun = dirFromAzAlt(sun.azDeg, sun.trueAltDeg).multiplyScalar(sun.distanceM).sub(toMoon);
     const phaseAngle = moonToSun.angleTo(toMoon.negate());
-    // topocentric separation of the two discs, for a solar eclipse
-    const sep = Math.acos(Math.max(-1, Math.min(1, sun.dir.dot(moon.dir))));
-    sun.eclipsedFraction = discOverlap(sun.angularRadiusRad, moon.angularRadiusRad, sep);
+    // a solar eclipse (T8.1): the two discs as the sky node draws them, at their true (unrefracted) directions
+    const sunTrue = dirFromAzAlt(sun.azDeg, sun.trueAltDeg), moonTrue = dirFromAzAlt(moon.azDeg, moon.trueAltDeg);
+    sun.eclipsedFraction = solarEclipsedFraction(sunTrue, sun.angularRadiusRad, moonTrue, moon.angularRadiusRad);
+    // a lunar eclipse: the Earth's shadow, looked for only near full Moon (nothing is computed on any other night)
+    let eclipse = null;
+    if (phaseAngle / DEG < LUNAR_GATE_DEG) {
+      const rot = rotationToScene(Rotation_EQJ_HOR(time, observer));
+      eclipse = lunarEclipseAt(earthShadowAtMoon(time), moonTrue, moon.distanceM / 1000, MOON_RADIUS_M / 1000, (v) => v.applyMatrix3(rot));
+    }
     const lib = Libration(time);
     Object.assign(moon, {
       phaseFraction: (1 + Math.cos(phaseAngle)) / 2, phaseAngleDeg: phaseAngle / DEG,
       libration: { lonDeg: lib.elon, latDeg: lib.elat }, orientation: moonOrientation(time),
-      umbra: 0, // lunar eclipses arrive with T8.1
+      umbra: eclipse ? eclipse.umbra : 0, eclipse,
     });
     const planets = {};
     for (const [name, b] of Object.entries(PLANETS)) {

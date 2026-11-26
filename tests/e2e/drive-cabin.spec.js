@@ -189,10 +189,15 @@ test('lv drive cabin: depth, motion, instruments, toggle, inputs', async ({ page
     await page.keyboard.press('r');
     p = await pose(page);
     expect([p.yaw, p.pitch, p.lens]).toEqual([0, 0, 28]);
-    for (const [key, name] of [['2', 'left'], ['3', 'right'], ['4', 'center'], ['1', 'ahead']]) {
-      await page.keyboard.press(key);
-      expect((await pose(page)).glance, `key ${key}`).toBe(name);
-    }
+    // the glance is read in the page as each key is handled (a listener added after Drive's own, so it runs after
+    // it). A glance eases back by itself, and read from here after the key it had already gone back once on a busy
+    // machine: key 3 read null for 'right' (26 Nov 2026; 3 of 3 alone)
+    await page.evaluate(() => {
+      globalThis.__glances = [];
+      addEventListener('keydown', (ev) => { if ('1234'.includes(ev.key)) globalThis.__glances.push(window.__skyline.drive.pose().glance); });
+    });
+    for (const key of ['2', '3', '4', '1']) await page.keyboard.press(key);
+    expect(await page.evaluate(() => globalThis.__glances), 'keys 2, 3, 4, 1').toEqual(['left', 'right', 'center', 'ahead']);
     // a glance eases back by itself, and the head is where it was
     await run(page, () => new Promise((res) => setTimeout(res, 2000)));
     p = await pose(page);

@@ -87,8 +87,18 @@ export interface BodyState { dir: Vector3; azDeg: number; altDeg: number; trueAl
 export interface CelestialState {
   sun: BodyState & { eclipsedFraction: number };
   moon: BodyState & { phaseFraction: number; phaseAngleDeg: number; libration: { lonDeg: number; latDeg: number };
-                      orientation: Matrix3 /* moon-fixed -> scene */; umbra: number /* 0..1 during a lunar eclipse */ };
+                      orientation: Matrix3 /* moon-fixed -> scene */; umbra: number /* 0..1 during a lunar eclipse */;
+                      eclipse: LunarEclipse | null /* T8.1: null unless some of the Moon is in the Earth's penumbra */ };
   planets: Record<'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn', BodyState>;
+}
+
+/** The Earth's shadow on the Moon as drawn (src/sky/eclipse.js lunarEclipseAt, T8.1). */
+export interface LunarEclipse {
+  shadowDir: Vector3;                 // the shadow's centre seen from the city (unit, scene axes)
+  umbraRad: number; penumbraRad: number;   // the shadow's angular radii there
+  earthToSun: number;                 // the Earth's angular radius over the Sun's, seen from the Moon
+  umbra: number;                      // the share of the Moon's disc inside the umbra, 0..1
+  light: number; rgb: [number, number, number];   // the disc's mean light relative to the uneclipsed Moon (luminance; linear sRGB)
 }
 
 // src/sky/atmosphere/index.js
@@ -264,8 +274,8 @@ export interface Environment {
 
 export interface EnvState {
   timeMs: number;  seed: number;
-  sun: LightBody;
-  moon: LightBody & { phaseFraction: number };
+  sun: LightBody & { eclipsedFraction: number };   // T8.1: of the discs as drawn (a frozen Sun included); illuminanceLux has it
+  moon: LightBody & { phaseFraction: number; eclipseLight: number };   // T8.1: 1, or the disc's mean light in the Earth's shadow
   key: { body: 'sun' | 'moon' | 'none'; dir: Vector3; illuminanceLux: number; color: Color };   // the light that casts shadows
   sky: { ambientLux: number; horizontalLux: number; zenithCdM2: number; magArcsec2: number; bortle: number; limitingMag: number;
          phase: 'day' | 'civil' | 'nautical' | 'astronomical' | 'night' };

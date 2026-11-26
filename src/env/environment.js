@@ -15,6 +15,7 @@
 //           the clock's time, and `settings.night` reads "the Sun is more than 6 degrees down" and is not saved.
 import { Vector3, Color } from 'three';
 import { phaseOf, dirFromAzAlt } from '../sky/ephemeris.js';
+import { solarEclipsedFraction } from '../sky/eclipse.js';
 import { colorTemperatureToLinearSrgb, luxFromMagnitude, cdM2FromMagArcsec2, magArcsec2FromCdM2, ev100FromIlluminance } from '../core/units.js';
 import { PINNED_NIGHT } from '../app/settings.js';
 import { parseTimeParam } from '../sim/clock.js';
@@ -131,8 +132,19 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     const [sAz, sAlt] = sunAzAlt || [s.azDeg, s.altDeg];
     const sTrue = sunAzAlt ? sunAzAlt[1] : s.trueAltDeg;
     const sun = lightBody(sAz, sAlt, sTrue, s.magnitude, 2000 + 3800 * smoothstep(0, 30, sAlt), s.angularRadiusRad);
-    sun.illuminanceLux *= 1 - s.eclipsedFraction;
+    // a solar eclipse (T8.1): the discs as drawn, so a Sun moved by a freeze or the pinned day is eclipsed only where
+    // the Moon is drawn over it; the fraction multiplies the Sun's light wherever it is read (key, sky, prior)
+    sun.eclipsedFraction = sunAzAlt
+      ? solarEclipsedFraction(dirFromAzAlt(sAz, sTrue), s.angularRadiusRad, dirFromAzAlt(m.azDeg, m.trueAltDeg), m.angularRadiusRad)
+      : s.eclipsedFraction;
+    sun.illuminanceLux *= 1 - sun.eclipsedFraction;
     const moon = { ...lightBody(m.azDeg, m.altDeg, m.trueAltDeg, m.magnitude, 4100, m.angularRadiusRad), phaseFraction: m.phaseFraction };
+    // a lunar eclipse: the Moon's light is the disc's mean in the Earth's shadow, and takes the shadow's colour
+    moon.eclipseLight = m.eclipse ? m.eclipse.light : 1;
+    if (m.eclipse) {
+      moon.illuminanceLux *= m.eclipse.light;
+      moon.color.setRGB(moon.color.r * m.eclipse.rgb[0] / m.eclipse.light, moon.color.g * m.eclipse.rgb[1] / m.eclipse.light, moon.color.b * m.eclipse.rgb[2] / m.eclipse.light);
+    }
 
     // the key light (section 7.6): the Sun while it is up, the Moon once the Sun is more than 6 degrees down,
     // neither in between; the weights cross-fade over 2 degrees of solar altitude
