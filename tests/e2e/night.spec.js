@@ -340,7 +340,7 @@ test.describe('the twinkle switch (T4.10, the second pass)', () => {
   });
 });
 
-test.describe('an idle night (T4.10, decision 36)', () => {
+test.describe('an idle night (T4.10, decision 41)', () => {
   test('with the clock paused and the camera still, a night with stars, glow and the beam draws no frame', async ({ page }) => {
     await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
     await night(page, 'strat');

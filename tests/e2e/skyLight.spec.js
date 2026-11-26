@@ -2,10 +2,10 @@
 import { test, expect } from '@playwright/test';
 import { CITIES, boot, frames, views, stage, SHOW_TIME } from '../helpers/app.js';
 
-/** The instant each city's Sun stands where the pinned day has always put it (azimuth 245, altitude 32). */
+/** The instant each city's Sun stands where its pinned day puts it (data/cities.json pinnedSun, decision 37). */
 const CLASSIC = {
-  lv: Date.UTC(2026, 2, 23, 23, 8), // 245.00, 32.05 (plan 01, section 5.6)
-  slc: Date.UTC(2026, 2, 31, 22, 53, 20), // 245.15, 32.13: the closest that spring
+  lv: Date.UTC(2026, 2, 31, 16, 12, 20), // 110.09, 31.90 (until decision 37 the afternoon at 245, 32)
+  slc: Date.UTC(2026, 3, 26, 15, 28), // 99.83, 32.00
 };
 
 /** Put the app into the clock state at `timeMs` on `view`, with the show clocks held, everything redrawn. */

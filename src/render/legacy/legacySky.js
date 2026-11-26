@@ -11,6 +11,7 @@ import { haze } from '../materials/shared.js';
 import { active } from '../active.js';
 import { domeNodeMaterial, legacyFogNode } from '../materials/skyMaterials.js';
 import { onDemandShadow } from '../shadowCompat.js';
+import { pinnedSunOf } from '../../env/environment.js';
 
 const FOG_DENSITY = 0.000014;
 
@@ -87,8 +88,9 @@ export function createLegacySky() {
       const hemi = sky.hemi = new THREE.HemisphereLight(DAY.skyLight, DAY.groundLight, DAY.hemi);
       scene.add(hemi);
       const sun = sky.sun = new THREE.DirectionalLight(DAY.sun, DAY.sunPower);
-      // afternoon sun in the west-southwest, 32 degrees up
-      const az = THREE.MathUtils.degToRad(245), el = THREE.MathUtils.degToRad(32);
+      // the pinned day's Sun, 32 degrees up (the city's own azimuth: src/env/environment.js pinnedSunOf)
+      const [az, el] = pinnedSunOf(city).map((d) => THREE.MathUtils.degToRad(d));
+      sky.city = city;
       // the shadow map covers a square around the towers, sized per city
       const shade = sky.shade = city.shadow;
       sun.target.position.set(shade.x, 0, -shade.y);
@@ -167,7 +169,7 @@ export function createLegacySky() {
     },
     aimPinned() {
       const shade = sky.shade;
-      const az = THREE.MathUtils.degToRad(245), el = THREE.MathUtils.degToRad(32);
+      const [az, el] = pinnedSunOf(sky.city).map((d) => THREE.MathUtils.degToRad(d));
       sky.sun.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(shade.half * 2.5).add(sky.sun.target.position);
       if (sky.renderer) sky.renderer.shadowMap.needsUpdate = true;
     },

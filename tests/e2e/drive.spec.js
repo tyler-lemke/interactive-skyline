@@ -92,8 +92,11 @@ test('lv drive: opened from an address, goldens, and hiding the Sphere', async (
   });
   expect(await page.evaluate(() => new URLSearchParams(location.search).get('mode'))).toBe('drive');
 
-  // the look the default moment gives: day at km 5, night from km 33 on
-  for (const [name, s, night] of [['km5', 5000, false], ['km33', 33000, true], ['reveal', 44200, true], ['km62', 62000, true]]) {
+  // the look the default moment gives: day at km 5, night by km 35. Not at km 33: there the Sun is 2.03 degrees down
+  // and the twilight's light on the ground (272 to 282 lux, by how much haze the medium leaves aloft) is within
+  // 0.14 % of Drive's night switch at 281.8 lux, so any honest change to the twilight flipped the step either way
+  // (the mist capped at its layer, plan 01 decision 34, made it 282.2). Two kilometres on it is some 14 % under
+  for (const [name, s, night] of [['km5', 5000, false], ['km35', 35000, true], ['reveal', 44200, true], ['km62', 62000, true]]) {
     await test.step(`golden ${name}`, async () => {
       const p = await seekSettled(page, { s });
       expect(p.night).toBe(night);
