@@ -260,13 +260,17 @@ describe('the presets as fields', () => {
   it('the inside of a cumulus is dense; between two clouds is clear', () => {
     const f = createCloudField({ groundM: GROUND }).set(presetSample('cumulus', T, GROUND), T);
     const L = f.layers[0];
-    let inside = 0, outside = 0;
+    let inside = 0, outside = 0, covered = 0;
     for (let i = 0; i < 2000; i++) {
       const p = { x: i * 13, y: L.baseM - GROUND + 100, z: i * 7 };
       const d = f.densityAt(p);
+      if (f.coverage(L, p.x, p.z) > 0) covered++;
       if (d > 0.02) inside++; else if (d === 0) outside++;
     }
-    expect(inside).toBeGreaterThan(100);
+    // 100 m above the base, most columns under cloud are inside it (the thinnest margins rise less than that: the
+    // columns' tops rise across the whole cloud, decision C20)
+    expect(covered).toBeGreaterThan(100);
+    expect(inside / covered).toBeGreaterThan(0.5);
     expect(outside).toBeGreaterThan(1000);
   });
   it('the planet sphere: a layer seen 150 km away is lower in world y by the curvature', () => {

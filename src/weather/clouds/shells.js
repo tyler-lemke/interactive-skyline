@@ -118,7 +118,9 @@ export function shadeLayer(cn, atm, { L, Q, dir, tauV, shadowUp = float(1), sunS
     // single scattering: reflected (same side) or transmitted
     const ssR = P.mul(a).div(a.add(muV)).mul(float(1).sub(exp(tauV.negate().mul(float(1).div(a).add(float(1).div(muV))))));
     const Tv = exp(tauV.negate().div(muV));
-    const diff = muV.sub(a);
+    // mu0 / (mu0 - mu) (exp(-tau / mu0) - exp(-tau / mu)) (Chandrasekhar), tau / mu for a thin layer; the sign was
+    // flipped until the review of phase 6, which made every thin margin seen from below darker than the sky behind it
+    const diff = a.sub(muV);
     const ssT = select(abs(diff).lessThan(1e-3), P.mul(tauV).mul(Tv).div(muV), P.mul(a).mul(Tb.sub(Tv)).div(diff));
     const msR = float(1).sub(Tt), msT = max(Tt.sub(Tb), 0);
     const here = select(sameSide, ssR, ssT).add(select(sameSide, msR, msT).mul(a).div(Math.PI).mul(diffusion));

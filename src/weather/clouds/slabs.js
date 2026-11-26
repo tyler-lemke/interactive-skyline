@@ -27,12 +27,14 @@ import { exposure } from '../../render/materials/shared.js';
 import { smoothstep } from 'three/tsl';
 const smoothstepC = (x, a, b) => smoothstep(a, b, x);
 import { shellPosition, polarGrid, shadeLayer } from './shells.js';
-import { MAP_SIZE } from '../cloudField.js';
+import { MAP_SIZE, CUMULUS_TOP, CU_EDGE } from '../cloudField.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 6;
 /** Seen from outside: the first-hit search's equal steps through the slab (then four bisections). */
 export const SLAB_HIT_STEPS = 20;
+/** Seen from outside: samples of the density along the ray from the first hit, for its opacity. */
+export const HIT_SAMPLES = 8;
 /** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
 export const SLAB_STEP_M = 900, SLAB_MAX_STEPS = 8; // (SLAB_STEP_M unused since the step count is fixed)
 /** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
@@ -89,7 +91,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const lod = clamp(log2(max(tIn.mul(pixel).div(L.tile.div(MAP_SIZE)), 1e-6)), 0, 8);
     // the top of the column (as a height fraction) where the coverage is c
-    const topOf = (c) => select(L.kind.lessThan(0.5), pow(max(c, 1e-4), 0.65), select(L.kind.lessThan(1.5), pow(max(c, 1e-4), 0.8).mul(0.5).add(0.5), float(1)));
+    const topOf = (c) => select(L.kind.lessThan(0.5), pow(max(c, 1e-4), CUMULUS_TOP), select(L.kind.lessThan(1.5), pow(max(c, 1e-4), 0.8).mul(0.5).add(0.5), float(1)));
     const bottomOf = (c) => select(L.kind.lessThan(0.5), float(0), select(L.kind.lessThan(1.5), float(0.5).sub(pow(max(c, 1e-4), 0.8).mul(0.5)), float(0)));
     // optical depth toward a light from a point at height fraction f, with coverage c there and cs half-way toward it
     const toLight = (f, c, cs, mu) => {
@@ -107,6 +109,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       const am = max(abs(mu), 0.05);
       return E.mul(cn.phase(nu).mul(exp(tau.negate())).add(am.mul(cn.totalT(tau, am)).div(Math.PI)));
     };
+    const tauHit = float(0).toVar();
     const T = float(1).toVar(), wSum = float(0).toVar(), fAcc = float(0).toVar(), cAcc = float(0).toVar(), tAcc = float(0).toVar();
     // the column at each step boundary (shared by the two steps that meet there): height fraction of the ray, coverage,
     // and the occupied range [lo, hi]; between two boundaries all four are taken as linear, and the share of the step
@@ -151,7 +154,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
           const share = max(sOut.sub(sIn), 0);
           const sMid = sIn.add(sOut).mul(0.5);
           const c = mix(c0, c1, sMid);
-          const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.25).mul(0.65).add(0.35), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
+          const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.35).mul(1 - CU_EDGE).add(CU_EDGE), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
           const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
           // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
           If(share.greaterThan(1e-4), () => {
@@ -173,23 +176,35 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         // steps find the first sample inside, four bisections the crossing between it and the step before, so the
         // silhouette and the point that is lit move continuously with the view (no step edges); opacity and light come
         // from the column at that point
+        // the fine lumps move with height (cumulus only: a stratiform sheet has no sides to show), so a side is not the
+        // outline drawn straight up
+        const shiftAt = (f) => select(L.kind.lessThan(0.5), clamp(f, 0, 1), float(0));
+        const covAt = (tt) => cn.coverage(L, xzAt(tt), lod, shiftAt(fAt(tt)));
         const inCloud = (tt) => {
-          const c = cn.coverage(L, xzAt(tt), lod);
           const f = fAt(tt);
+          const c = cn.coverage(L, xzAt(tt), lod, shiftAt(f));
           const nz = nAt(tt);
           // at a cloud's margin at least a sheet 6 % of the layer thick, so the steps do not alias against it (the fur)
-          return { c, ok: c.greaterThan(0).and(f.greaterThanEqual(bottomOf(c).sub(0.03))).and(f.lessThanEqual(max(erode(topOf(c), c, nz), sheet))) };
+          const lo = bottomOf(c).sub(0.03), hi = max(erode(topOf(c), c, nz), sheet);
+          return { c, ok: c.greaterThan(0).and(f.greaterThanEqual(lo)).and(f.lessThanEqual(hi)) };
         };
         const hitT = float(-1).toVar();
         const nHit = SLAB_HIT_STEPS;
         const dh = len.div(nHit);
         const sheet = float(0.06);
+        // the steps are dense near the base, where a cumulus' thin margins are (its columns' tops rise from the base),
+        // and long where only thick columns reach: from below the first steps are short, from above the last ones; equal
+        // steps skipped margins narrower than a step and left them stippled (the review of phase 6)
+        const sAt = (k) => { const x = float(k).div(nHit); return select(below, x.mul(x), float(1).sub(float(1).sub(x).mul(float(1).sub(x)))); };
+        const prevT = float(0).toVar();
+        prevT.assign(tIn);
         Loop({ start: int(0), end: int(nHit + 1) }, ({ i }) => {
-          const tt = tIn.add(float(i).mul(dh));
+          const tt = tIn.add(sAt(i).mul(len));
           If(inCloud(tt).ok, () => { hitT.assign(tt); Break(); });
+          prevT.assign(tt);
         });
         If(hitT.greaterThanEqual(0), () => {
-          const a = max(hitT.sub(dh), tIn).toVar(), b = hitT.toVar();
+          const a = prevT.toVar(), b = hitT.toVar();
           If(hitT.greaterThan(tIn), () => {
             for (let r = 0; r < 4; r++) {
               const m = a.add(b).mul(0.5);
@@ -197,12 +212,28 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
             }
           });
           const th = b;
-          // the thickest column among the hit and the next two steps: a ray that first meets a thin margin goes on into
-          // the cloud behind it (without this, sky showed between a cumulus' base margin and its side)
-          const ch = max(cn.coverage(L, xzAt(th), lod), max(cn.coverage(L, xzAt(min(th.add(dh), tOut)), lod), cn.coverage(L, xzAt(min(th.add(dh.mul(2)), tOut)), lod)));
-          const Qh = dir.mul(th).sub(U.centreRel);
-          const muV = max(abs(dot(dir, normalize(Qh))), 0.03);
-          const aHit = float(1).sub(exp(cn.columnFit(L, ch).mul(H).mul(L.sigma).negate().div(muV)));
+          // the opacity: the optical depth along the ray from the crossing, over a third of the slab's path (eight
+          // samples of the profile's density), so a ray that first meets a thin margin goes on into the cloud behind it
+          // (without that, sky showed between a cumulus' base margin and its side). An integral along the ray, not the
+          // thickest of a few columns: a maximum of point samples copied each lump along the ray, streaks converging on
+          // the zenith from below (the review of phase 6). The column's coverage for the light is the samples' mean,
+          // weighted by what each adds to the opacity.
+          const span = max(min(tOut.sub(th), len.mul(0.35)), 1);
+          const ds = span.div(HIT_SAMPLES);
+          const tauR = float(0).toVar(), cW = float(0).toVar(), wW = float(0).toVar();
+          for (let k = 0; k < HIT_SAMPLES; k++) {
+            const tk = th.add(ds.mul(k + 0.5));
+            const fk = fAt(tk);
+            const ck = covAt(tk);
+            const dk = cn.profile(L, fk, ck);
+            const dt2 = dk.mul(L.sigma).mul(ds);
+            const w = exp(tauR.negate()).mul(float(1).sub(exp(dt2.negate())));
+            cW.addAssign(w.mul(ck)); wW.addAssign(w);
+            tauR.addAssign(dt2);
+          }
+          const ch = cW.div(max(wW, 1e-6)).max(covAt(th).mul(float(1).sub(clamp(wW.mul(4), 0, 1))));
+          const aHit = float(1).sub(exp(tauR.negate()));
+          tauHit.assign(tauR);
           T.assign(float(1).sub(aHit));
           wSum.assign(aHit); fAcc.assign(aHit.mul(clamp(fAt(th), 0, 1))); cAcc.assign(aHit.mul(ch)); tAcc.assign(aHit.mul(th));
         });
@@ -263,7 +294,10 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         // seen from outside: the column at the entry as a layer of its depth (shells.js shadeLayer: reflected light on
         // the lit side, transmitted light from below, thick middles darker than thin edges, thin edges by single
         // scattering only), the Sun's light dimmed where a taller neighbour stands toward it (relief and self-shadow)
-        const tauV = cn.columnFit(L, cIn).mul(H).mul(L.sigma);
+        // the column's depth for the light: its analytic thickness, and at least what the ray met (the fit is 0 below
+        // a coverage of about 0.04, where a margin the ray crossed still has depth: lit as nothing under an opacity of
+        // 0.4, the margins were black)
+        const tauV = max(cn.columnFit(L, cIn).mul(H).mul(L.sigma), tauHit.mul(max(abs(dot(dir, upIn)), 0.03)).mul(float(1).sub(wShell)));
         const taller = max(topOf(select(cs.greaterThan(0), cs, float(0))).sub(topOf(cIn)), 0);
         const sunShade = exp(taller.mul(H).mul(L.sigma).mul(0.8).negate().div(max(abs(muS), 0.05)).mul(0.2775));
         const viewerBelow = U.camAlt.lessThan(L.base.add(L.top).mul(0.5));

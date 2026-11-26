@@ -10,7 +10,7 @@ import { Vector2, Vector3, Vector4, Color, DataTexture, RGFormat, HalfFloatType,
 import {
   uniform, renderGroup, float, vec2, vec3, vec4, dot, clamp, smoothstep, pow, abs, mix, select, max, min, sqrt, exp, length, texture, If,
 } from 'three/tsl';
-import { SECOND, THIRD, FOURTH, COLUMN_FIT, PROFILES } from '../cloudField.js';
+import { SECOND, THIRD, FOURTH, COLUMN_FIT, PROFILES, CUMULUS_TOP, CU_EDGE, FIT_POW } from '../cloudField.js';
 import { packMaps } from './noise.js';
 
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
@@ -93,6 +93,9 @@ export function mapTexture(maps) {
   return tex;
 }
 
+/** How far the fine samples move (in their own tiles) from a layer's base to its top in a render's hit test. */
+export const FINE_SHIFT = [0.11, -0.07, 0.13, 0.09];
+
 /** The shared uniforms and nodes. */
 export function createCloudNodes() {
   const blank = new DataTexture(new Uint16Array([0, 0]), 1, 1, RGFormat, HalfFloatType);
@@ -127,7 +130,7 @@ export function createCloudNodes() {
   U.active = objectLayerUniforms();
 
   /** The combined noise of a layer's map at world (x, z) (cloudField.combinedNoise of mapUv). `lod`: null for automatic mip selection. */
-  function noise(L, xz, lod = 0) {
+  function noise(L, xz, lod = 0, fineShift = null) {
     const f = xz.sub(L.disp);
     const a = dot(f, L.windDir);
     const b = f.y.mul(L.windDir.x).sub(f.x.mul(L.windDir.y));
@@ -135,7 +138,7 @@ export function createCloudNodes() {
     const c = Math.cos(SECOND.angle), s = Math.sin(SECOND.angle);
     const u2 = u.mul(c).sub(v.mul(s)).div(SECOND.scale).add(SECOND.shift), v2 = u.mul(s).add(v.mul(c)).div(SECOND.scale).add(SECOND.shift);
     const c3 = Math.cos(THIRD.angle), s3 = Math.sin(THIRD.angle);
-    const u3 = u.mul(c3).sub(v.mul(s3)).div(THIRD.scale).add(THIRD.shift), v3 = u.mul(s3).add(v.mul(c3)).div(THIRD.scale).add(THIRD.shift);
+    let u3 = u.mul(c3).sub(v.mul(s3)).div(THIRD.scale).add(THIRD.shift), v3 = u.mul(s3).add(v.mul(c3)).div(THIRD.scale).add(THIRD.shift);
     const at = (uv, extra = 0) => { const t = map.sample(uv); return lod === null ? t : t.level(typeof lod === 'number' ? lod + extra : lod.add(extra)); };
     const s1 = at(vec2(u, v)), s2 = at(vec2(u2, v2));
     // the small-scale sample is 3.7 times finer: its level of detail is two levels higher (log2 3.7)
@@ -149,7 +152,14 @@ export function createCloudNodes() {
       return v0;
     };
     const c4 = Math.cos(FOURTH.angle), s4 = Math.sin(FOURTH.angle);
-    const u4 = u.mul(c4).sub(v.mul(s4)).div(FOURTH.scale).add(FOURTH.shift), v4 = u.mul(s4).add(v.mul(c4)).div(FOURTH.scale).add(FOURTH.shift);
+    let u4 = u.mul(c4).sub(v.mul(s4)).div(FOURTH.scale).add(FOURTH.shift), v4 = u.mul(s4).add(v.mul(c4)).div(FOURTH.scale).add(FOURTH.shift);
+    // a render's hit test may move the fine lumps with height (fineShift: the height fraction, 0 at the base), so a
+    // cumulus' side is not its outline drawn straight up (the vertical flutes of the review); the base, the cover, the
+    // shadow map and the CPU field are the unshifted field
+    if (fineShift) {
+      u3 = u3.add(fineShift.mul(FINE_SHIFT[0])); v3 = v3.add(fineShift.mul(FINE_SHIFT[1]));
+      u4 = u4.add(fineShift.mul(FINE_SHIFT[2])); v4 = v4.add(fineShift.mul(FINE_SHIFT[3]));
+    }
     const n1 = mix(s1.r, s1.g, L.channel), n2 = mix(s2.r, s2.g, L.channel);
     const coarse = n1.mul(1 - SECOND.weight - THIRD.weight - FOURTH.weight).add(n2.mul(SECOND.weight));
     if (lod === null || typeof lod === 'number') {
@@ -175,16 +185,16 @@ export function createCloudNodes() {
     return v;
   }
   /** A layer's coverage at world (x, z), 0..1 (cloudField.coverage). */
-  function coverage(L, xz, lod = 0) {
-    const c = clamp(noise(L, xz, lod).sub(L.thr).div(L.soft), 0, 1).toVar();
+  function coverage(L, xz, lod = 0, fineShift = null) {
+    const c = clamp(noise(L, xz, lod, fineShift).sub(L.thr).div(L.soft), 0, 1).toVar();
     // storm cells only for cb and tcu (a uniform branch)
     If(L.convective.greaterThan(0.5), () => { c.assign(max(c, cellInfluence(xz))); });
     return c;
   }
   /** The vertical profile (cloudField.profileDensity) at height fraction f and coverage c. */
   function profile(L, f, c) {
-    const top = max(pow(c, 0.65), 1e-4);
-    const cu = smoothstep(0, 0.06, f).mul(float(1).sub(smoothstep(top.mul(0.7), top, f))).mul(smoothstep(0, 0.25, c).mul(0.65).add(0.35));
+    const top = max(pow(c, CUMULUS_TOP), 1e-4);
+    const cu = smoothstep(0, 0.06, f).mul(float(1).sub(smoothstep(top.mul(0.7), top, f))).mul(smoothstep(0, 0.35, c).mul(1 - CU_EDGE).add(CU_EDGE));
     const half = max(pow(c, 0.8).mul(0.5), 1e-4);
     const st = float(1).sub(smoothstep(half.mul(0.6), half, abs(f.sub(0.5)))).mul(c.mul(0.5).add(0.5));
     const ci = c.mul(float(1).sub(smoothstep(0.35, 0.5, abs(f.sub(0.5)))));
@@ -193,7 +203,7 @@ export function createCloudNodes() {
   }
   /** The column integral of the profile (cloudField.columnFit): the layer's analytic thickness, 0..1. */
   function columnFit(L, c) {
-    const x = sqrt(clamp(c, 0, 1));
+    const x = pow(clamp(c, 0, 1), FIT_POW);
     return max(x.mul(L.fit.x.add(x.mul(L.fit.y.add(x.mul(L.fit.z.add(x.mul(L.fit.w))))))), 0);
   }
 

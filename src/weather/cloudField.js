@@ -55,7 +55,7 @@ export const FOURTH = { scale: 1 / 14.3, weight: 0.08, angle: 113 * DEG, shift: 
  * edges (in map units), and how much it is stretched along the wind.
  */
 export const GENERA = {
-  cu: { sigma: 0.07, map: 'A', scale: 1, profile: 'cumulus', soft: 0.08, stretch: 1 },
+  cu: { sigma: 0.07, map: 'A', scale: 1, profile: 'cumulus', soft: 0.12, stretch: 1 },
   tcu: { sigma: 0.08, map: 'A', scale: 1.3, profile: 'cumulus', soft: 0.07, stretch: 1 },
   cb: { sigma: 0.1, map: 'A', scale: 1.8, profile: 'cumulus', soft: 0.06, stretch: 1 },
   sc: { sigma: 0.06, map: 'A', scale: 1.6, profile: 'stratus', soft: 0.14, stretch: 1.3 },
@@ -66,6 +66,15 @@ export const GENERA = {
   cs: { sigma: 0.0005, map: 'B', scale: 1.2, profile: 'cirrus', soft: 0.25, stretch: 3 },
 };
 export const PROFILES = ['cumulus', 'stratus', 'cirrus'];
+/**
+ * A cumulus column's top (height fraction) where the coverage is c: c ** CUMULUS_TOP. With 1 the top rises across the
+ * whole cloud, so the column (and its optical depth) keeps growing toward the middle and the sides slope (the review
+ * of phase 6: 0.65 reached a third of the height within 50 m of the edge, pillars with an even grey base).
+ */
+export const CUMULUS_TOP = 0.85;
+/** A cumulus' density at its very edge, as a share of its core's (rising to the core's by c = 0.35): its margin thins
+ * out instead of standing as a translucent skirt with a sharp outer edge (the review of phase 6; 0.35 by c = 0.25). */
+export const CU_EDGE = 0.08;
 const CONVECTIVE = new Set(['cu', 'tcu', 'cb']);
 
 /**
@@ -76,8 +85,8 @@ const CONVECTIVE = new Set(['cu', 'tcu', 'cb']);
 export function profileDensity(kind, f, c) {
   if (c <= 0 || f < 0 || f > 1) return 0;
   if (kind === 'cumulus') {
-    const top = c ** 0.65;
-    return smoothstep(0, 0.06, f) * (1 - smoothstep(top * 0.7, top, f)) * (0.35 + 0.65 * smoothstep(0, 0.25, c));
+    const top = c ** CUMULUS_TOP;
+    return smoothstep(0, 0.06, f) * (1 - smoothstep(top * 0.7, top, f)) * (CU_EDGE + (1 - CU_EDGE) * smoothstep(0, 0.35, c));
   }
   if (kind === 'stratus') {
     const half = 0.5 * c ** 0.8;
@@ -94,16 +103,19 @@ export function columnIntegral(kind, c, n = 256) {
 }
 
 /**
- * A quartic fit of columnIntegral(kind, c) in s = sqrt(c) (least squares over 129 points), with no constant term: the
+ * A quartic fit of columnIntegral(kind, c) in s = c ** FIT_POW (least squares over 129 points), with no constant term: the
  * Low renderer and the shadow map's coarse ring use it as each column's analytic thickness. { kind: [a1..a4] }.
  */
+/** The fit's variable is c ** FIT_POW (0.5 until the cumulus profile's review: its column now starts as about c ** 2.85
+ * and a quartic in sqrt(c) missed it by 0.026). */
+export const FIT_POW = 0.7;
 export const COLUMN_FIT = (() => {
   const out = {};
   const K = 4;
   for (const kind of PROFILES) {
     const M = Array.from({ length: K }, () => new Array(K).fill(0)), r = new Array(K).fill(0);
     for (let i = 0; i <= 128; i++) {
-      const c = i / 128, y = columnIntegral(kind, c), q = Math.sqrt(c);
+      const c = i / 128, y = columnIntegral(kind, c), q = c ** FIT_POW;
       const p = Array.from({ length: K }, (_, k) => q ** (k + 1));
       for (let a = 0; a < K; a++) { r[a] += p[a] * y; for (let b = 0; b < K; b++) M[a][b] += p[a] * p[b]; }
     }
@@ -112,7 +124,7 @@ export const COLUMN_FIT = (() => {
   return out;
 })();
 export const columnFit = (kind, c) => {
-  const a = COLUMN_FIT[kind], x = Math.sqrt(clamp(c, 0, 1));
+  const a = COLUMN_FIT[kind], x = clamp(c, 0, 1) ** FIT_POW;
   return Math.max(0, x * (a[0] + x * (a[1] + x * (a[2] + x * a[3]))));
 };
 
