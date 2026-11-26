@@ -30,14 +30,16 @@ import { PHOTOMETRY } from '../render/photometry.js';
 const NATURAL_ZENITH_CDM2 = cdM2FromMagArcsec2(21.8);
 /** Stars are drawn once the Sun is this far down (all of them are invisible above it anyway). */
 const STARS_BELOW_DEG = -1;
+const smooth01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 /**
- * Below this altitude of the Sun the night's own work begins: the sky glow's worker builds its volume (seconds of a
- * core) and the city's lights are attached at once. Above it (the boot by day) the worker waits, and the city is attached
- * DAY_ATTACH_DELAY_MS after boot: both ran into the boot's fill-rate benchmark (src/render/setupQuality.js), which then
- * read slow and dropped the quality a tier (the shadows' journey check, after the join).
+ * Above this altitude of the Sun the city's glow is not drawn (its weights are 0: against a sky of thousands of cd/m2 its
+ * hundredths are nothing, and drawn by day the volume's arrival changed the day's pixels and asked for frames); it
+ * comes in by GLOW_RAMP_DEG lower. The city's lights and the worker's volume are made after the boot's fill-rate
+ * benchmark (src/render/setupQuality.js benchDone), by day too: run beside it they made it read slow and drop the
+ * quality a tier (the shadows' journey check, after the join).
  */
 export const NIGHT_PREP_BELOW_DEG = 8;
-const DAY_ATTACH_DELAY_MS = 8000;
+const GLOW_RAMP_DEG = 4;
 const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
 
 export function createNightSky(app) {
@@ -45,7 +47,7 @@ export function createNightSky(app) {
   const levelNow = () => (app.quality ? app.quality.level : 'high');
   const spec = G.volumeSpec({ n: 64, levels: 16 });
   // new tables change the sky that glass reflects too (the atmosphere's sky cube is redrawn from the same sky node)
-  const skyglow = createSkyglow({ invalidate, spec, onTables: () => { if (atm.refreshSkyCube) atm.refreshSkyCube(); },
+  const skyglow = createSkyglow({ renderer: app.renderer, invalidate, spec, onTables: () => { if (atm.refreshSkyCube) atm.refreshSkyCube(); },
     mayAskForFrame: () => !(app.drive && app.drive.active) }); // drive seam: the drive's settle draws the frame
   const milky = createMilkyWay({ sky: atm.sky });
   // the one entry point: the city's glow and the faint sky in the dome, the glow in the haze (decision 19 ends here)
@@ -56,7 +58,8 @@ export function createNightSky(app) {
     key: () => skyglow.key(),
   });
   const stars = createStars({ atm, skyglow });
-  pipeline.prepare.push((cam) => skyglow.prepare(cam));
+  // first: the camera's tables are drawn before the atmosphere builds the haze volume (which reads them) and its sky cube
+  pipeline.prepare.unshift((cam) => skyglow.prepare(cam));
   atm.on((what) => { if (what === 'medium' && city.emission) skyglow.setMedium(G.glowMedium(atm.params), city.gamma); });
 
   const registry = createLightRegistry({ photometry: { glowCdM2PerUnit: PHOTOMETRY.glowCdM2PerUnit, ledCdM2: PHOTOMETRY.ledCdM2, ledNightDim: PHOTOMETRY.ledNightDim } });
@@ -97,10 +100,8 @@ export function createNightSky(app) {
     const t = s.timeMs;
     if (!st.benchHooked && app.quality) { st.benchHooked = true; benchWait().then(() => { st.benchOver = true; askFrame(); }); }
     const w = weightsOf(s);
-    const prep = s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG;
-    if (prep && city.requested && !cityPromise) attachCityNowOnce();
-    skyglow.held = !prep; // the worker starts only when the night approaches (by day the windows' weight is not 0)
-    skyglow.setWeights(w[0], w[1], w[2]);
+    const dayFade = smooth01((NIGHT_PREP_BELOW_DEG - s.sun.trueAltDeg) / GLOW_RAMP_DEG); // 0 by day
+    skyglow.setWeights(w[0] * dayFade, w[1] * dayFade, w[2] * dayFade);
     ground.weights.value.set(w[0], w[1]);
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
@@ -136,18 +137,18 @@ export function createNightSky(app) {
   let cityPromise = null;
   let cityAttached; const cityAttachedP = new Promise((r) => { cityAttached = r; }); // whenever the city is attached
   /**
-   * Ask for the city's lights (main.js, once the buildings exist): at once if the night is near (the next frame sees
-   * it), else after the boot (DAY_ATTACH_DELAY_MS), or whenever ready() is awaited.
+   * Ask for the city's lights (main.js, once the buildings exist): made once the boot's benchmark has run (or at once
+   * when ready() is awaited), and the worker's volume after them.
    */
   function attachCity() {
     city.requested = true;
-    setTimeout(() => { if (!cityPromise) attachCityNowOnce(); }, DAY_ATTACH_DELAY_MS);
-    invalidate();
+    benchWait().then(() => attachCityNowOnce()).then((ok) => { if (ok) skyglow.start(); });
   }
   function attachCityNowOnce() {
     if (cityPromise) return cityPromise;
     city.loading = true;
     cityPromise = attachCityNow().finally(() => { city.loading = false; cityAttached(); });
+    cityPromise.then((ok) => { if (ok) skyglow.start(); });
     return cityPromise;
   }
   async function attachCityNow() {
@@ -414,18 +415,29 @@ export function createNightSky(app) {
       return {
         name: 'skyglow',
         async whenSettled() {
+          // the night's own setup first, when the drive is at night: the city's lights (a boot by day attaches them only
+          // after the boot) and the boot's benchmark, which the night's work waits for; settling without them let the
+          // city's light arrive a second after the drive had called itself settled (Drive's rain on the glass: the
+          // first picture of a pose differed from the second)
+          const nightNear = () => { const s = env.state; return !!s && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG; };
+          if (nightNear() && city.requested) await attachCityNowOnce();
+          if (nightNear()) await benchWait();
           // the atmosphere keeps its sky-view tables while the camera stays within a tolerance and stores them in half
           // floats, so a pose reached two ways could draw the sky a quantum apart, which the night's glow and stars carry
           // across 8-bit steps: a settled pose rebuilds them there (about 3.5 ms, only when Drive settles after a seek)
           if (atm.invalidate) atm.invalidate();
-          const f0 = loop.frames;
-          invalidate();
-          while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
-          await skyglow.settled();
-          // the stars and the faint sky load when the night first needs them: in before the drive calls itself settled
-          if (stars.loading) await stars.loading;
-          if (milky.loading) await milky.loading;
-
+          // a frame at the pose (it starts the worker and asks for the pose's tables), then whatever that brought on: the
+          // tables, the stars, the faint sky (which loads once the tables show a dark enough zenith: another frame)
+          for (let i = 0; i < 3; i++) {
+            const f0 = loop.frames;
+            invalidate();
+            while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
+            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || (milky.loading && !milky.loaded);
+            await skyglow.settled();
+            if (stars.loading) await stars.loading;
+            if (milky.loading) await milky.loading;
+            if (!more) break;
+          }
         },
         stats: () => skyglow.stats,
       };
@@ -443,7 +455,7 @@ export function createNightSky(app) {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const s = env.state;
       if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) { const p = stars.load(scene); await p; }
-      if (skyglow.visible() && s && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) {
+      if (skyglow.visible()) {
         skyglow.start();
         await skyglow.settled();
         if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());

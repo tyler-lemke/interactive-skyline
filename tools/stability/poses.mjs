@@ -21,6 +21,7 @@ await page.evaluate(() => window.__skyline.attractions.ready);
 await page.addStyleTag({ content: '#top,#bar,#tools,.views,#dock,#credit,#card,#tip,#results{visibility:hidden!important}' });
 await page.evaluate((night) => { const s = window.__skyline; s.attractions.freeze(47); if (night) s.setSetting('night', true); }, light === 'night');
 await page.waitForTimeout(4000);
+await page.evaluate(() => window.__skyline.night && window.__skyline.night.ready()); // phase 4: the night's lights and volume in first (the walk measures motion, not the warm-up)
 const start = await page.evaluate(() => {
   const s = window.__skyline, c = s.controls, cam = s.camera, r = s.renderer;
   const dx = cam.position.x - c.target.x, dy = cam.position.y - c.target.y, dz = cam.position.z - c.target.z, dist = Math.hypot(dx, dy, dz);
