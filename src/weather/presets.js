@@ -3,6 +3,7 @@
 // numbers are typical of the desert South-west (section 6.1, finding 7): dry air, a deep mixed layer by day,
 // monsoon storms with high bases and virga.
 import { rhFrom } from './schema.js';
+import { zonedParts, zonedToUtc } from '../core/time.js';
 
 export const PRESETS = [
   { id: 'clear', label: 'Clear' },
@@ -16,6 +17,8 @@ export const PRESETS = [
   { id: 'haboob', label: 'Haboob' },
   { id: 'virga', label: 'Virga at sunset' },
 ];
+/** Scripted presets, by id (env.freeze({ weather: id })); not in the #sky list of section 4.2. */
+export const SCRIPTS = [{ id: 'monsoon-sequence', label: 'Monsoon evening (40 min)' }];
 
 // [genus, base above ground (m), depth (m), cover]
 const SCENES = {
@@ -39,11 +42,86 @@ const SCENES = {
     clouds: [['ac', 3600, 900, 0.4], ['tcu', 3200, 3500, 0.2]], precip: [0, 'virga', true], virgaAgl: 3200, wx: ['VIRGA'] },
 };
 
+// ---------------------------------------------------------------- the monsoon evening (T7.7)
+// A 40-minute script from 19:20 to 20:00 local time (a July sunset in Las Vegas is near 19:58): towering cumulus with
+// distant lightning; an outflow front raising dust ahead of the storm; heavy rain; clearing; virga at sunset. Before
+// the start the first scene holds, after the end the last. Every number moves smoothly between the keyframes
+// (smoothstep in time), so nothing jumps: the same four layers stay in the list throughout (a layer is "gone" at a
+// cover of 0.02), the storm keeps its two cells, the dust front is always placed (its distance moves at its speed, 0 once
+// it has passed), and the kind of precipitation changes only while the rate is (near) zero.
+export const SEQUENCE_START = { hour: 19, minute: 20 };
+export const SEQUENCE_MINUTES = 40;
+// minute: [tempC, dewPointC, windDir, windMs, gustMs, visibilityKm, aod, dustUg, rateMmH, flashPerMin,
+//          cb cover, cb top agl, tcu cover, ac cover, ci cover]
+const KEYS = [
+  [0, [38, 8, 190, 4, 7, 100, 0.10, 10, 0, 1, 0.05, 7000, 0.25, 0.20, 0.30]],
+  [8, [38, 9, 160, 6, 12, 90, 0.12, 15, 0, 3, 0.20, 9000, 0.35, 0.25, 0.35]],
+  [12, [37, 10, 150, 12, 22, 40, 0.30, 150, 0, 6, 0.35, 9800, 0.30, 0.25, 0.40]],
+  [15, [34, 11, 150, 15, 26, 5, 0.80, 800, 0, 8, 0.42, 10000, 0.27, 0.25, 0.43]],
+  [16, [33, 12, 150, 15, 26, 5, 0.80, 800, 0, 8, 0.45, 10000, 0.25, 0.25, 0.45]],
+  [18, [31, 14, 150, 13, 24, 4, 0.75, 700, 0.5, 10, 0.50, 10000, 0.20, 0.25, 0.45]],
+  [22, [27, 18, 160, 10, 20, 3, 0.35, 150, 30, 12, 0.55, 10000, 0.15, 0.25, 0.45]],
+  [28, [26, 18, 180, 8, 15, 5, 0.20, 50, 25, 8, 0.50, 9500, 0.10, 0.30, 0.45]],
+  [32, [27, 16, 200, 6, 11, 20, 0.15, 30, 2, 2, 0.30, 8500, 0.08, 0.35, 0.40]],
+  [34, [28, 14, 210, 5, 9, 50, 0.12, 25, 0, 0.5, 0.18, 8000, 0.10, 0.38, 0.35]],
+  [36, [29, 11, 210, 5, 9, 80, 0.10, 20, 0, 0, 0.10, 7500, 0.14, 0.40, 0.30]],
+  [40, [30, 6, 210, 5, 9, 100, 0.09, 15, 0, 0, 0.05, 7000, 0.18, 0.40, 0.25]],
+];
+/** The dust front: from the south-east at 15 m/s, at the station at minute 15. */
+const FRONT = { bearingDeg: 150, speedMs: 15, arrivesMin: 15, heightM: 1200 };
+
+const smoothstep = (x) => x * x * (3 - 2 * x);
+/** The script's values at `m` minutes from its start (clamped to the script). */
+export function sequenceValues(m) {
+  const t = Math.min(SEQUENCE_MINUTES, Math.max(0, m));
+  let i = 0;
+  while (i < KEYS.length - 2 && t > KEYS[i + 1][0]) i++;
+  const [m0, a] = KEYS[i], [m1, b] = KEYS[i + 1];
+  const f = smoothstep(Math.min(1, Math.max(0, (t - m0) / (m1 - m0))));
+  return a.map((v, k) => v + (b[k] - v) * f);
+}
+/** The script's start (UTC ms) for the local day of `t` in `zone`. */
+export function sequenceStart(t, zone) {
+  const d = zonedParts(t, zone);
+  return zonedToUtc({ year: d.year, month: d.month, day: d.day, hour: SEQUENCE_START.hour, minute: SEQUENCE_START.minute }, zone);
+}
+function sequenceSample(t, groundM, zone) {
+  const start = sequenceStart(t, zone);
+  const m = (t - start) / 60000;
+  const [tempC, dewPointC, dirDeg, speedMs, gustMs, visKm, aod, dust, rate, flash, cbCover, cbTop, tcuCover, acCover, ciCover] = sequenceValues(m);
+  const raining = rate > 0.001, virga = !raining && Math.min(SEQUENCE_MINUTES, m) > 35;
+  const layer = (genus, agl, depth, cover) => ({ genus, baseM: groundM + agl, topM: groundM + agl + depth, cover: Math.max(0.02, cover) });
+  const clouds = [layer('cb', 2600, cbTop - 2600, cbCover), layer('tcu', 2900, 4200, tcuCover), layer('ac', 3600, 900, acCover), layer('ci', 10500, 1200, ciCover)]
+    .sort((p, q) => p.baseM - q.baseM);
+  const wx = [];
+  if (flash > 0.01) wx.push(raining ? 'TSRA' : 'VCTS');
+  else if (raining) wx.push('RA');
+  if (dust > 300) wx.push('BLDU');
+  if (virga) wx.push('VIRGA');
+  return {
+    t, source: { surface: 'preset', clouds: 'preset', aerosol: 'preset' },
+    tempC, dewPointC, rh: rhFrom(tempC, dewPointC),
+    pressureHPa: 1013.25 * (1 - 2.25577e-5 * groundM) ** 5.25588,
+    wind: { dirDeg, speedMs, gustMs },
+    windAloft: [],
+    visibilityM: visKm * 1000, visibilityCensored: false,
+    aerosol: { aod550: aod, angstrom: 0.3 + 1.0 * Math.min(1, 50 / Math.max(dust, 1)), dustUgM3: dust, pm25UgM3: 5 + dust * 0.05, layerHeightM: 3000 },
+    clouds,
+    precip: { rateMmH: raining ? rate : 0, kind: raining ? 'rain' : virga ? 'virga' : 'none', convective: true, virgaBaseM: virga ? groundM + 3600 : null },
+    storm: { thunder: flash > 0.01, flashRatePerMin: flash, cells: 2, capeJKg: 1800 },
+    // the front's distance to the station, 0 once it has passed (the dust behind it settles over the next six minutes)
+    dustWall: { active: Math.min(SEQUENCE_MINUTES, Math.max(0, m)) < FRONT.arrivesMin + 6, bearingDeg: FRONT.bearingDeg,
+      distanceM: Math.max(0, (FRONT.arrivesMin - Math.min(SEQUENCE_MINUTES, Math.max(0, m))) * 60 * FRONT.speedMs), speedMs: FRONT.speedMs, heightM: FRONT.heightM },
+    wxCodes: wx,
+  };
+}
+
 /**
  * The preset `id` (the clear one if unknown) as a complete sample at time `t`, over ground at `groundM` metres.
- * Returns a fresh object every time.
+ * Returns a fresh object every time. `zone`: the city's time zone, for the scripted presets (the monsoon evening).
  */
-export function presetSample(id, t, groundM) {
+export function presetSample(id, t, groundM, { zone = 'America/Los_Angeles' } = {}) {
+  if (id === 'monsoon-sequence') return sequenceSample(t, groundM, zone);
   const p = SCENES[id] || SCENES.clear;
   const [dirDeg, speedMs, gustMs] = p.wind;
   const clouds = (p.clouds || [])
