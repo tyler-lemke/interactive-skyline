@@ -80,6 +80,9 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
   const output = new RenderPipeline(renderer);
   output.outputColorTransform = false; // tone mapping and sRGB happen in the graph, so `overlay` can follow them
   let bloom = null;
+  // [atmosphere-2, shared edit] whether the bloom's passes run this frame (setBloomActive): off, its mix weight is 0 and
+  // its nine passes are skipped, with the graph as it is (no rebuild, so no hitch when it comes back at dusk)
+  let bloomOn = true;
 
   // render callbacks of the stages after the scene pass draw into its own colour and depth, right after it
   const drawScene = scenePass.updateBefore.bind(scenePass);
@@ -89,7 +92,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     drawnToken = token.value;
     for (const s of stages) if (s.at === 'beforeScene' && s.render) s.render(renderer, frame, null);
     const result = drawScene(frame);
-    if (bloom) bloom.run(renderer);
+    if (bloom && bloomOn) bloom.run(renderer);
     const late = stages.filter((s) => s.render && s.at !== 'beforeScene' && s.at !== 'overlay');
     if (late.length) {
       const target = renderer.getRenderTarget(), autoClear = renderer.autoClear;
@@ -193,12 +196,23 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       // MSAA count left a deleted texture bound on WebGL2 and the canvas blank (tests/unit/render/pipelineBuffers.test.js)
       if (o.bloomScale !== undefined && bloom && o.bloomScale !== settings.bloomScale) bloom.setScale(o.bloomScale);
       Object.assign(settings, o);
-      bloomStrength.value = settings.bloom;
+      bloomStrength.value = bloomOn ? settings.bloom : 0;
       contrast.value = settings.contrast;
       sat.value = settings.saturation;
       if (rebuild) build();
     },
     get settings() { return { ...settings }; },
+    /**
+     * [atmosphere-2] Run the bloom this frame or not (the look decides from the light and the view: src/render/look.js
+     * bloomWanted). Off, the frame is drawn exactly as with bloom 0, without rebuilding anything.
+     */
+    setBloomActive(on) {
+      on = !!on;
+      if (on === bloomOn) return;
+      bloomOn = on;
+      bloomStrength.value = on ? settings.bloom : 0;
+    },
+    get bloomActive() { return bloomOn; },
     sceneColor, sceneDepth,
     get bloom() { return bloom ? bloom.node : null; },
     /** The scene pass node, for stages that need its targets. */

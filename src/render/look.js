@@ -36,6 +36,27 @@ const lumOf = (c) => Math.max(lum(c.r, c.g, c.b), 1e-6);
 /** The display the address asks for: 'classic' or the shipped 'physical' one. */
 export const displayFromSearch = (search) => (new URLSearchParams(search).get('display') === 'classic' ? 'classic' : 'physical');
 
+/** How far outside the view's corner the Sun still needs the bloom for its glare (degrees): the halo's reach. */
+export const BLOOM_GLARE_MARGIN_DEG = 20;
+/**
+ * Whether the bloom has anything to do (decision 33). It is mixed in, a share of every pixel's light moved into a
+ * blurred copy (src/render/pipeline.js), and what it is for is the halo round a source far brighter than its
+ * surroundings: the lamps, signs and lit windows once they are on, the Moon, and the Sun's glare. By day with the Sun
+ * outside the view and its halo's reach, the frame is lit within a few stops and the blurred copy only softens it by a
+ * few hundredths; the passes are skipped then. Pure.
+ * @param {{ sunAltDeg: number, sunDir: {x,y,z} | null, keyBody: string, lights: { street?: number, windows?: number,
+ *   signs?: number } | null, camDir: {x,y,z} | null, halfDiagDeg: number }} o
+ */
+export function bloomWanted({ sunAltDeg, sunDir, keyBody, lights, camDir, halfDiagDeg }) {
+  if (!(sunAltDeg >= 0) || keyBody !== 'sun') return true; // twilight, the night, the Moon as the key
+  if (lights && ((lights.street || 0) > 0 || (lights.windows || 0) > 0 || (lights.signs || 0) > 0)) return true;
+  if (!sunDir || !camDir) return true;
+  const cos = (sunDir.x * camDir.x + sunDir.y * camDir.y + sunDir.z * camDir.z)
+    / Math.max(1e-9, Math.hypot(sunDir.x, sunDir.y, sunDir.z) * Math.hypot(camDir.x, camDir.y, camDir.z));
+  const deg = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+  return deg < halfDiagDeg + BLOOM_GLARE_MARGIN_DEG;
+}
+
 export function createLook(app, { display = displayFromSearch(globalThis.location ? location.search : '') } = {}) {
   const { scene, sky, env, renderer, pipeline, clock, settings } = app;
   const classicDisplay = display === 'classic';
@@ -197,7 +218,22 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     atm.loadMoonMap().then(() => app.invalidate());
   }
 
+  // the bloom this frame (bloomWanted), for the camera that draws
+  const camDir = { x: 0, y: 0, z: -1 };
+  function bloomNow() {
+    const s = env.state;
+    if (!s || !s.sun) return true;
+    const cam = pipeline && pipeline.scenePass ? pipeline.scenePass.camera : app.camera;
+    if (!cam || !cam.isPerspectiveCamera) return true;
+    const e = cam.matrixWorld.elements; // the camera looks down its -z
+    camDir.x = -e[8]; camDir.y = -e[9]; camDir.z = -e[10];
+    const halfV = (cam.fov * Math.PI) / 360, halfDiagDeg = (Math.atan(Math.tan(halfV) * Math.hypot(1, cam.aspect)) * 180) / Math.PI;
+    return bloomWanted({ sunAltDeg: s.sun.altDeg, sunDir: s.sun.dir, keyBody: s.key ? s.key.body : 'none', lights: s.lights, camDir, halfDiagDeg });
+  }
+
   const look = {
+    /** [atmosphere-2] 'auto' (bloomWanted), 'always' or 'never': the bloom's passes (sheets and tests compare). */
+    bloomMode: 'auto',
     display, exposure, current, cityLight,
     update(frame) {
       if (env.mode === 'pinned') env.update(); // the pinned state follows settings.night (cached; cheap)
@@ -205,6 +241,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       if (classicDisplay) return;
       lights();
       exposure.update(frame);
+      if (pipeline && pipeline.setBloomActive) pipeline.setBloomActive(look.bloomMode === 'always' || (look.bloomMode !== 'never' && bloomNow()));
       // the interim legacy surfaces follow the exposure's departure from what the prior alone would give
       legacyScale.value = exposureUniform.value / exposure.expectedFor(current.priorEv);
       if (physicalSky) {
