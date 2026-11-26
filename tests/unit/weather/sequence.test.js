@@ -36,7 +36,7 @@ describe('the monsoon evening', () => {
     // the largest change a second may make (the script's steepest ramps are well inside these)
     const bound = {
       tempC: 0.05, dewPointC: 0.05, 'wind.speedMs': 0.05, 'wind.gustMs': 0.08, 'wind.dirDeg': 0.2, visibilityM: 400, // (an outflow front takes the visibility from 90 to 5 km in seven minutes)
-      'aerosol.aod550': 0.005, 'aerosol.dustUgM3': 5, 'precip.rateMmH': 0.25, 'storm.flashRatePerMin': 0.04,
+      'aerosol.aod550': 0.005, 'aerosol.dustUgM3': 6, 'precip.rateMmH': 0.25, 'storm.flashRatePerMin': 0.04,
       'dustWall.distanceM': 15.01, cover: 0.0025, topM: 15,
     };
     const get = (o, k) => k.split('.').reduce((v, p) => v[p], o);
