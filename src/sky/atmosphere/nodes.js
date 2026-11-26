@@ -33,6 +33,8 @@ export function createMediumUniforms(p) {
     mieExtinction: u(v3(p.mieExtinction), 'atmMieExt'),
     mieScattering: u(v3(p.mieScattering), 'atmMieSca'),
     mieScaleHeight: u(p.mieScaleHeight, 'atmMieH'),
+    mieTop: u(p.mieTop ?? 1000, 'atmMieTop'),
+    mieTopFade: u(p.mieTopFade ?? 1, 'atmMieTopFade'),
     bgExtinction: u(v3(p.bgExtinction), 'atmBgExt'),
     bgScattering: u(v3(p.bgScattering), 'atmBgSca'),
     bgScaleHeight: u(p.bgScaleHeight, 'atmBgH'),
@@ -41,6 +43,7 @@ export function createMediumUniforms(p) {
   };
   U.set = (q) => {
     for (const k of ['seaRadius', 'bottomRadius', 'topRadius', 'rayleighScaleHeight', 'ozoneCenter', 'ozoneHalfWidth', 'mieScaleHeight', 'bgScaleHeight', 'miePhaseG']) U[k].value = q[k];
+    U.mieTop.value = q.mieTop ?? 1000; U.mieTopFade.value = q.mieTopFade ?? 1;
     for (const k of ['rayleighScattering', 'ozoneAbsorption', 'mieExtinction', 'mieScattering', 'bgExtinction', 'bgScattering', 'groundAlbedo']) U[k].value.set(q[k][0], q[k][1], q[k][2]);
     U.horizonH.value = Math.sqrt(q.topRadius * q.topRadius - q.bottomRadius * q.bottomRadius);
   };
@@ -54,7 +57,10 @@ export function atmosphereNodes(U) {
     const hSea = r.sub(U.seaRadius), hG = max(r.sub(U.bottomRadius), 0);
     return {
       dr: exp(hSea.negate().div(U.rayleighScaleHeight)),
-      dm: exp(hG.negate().div(U.mieScaleHeight)),
+      // the aerosol layer ends at its top (decision 34), faded out over mieTopFade below it (the exponent's height held
+      // at the top: a layer growing toward its top would overflow far above it, and infinity times 0 is not 0)
+      // (the fade is src/weather/medium.js aerosolFade: the square of a smoothstep's complement)
+      dm: exp(min(hG, U.mieTop).negate().div(U.mieScaleHeight)).mul(pow(float(1).sub(smoothstep(U.mieTop.sub(U.mieTopFade), U.mieTop, hG)), 2)),
       db: exp(hG.negate().div(U.bgScaleHeight)),
       dz: max(float(1).sub(abs(hSea.sub(U.ozoneCenter)).div(U.ozoneHalfWidth)), 0),
     };
@@ -124,15 +130,25 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
   const tLimit = (tMax ? min(tEnd, tMax) : tEnd).toVar();
   const L = vec3(0).toVar(), thr = vec3(1).toVar(), f = vec3(0).toVar();
   const N = float(samples);
+  // a ray leaving the atmosphere from below the aerosol layer's top (decision 34) gives a third of its samples, evenly,
+  // to the stretch up to that top, and the rest, quadratically, to the stretch beyond: spread quadratically over the
+  // whole ray, a layer under a kilometre held two or three samples, and where they fell moved as the camera climbed
+  // (the light up 22 degrees wobbled 10 % per 100 m inside lv-wx's mist)
+  const rLayer = U.bottomRadius.add(U.mieTop);
+  const split = hitsGround.not().and(r0.lessThan(rLayer)).and(rLayer.lessThan(U.topRadius));
+  const tSplit = select(split, min(max(r0.mul(mu0).negate().add(sqrt(max(rLayer.sub(r0).mul(rLayer.add(r0)).add(r0.mul(r0).mul(mu0).mul(mu0)), 0))), 0), tLimit), float(0));
+  const n1 = select(split, float(Math.floor(samples / 3)), float(0)), n2 = N.sub(n1);
   const phases = lights.map((l) => {
     const nu = dot(dir, l.dir);
     return iso ? { pr: float(1 / (4 * Math.PI)), pm: float(1 / (4 * Math.PI)) } : { pr: A.rayleighPhase(nu), pm: A.miePhase(nu) };
   });
   Loop({ start: int(0), end: int(samples) }, ({ i }) => {
-    const a = float(i).div(N), b = float(i).add(1).div(N);
     // quadratic spacing for rays that leave the atmosphere (the dense air is where they start), even spacing for rays
-    // that end on the ground (as src/sky/atmosphere/cpu.js integrate())
-    const tq = tLimit.mul(a.mul(a).add(b.mul(b).sub(a.mul(a)).mul(0.5))), dtq = tLimit.mul(b.mul(b).sub(a.mul(a)));
+    // that end on the ground (as src/sky/atmosphere/cpu.js integrate()); the layer's own stretch first (above)
+    const fi = float(i), inLayer = fi.lessThan(n1);
+    const j = fi.sub(n1), a = j.div(n2), b = j.add(1).div(n2), span = tLimit.sub(tSplit);
+    const tLay = tSplit.mul(fi.add(0.5)).div(max(n1, 1)), dtLay = tSplit.div(max(n1, 1));
+    const tq = select(inLayer, tLay, tSplit.add(span.mul(a.mul(a).add(b.mul(b).sub(a.mul(a)).mul(0.5))))), dtq = select(inLayer, dtLay, span.mul(b.mul(b).sub(a.mul(a))));
     const tu = tLimit.mul(float(i).add(0.5)).div(N), dtu = tLimit.div(N);
     const t = select(hitsGround, tu, tq), dt = select(hitsGround, dtu, dtq);
     const P = pos.add(dir.mul(t));

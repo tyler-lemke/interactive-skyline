@@ -30,7 +30,8 @@ export type DayEvents = { astronomicalDawn: number | null; nauticalDawn: number 
 export type AtmosphereUniforms = Record<string, unknown>;
 /** src/weather/medium.js atmosphereMedium(): what phase 3 writes into its uniforms with setAtmosphereFromWeather(). */
 export interface AtmosphereMedium { rayleighExtinctionPerM: number; aerosolExtinctionPerM: number; aerosolScaleHeightM: number; aerosolOpticalDepth: number;
-  angstrom: number; asymmetryG: number; singleScatteringAlbedo: number; singleScatteringAlbedo440: number; dustShare: number; visibilityM: number }
+  angstrom: number; asymmetryG: number; singleScatteringAlbedo: number; singleScatteringAlbedo440: number; dustShare: number; visibilityM: number;
+  aerosolTopM?: number }   // [atmosphere-2] where the aerosol layer ends above the ground (decision 34); none: no top
 export type OverrideKey = 'lowCloud' | 'highCloud' | 'cloudBase' | 'haze' | 'dust' | 'humidity' | 'windSpeed' | 'windDir' | 'rain' | 'lightning';
 // section 6.4 (src/weather/schema.js): one instant after fusion and overrides; SI units, UTC ms, heights above sea level
 export interface CloudLayer { genus: 'cu' | 'tcu' | 'cb' | 'sc' | 'st' | 'ac' | 'as' | 'ci' | 'cs'; baseM: number; topM: number; cover: number }

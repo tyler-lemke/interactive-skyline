@@ -83,7 +83,10 @@ test.describe('T3.4: aerial perspective', () => {
     const expected = Math.acos((EFFECTIVE_RADIUS + 620) / (EFFECTIVE_RADIUS + 620 + H)) / DEG; // the city's base is 620 m
     expect(Math.abs(expected - 3.07)).toBeLessThan(0.01);
     // look east, level, over the ground beyond the terrain's grid: a narrow view, one row about 0.01 degree
-    await page.evaluate(() => window.__skyline.env.freeze({ sunAzAlt: [270, 25] }));
+    // the city's clear air, which has no top: the weather's aerosol ends at the boundary layer (decision 34), and from
+    // 10,668 m the top of a 1.5 km haze lies 2.85 degrees down, above the ground's horizon, the brighter edge of the two
+    const clear = atmosphereParams({ medium: defaultMedium('lv'), groundAltitudeM: 620 });
+    await page.evaluate((clear) => { const s = window.__skyline; s.env.freeze({ sunAzAlt: [270, 25] }); s.atmosphere.setParamsOverride(clear); }, clear);
     await hold(page, { pos: [0, ground + H - 0, 0], dir: [1, -Math.tan(3.07 * DEG), 0], fov: 2 });
     await frames(page, 3);
     const rows = await page.evaluate(async () => {

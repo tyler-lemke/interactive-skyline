@@ -36,6 +36,52 @@ const lumOf = (c) => Math.max(lum(c.r, c.g, c.b), 1e-6);
 /** The display the address asks for: 'classic' or the shipped 'physical' one. */
 export const displayFromSearch = (search) => (new URLSearchParams(search).get('display') === 'classic' ? 'classic' : 'physical');
 
+/**
+ * The eye's adaptation to the colour of the light (decision 36). The pipeline renders against D65; daylight at the
+ * ground is the Sun's direct light, warmer than D65, plus the sky's, bluer. Against D65 a sunlit white is cream and
+ * the haze toward the Sun, sunlight scattered with red above green and blue from the air, reads lavender; the eye
+ * (and a camera's white balance) adapts to the light it is in, as Eye mode's exposure adapts to its level. So the
+ * frame is scaled per channel toward the illuminant on level ground (the direct light times sin of the Sun's altitude,
+ * plus the sky's), by a degree DAYLIGHT_ADAPTATION by day, fading out between ADAPT_SUN_DEG: a dusk and a night keep
+ * the colour of their light, as the eye leaves them. Gains normalised so the luminance is unchanged. Pure.
+ */
+export const DAYLIGHT_ADAPTATION = 0.8;
+export const ADAPT_SUN_DEG = Object.freeze([-2, 10]);
+export function adaptation(L, degree = DAYLIGHT_ADAPTATION) {
+  const sun = L.sunDirect && L.sunDirect.rgb ? L.sunDirect.rgb : [0, 0, 0], sky = L.skyRgb || [0, 0, 0];
+  const alt = L.key && Number.isFinite(L.key.altDeg) ? L.key.altDeg : -90;
+  const s = Math.max(0, Math.sin((alt * Math.PI) / 180));
+  const e = [0, 1, 2].map((c) => sun[c] * s + sky[c]);
+  const Y = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
+  const t = Math.min(1, Math.max(0, (alt - ADAPT_SUN_DEG[0]) / (ADAPT_SUN_DEG[1] - ADAPT_SUN_DEG[0])));
+  const d = degree * t * t * (3 - 2 * t);
+  if (!(Y > 0) || d <= 0) return [1, 1, 1];
+  const g = e.map((x) => 1 + d * (Y / Math.max(x, 1e-9) - 1));
+  const gY = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
+  return g.map((x) => x / gY);
+}
+
+/** How far outside the view's corner the Sun still needs the bloom for its glare (degrees): the halo's reach. */
+export const BLOOM_GLARE_MARGIN_DEG = 20;
+/**
+ * Whether the bloom has anything to do (decision 33). It is mixed in, a share of every pixel's light moved into a
+ * blurred copy (src/render/pipeline.js), and what it is for is the halo round a source far brighter than its
+ * surroundings: the lamps, signs and lit windows once they are on, the Moon, and the Sun's glare. By day with the Sun
+ * outside the view and its halo's reach, the frame is lit within a few stops and the blurred copy only softens it by a
+ * few hundredths; the passes are skipped then. Pure.
+ * @param {{ sunAltDeg: number, sunDir: {x,y,z} | null, keyBody: string, lights: { street?: number, windows?: number,
+ *   signs?: number } | null, camDir: {x,y,z} | null, halfDiagDeg: number }} o
+ */
+export function bloomWanted({ sunAltDeg, sunDir, keyBody, lights, camDir, halfDiagDeg }) {
+  if (!(sunAltDeg >= 0) || keyBody !== 'sun') return true; // twilight, the night, the Moon as the key
+  if (lights && ((lights.street || 0) > 0 || (lights.windows || 0) > 0 || (lights.signs || 0) > 0)) return true;
+  if (!sunDir || !camDir) return true;
+  const cos = (sunDir.x * camDir.x + sunDir.y * camDir.y + sunDir.z * camDir.z)
+    / Math.max(1e-9, Math.hypot(sunDir.x, sunDir.y, sunDir.z) * Math.hypot(camDir.x, camDir.y, camDir.z));
+  const deg = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+  return deg < halfDiagDeg + BLOOM_GLARE_MARGIN_DEG;
+}
+
 export function createLook(app, { display = displayFromSearch(globalThis.location ? location.search : '') } = {}) {
   const { scene, sky, env, renderer, pipeline, clock, settings } = app;
   const classicDisplay = display === 'classic';
@@ -77,6 +123,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   current.sh = new Array(27).fill(0);
   current.keyRgb = [1, 1, 1];
 
+  let adaptColour = true; // look.adaptColour (lights() runs before the look object exists)
   function lights() {
     const s = env.state, c = sky.classic;
     if (physicalSky) {
@@ -92,6 +139,9 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       atm.keyLight.terrain.value = keyLit && L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
       current.ambientLux = L.skyLux; current.sh = L.sh;
       Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
+      // the eye's adaptation to the light's colour (decision 36)
+      current.whiteBalance = adaptColour ? adaptation(L) : [1, 1, 1];
+      if (pipeline && pipeline.setWhiteBalance) pipeline.setWhiteBalance(current.whiteBalance);
       // the view prior (the phase 3 review): what a level view holds, from the light alone
       current.skyHorizonCdM2 = L.skyHorizonCdM2;
       if (!priorTerms) current.priorEv = viewPriorEv100(current);
@@ -197,7 +247,25 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     atm.loadMoonMap().then(() => app.invalidate());
   }
 
+  // the bloom this frame (bloomWanted), for the camera that draws
+  const camDir = { x: 0, y: 0, z: -1 };
+  function bloomNow() {
+    const s = env.state;
+    if (!s || !s.sun) return true;
+    const cam = pipeline && pipeline.scenePass ? pipeline.scenePass.camera : app.camera;
+    if (!cam || !cam.isPerspectiveCamera) return true;
+    const e = cam.matrixWorld.elements; // the camera looks down its -z
+    camDir.x = -e[8]; camDir.y = -e[9]; camDir.z = -e[10];
+    const halfV = (cam.fov * Math.PI) / 360, halfDiagDeg = (Math.atan(Math.tan(halfV) * Math.hypot(1, cam.aspect)) * 180) / Math.PI;
+    return bloomWanted({ sunAltDeg: s.sun.altDeg, sunDir: s.sun.dir, keyBody: s.key ? s.key.body : 'none', lights: s.lights, camDir, halfDiagDeg });
+  }
+
   const look = {
+    /** [atmosphere-2] 'auto' (bloomWanted), 'always' or 'never': the bloom's passes (sheets and tests compare). */
+    bloomMode: 'auto',
+    /** [atmosphere-2] the eye's adaptation to the light's colour (decision 36); false for comparisons */
+    get adaptColour() { return adaptColour; },
+    set adaptColour(v) { adaptColour = !!v; },
     display, exposure, current, cityLight,
     update(frame) {
       if (env.mode === 'pinned') env.update(); // the pinned state follows settings.night (cached; cheap)
@@ -205,6 +273,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       if (classicDisplay) return;
       lights();
       exposure.update(frame);
+      if (pipeline && pipeline.setBloomActive) pipeline.setBloomActive(look.bloomMode === 'always' || (look.bloomMode !== 'never' && bloomNow()));
       // the interim legacy surfaces follow the exposure's departure from what the prior alone would give
       legacyScale.value = exposureUniform.value / exposure.expectedFor(current.priorEv);
       if (physicalSky) {

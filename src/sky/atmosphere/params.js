@@ -11,6 +11,7 @@
 // Every quantity is a number here and a uniform on the GPU (src/sky/atmosphere/uniforms.js), so a new medium costs a
 // table rebuild and never a shader compilation.
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
+import { aerosolFadeM } from '../../weather/medium.js';
 
 export const WAVELENGTHS_NM = [680, 550, 440];
 /** Solar spectral irradiance at the top of the atmosphere at the three wavelengths, W m^-2 nm^-1 (Bruneton). */
@@ -77,6 +78,10 @@ export const defaultMedium = (cityId) => clearAirMedium(CLEAR_AIR[cityId] || CLE
  * Atmosphere parameters (km) for a medium over ground at `groundAltitudeM` above sea level.
  * @param {{ medium: object, groundAltitudeM?: number, groundAlbedo?: number, seaRadiusKm?: number }} o
  */
+/** No top to the aerosol layer (a medium without one): far above the atmosphere's. */
+export const NO_TOP_KM = 1000;
+const signedKm = (m) => (m < 0 ? -1 : 1) * Math.max(0.05, Math.abs(m) / 1000);
+
 export function atmosphereParams({ medium, groundAltitudeM = 0, groundAlbedo = GROUND_ALBEDO, seaRadiusKm = EFFECTIVE_RADIUS / 1000 }) {
   const a = medium.angstrom ?? 1.3;
   const spectral = WAVELENGTHS_NM.map((nm) => (nm / 550) ** -a);
@@ -94,7 +99,11 @@ export function atmosphereParams({ medium, groundAltitudeM = 0, groundAlbedo = G
     ozoneHalfWidth: OZONE_HALF_WIDTH_KM,
     mieExtinction: spectral.map((s) => layer * s),
     mieScattering: spectral.map((s, i) => layer * s * ssa[i]),
-    mieScaleHeight: Math.max(0.05, (medium.aerosolScaleHeightM ?? 1500) / 1000),
+    // signed (decision 34): negative grows toward the top, a very long one is a well-mixed layer
+    mieScaleHeight: signedKm(medium.aerosolScaleHeightM ?? 1500),
+    // where the aerosol layer ends above the ground, km, faded out over mieTopFade below it (no top: out of reach)
+    mieTop: Number.isFinite(medium.aerosolTopM) ? medium.aerosolTopM / 1000 : NO_TOP_KM,
+    mieTopFade: Number.isFinite(medium.aerosolTopM) ? aerosolFadeM(medium.aerosolTopM) / 1000 : 1,
     bgExtinction: spectral.map((s) => background * s),
     bgScattering: spectral.map((s, i) => background * s * ssa[i]),
     bgScaleHeight: FREE_TROPOSPHERE_SCALE_KM,
@@ -112,7 +121,7 @@ export function brunetonParams() {
     seaRadius: 6360, bottomRadius: 6360, topRadius: 6420,
     rayleighScattering: [5.802e-3, 13.558e-3, 33.1e-3], rayleighScaleHeight: 8,
     ozoneAbsorption: [...OZONE_PER_KM], ozoneCenter: 25, ozoneHalfWidth: 15,
-    mieExtinction: [4.44e-3, 4.44e-3, 4.44e-3], mieScattering: [3.996e-3, 3.996e-3, 3.996e-3], mieScaleHeight: 1.2,
+    mieExtinction: [4.44e-3, 4.44e-3, 4.44e-3], mieScattering: [3.996e-3, 3.996e-3, 3.996e-3], mieScaleHeight: 1.2, mieTop: NO_TOP_KM, mieTopFade: 1,
     bgExtinction: [0, 0, 0], bgScattering: [0, 0, 0], bgScaleHeight: 8,
     miePhaseG: 0.8, groundAlbedo: [0.1, 0.1, 0.1],
   };
@@ -121,7 +130,7 @@ export function brunetonParams() {
 /** A key that changes whenever anything the tables depend on changes (section 7.4's last column). */
 export function paramsKey(p) {
   return JSON.stringify([p.bottomRadius, p.topRadius, p.rayleighScattering, p.rayleighScaleHeight, p.ozoneAbsorption, p.mieExtinction,
-    p.mieScattering, p.mieScaleHeight, p.bgExtinction, p.bgScattering, p.miePhaseG, p.groundAlbedo].map((v) => (Array.isArray(v) ? v.map((x) => +x.toPrecision(7)) : +v.toPrecision(9))));
+    p.mieScattering, p.mieScaleHeight, p.mieTop ?? NO_TOP_KM, p.mieTopFade ?? 1, p.bgExtinction, p.bgScattering, p.miePhaseG, p.groundAlbedo].map((v) => (Array.isArray(v) ? v.map((x) => +x.toPrecision(7)) : +v.toPrecision(9))));
 }
 
 /**

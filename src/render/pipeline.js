@@ -12,7 +12,7 @@
 // Stage `beforeScene` render callbacks run before the scene pass. The classic renderer (?renderer=legacy) has no
 // pipeline: createPipeline() returns a stand-in whose render() is renderer.render(scene, camera).
 import { RenderPipeline, RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatType, RGBAFormat, NearestFilter, NodeUpdateType,
-  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace } from 'three/webgpu';
+  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, Vector3 } from 'three/webgpu';
 import { pass, uniform, vec2, vec4, float, texture, mix, renderOutput, saturation, luminance } from 'three/tsl';
 import { createBloom } from './bloom.js';
 
@@ -77,9 +77,14 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
   const stages = [];
   const settings = { toneMapping: 'aces', bloom: 0, contrast: 0, saturation: 0, bloomScale: 0.5 };
   const bloomStrength = uniform(0), contrast = uniform(0), sat = uniform(0);
+  // [atmosphere-2, shared edit] the eye's adaptation to the colour of the light (setWhiteBalance; 1 leaves it)
+  const whiteBalance = uniform(new Vector3(1, 1, 1));
   const output = new RenderPipeline(renderer);
   output.outputColorTransform = false; // tone mapping and sRGB happen in the graph, so `overlay` can follow them
   let bloom = null;
+  // [atmosphere-2, shared edit] whether the bloom's passes run this frame (setBloomActive): off, its mix weight is 0 and
+  // its nine passes are skipped, with the graph as it is (no rebuild, so no hitch when it comes back at dusk)
+  let bloomOn = true;
 
   // render callbacks of the stages after the scene pass draw into its own colour and depth, right after it
   const drawScene = scenePass.updateBefore.bind(scenePass);
@@ -89,7 +94,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     drawnToken = token.value;
     for (const s of stages) if (s.at === 'beforeScene' && s.render) s.render(renderer, frame, null);
     const result = drawScene(frame);
-    if (bloom) bloom.run(renderer);
+    if (bloom && bloomOn) bloom.run(renderer);
     const late = stages.filter((s) => s.render && s.at !== 'beforeScene' && s.at !== 'overlay');
     if (late.length) {
       const target = renderer.getRenderTarget(), autoClear = renderer.autoClear;
@@ -132,6 +137,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       color = vec4(mix(color.rgb, bloom.node.rgb, bloomStrength), color.a);
     } else if (bloom) { bloom.dispose(); bloom = null; }
     nodeStages('afterBloom');
+    color = vec4(color.rgb.mul(whiteBalance), color.a);
     // a mild contrast and saturation lift after tone mapping keeps daylight from looking flat under AgX (7.3)
     let display = renderOutput(color, TONE_MAPPINGS[settings.toneMapping], SRGBColorSpace);
     if (settings.contrast || settings.saturation) {
@@ -193,12 +199,29 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       // MSAA count left a deleted texture bound on WebGL2 and the canvas blank (tests/unit/render/pipelineBuffers.test.js)
       if (o.bloomScale !== undefined && bloom && o.bloomScale !== settings.bloomScale) bloom.setScale(o.bloomScale);
       Object.assign(settings, o);
-      bloomStrength.value = settings.bloom;
+      bloomStrength.value = bloomOn ? settings.bloom : 0;
       contrast.value = settings.contrast;
       sat.value = settings.saturation;
       if (rebuild) build();
     },
     get settings() { return { ...settings }; },
+    /**
+     * [atmosphere-2] Run the bloom this frame or not (the look decides from the light and the view: src/render/look.js
+     * bloomWanted). Off, the frame is drawn exactly as with bloom 0, without rebuilding anything.
+     */
+    setBloomActive(on) {
+      on = !!on;
+      if (on === bloomOn) return;
+      bloomOn = on;
+      bloomStrength.value = on ? settings.bloom : 0;
+    },
+    get bloomActive() { return bloomOn; },
+    /**
+     * [atmosphere-2] Per-channel gains before tone mapping: the eye's (and a camera's) adaptation to the colour of the
+     * light, as Eye mode's exposure is to its level (src/render/look.js adaptation, decision 36). [1, 1, 1] leaves it.
+     */
+    setWhiteBalance(rgb) { whiteBalance.value.set(rgb[0], rgb[1], rgb[2]); },
+    get whiteBalance() { return whiteBalance.value.toArray(); },
     sceneColor, sceneDepth,
     get bloom() { return bloom ? bloom.node : null; },
     /** The scene pass node, for stages that need its targets. */

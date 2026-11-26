@@ -29,6 +29,13 @@ export const REFERENCE_NIGHT = Date.UTC(2026, 2, 19, 5, 0);
 /** The pinned day's Sun (the afternoon light the app has always drawn). The classic renderer's pinned night still aims
  * its stand-in moon from here (src/render/legacy/legacySky.js). */
 export const PINNED_SUN = [245, 32];
+/**
+ * [atmosphere-2] The pinned day's Sun for a city (decision 37): its own when it has one (data/cities.json pinnedSun),
+ * else PINNED_SUN. At the same 32 degrees, so the day's exposure is the same; from the azimuth that lights its default
+ * view from behind or the side. Looking toward the Sun from Las Vegas's default view (from the east, west into an
+ * afternoon Sun at 245) put the haze's forward lobe and the Sun's aureole in the frame: towers backlit, the sky white.
+ */
+export const pinnedSunOf = (city) => (city && Array.isArray(city.pinnedSun) ? city.pinnedSun : PINNED_SUN);
 /** The Sun this far down (true altitude) or further is night for settings.night, night-only extras and the theme. */
 export const NIGHT_BELOW_DEG = -6;
 
@@ -130,7 +137,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     const sunWeight = smoothstep(-0.833, 1.167, sAlt);
     const moonWeight = smoothstep(-6, -8, sTrue) * smoothstep(-0.5, 1.5, m.altDeg);
     let key;
-    if (standInMoon) key = { body: 'moon', dir: dirFromAzAlt(...PINNED_SUN), illuminanceLux: 0.1, color: colorOf(4100), weight: 1 };
+    if (standInMoon) key = { body: 'moon', dir: dirFromAzAlt(...pinnedSunOf(city)), illuminanceLux: 0.1, color: colorOf(4100), weight: 1 };
     else if (sunWeight > 0) key = { body: 'sun', dir: sun.dir.clone(), illuminanceLux: sun.illuminanceLux * sunWeight, color: sun.color.clone(), weight: sunWeight };
     else if (moonWeight > 0) key = { body: 'moon', dir: moon.dir.clone(), illuminanceLux: moon.illuminanceLux * moonWeight, color: moon.color.clone(), weight: moonWeight };
     else key = { body: 'none', dir: sun.dir.clone(), illuminanceLux: 0, color: sun.color.clone(), weight: 0 };
@@ -166,7 +173,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
 
   const pinnedState = (night) => (night
     ? build(REFERENCE_NIGHT, { pinned: true }) // the reference night itself since phase 3 (decision 3): new Moon, no key light
-    : build(CLASSIC_AFTERNOON, { sunAzAlt: PINNED_SUN, pinned: true }));
+    : build(CLASSIC_AFTERNOON, { sunAzAlt: pinnedSunOf(city), pinned: true }));
 
   const frozenTime = () => {
     if (frozen.time === undefined) return null;
