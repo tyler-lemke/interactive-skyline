@@ -257,7 +257,10 @@ export function createNightSky(app) {
   function lampsOnce() {
     if (!lampsP) {
       const base = `/data/${app.cityId}/`;
-      lampsP = fetch(base + 'lamps-drive.json').then((r) => (r.ok ? r.json() : null)).then(async (meta) => {
+      // only the file lights.json names (a city without a lamp product asks for nothing: a 404 is a console error)
+      const named = city.lights && city.lights.lampProduct ? city.lights.lampProduct.file : null;
+      if (!named) { lampsP = Promise.resolve(null); return lampsP; }
+      lampsP = fetch(base + named).then((r) => (r.ok ? r.json() : null)).then(async (meta) => {
         if (!meta) return null;
         const buf = await fetch(base + (meta.file || 'lamps-drive.bin')).then((r) => r.arrayBuffer());
         const { decodeLampPack } = await import('../drive/lights/pack.js');

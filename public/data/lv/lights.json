@@ -39,5 +39,9 @@
     -173.6
    ]
   }
- ]
+ ],
+ "lampProduct": {
+  "file": "lamps-drive.json",
+  "note": "Drive's lamp product (every street lamp, scripts/pack_lamps.py): the ground's fine map puts the street lamps' light on them (src/sky/groundMap.js). A city without one leaves this out and the map uses its photo alone."
+ }
 }
