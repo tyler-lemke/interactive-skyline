@@ -6,6 +6,7 @@ import { Scene, Vector3, Color } from 'three';
 import { createLook, SHIPPED_OFFSET_EV } from '../../../src/render/look.js';
 import { physicalLights, priorEv100 } from '../../../src/render/photometry.js';
 import { exposureFor, LEGACY_EYE } from '../../../src/render/exposure.js';
+import { scotopic } from '../../../src/render/darkEnd.js'; // phase 4: the eye's scotopic ceiling
 import { exposure as exposureUniform } from '../../../src/render/materials/shared.js';
 
 /** A fake app with the parts the look reads: the legacy sky's classic values and plan 01's state. No atmosphere: the
@@ -33,7 +34,7 @@ describe('the look without a prior override', () => {
       const c = app.sky.classic;
       const terms = { ...physicalLights(c, { pinned: false, moonLux: app.env.state.moon.illuminanceLux, ambientLux: app.env.state.sky.ambientLux, street: app.env.state.lights.street }), keyAltDeg: look.current.keyAltDeg };
       expect(look.current.priorEv).toBe(priorEv100(terms));
-      expect(exposureUniform.value).toBe(exposureFor(priorEv100(terms), 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE));
+      expect(exposureUniform.value).toBe(scotopic(exposureFor(priorEv100(terms), 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE)).exposure);
       expect(look.current.priorTerms).toBeUndefined();
     }
   });
@@ -62,7 +63,7 @@ describe('setPriorTerms', () => {
     look.update(frame(0));
     expect(seen).toMatchObject({ keyBody: 'moon', street: 0.5, cityLux: 0.5, emissionLux: 0.5, ambientLux: 0.0006 });
     expect(look.current.priorEv).toBe(priorEv100({ ...seen, cityLux: 0.25, emissionLux: 0 }));
-    expect(exposureUniform.value).toBe(exposureFor(look.current.priorEv, 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE));
+    expect(exposureUniform.value).toBe(scotopic(exposureFor(look.current.priorEv, 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE)).exposure);
     expect(look.current.priorTerms).toMatchObject({ cityLux: 0.25, emissionLux: 0 });
   });
   it('moves only the prior: the lights keep their own lux', () => {
