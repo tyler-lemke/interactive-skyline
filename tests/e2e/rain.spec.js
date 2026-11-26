@@ -119,30 +119,35 @@ test('a shaft against the sky: darker through a cell\'s rain than beside it; a v
     // 15 km from the cell, looking at it a little above the horizon
     rn.look([c.x - (c.x / d) * 15000, 150, c.z - (c.z / d) * 15000], [c.x, 1500, c.z]);
     await rn.settle();
-    // (the first read-back after a change of scene returns 0: one probe thrown away first)
-    const row = async () => { await s.probe(0, 0); const v = []; for (let x = -0.5; x <= 0.51; x += 0.05) v.push((await s.probe(x, 0.05)).luminanceCdM2); return v; };
+    // (a read-back after a change of scene can return 0: probed again until it does not)
+    const probe = async (x, y) => { for (let k = 0; k < 5; k++) { const v = (await s.probe(x, y)).luminanceCdM2; if (v > 0) return v; } return 0; };
+    const row = async () => { const v = []; for (let x = -0.5; x <= 0.51; x += 0.05) v.push(await probe(x, 0.05)); return v; };
     const withRain = await row();
-    const mesh = s.scene.getObjectByName('rain shafts');
-    Object.defineProperty(mesh, 'visible', { get: () => false, set() {}, configurable: true });
+    const drawn = s.clouds.stats.rain ? s.clouds.stats.rain.drawn.shafts : 0;
+    // the same view with the shafts' rain off (the sky pass and the haze's rain both): the same terrain and sky behind
+    s.clouds.rainOff = true;
+    await rn.settle();
     const without = await row();
-    delete mesh.visible; mesh.visible = true;
+    s.clouds.rainOff = false;
+    await rn.settle();
     // virga: the rate above the fade height and none below it, at the station
     s.env.freeze({ time: '2026-07-14T19:40:00-07:00', weather: 'virga' });
     await rn.settle();
     const vs = s.storms.precipitation.shafts(s.env.state.timeMs);
     const above = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM + 100, z: 0 });
     const below = s.storms.precipitation.rateAt(s.env.state.timeMs, { x: 0, y: vs.fadeAglM - 100, z: 0 });
-    return { drawn: s.clouds.stats.rain ? s.clouds.stats.rain.drawn.shafts : 0, withRain: withRain.map(Math.round), without: without.map(Math.round), ratios: withRain.map((v, i) => v / Math.max(without[i], 1e-6)), fade: vs.fadeAglM, baseAgl: vs.baseM - 620, above, below };
+    return { drawn, withRain: withRain.map(Math.round), without: without.map(Math.round), ratios: withRain.map((v, i) => v / Math.max(without[i], 1e-6)), fade: vs.fadeAglM, baseAgl: vs.baseM - 620, above, below };
   });
   console.log('shaft', JSON.stringify({ ...r, ratios: r.ratios.map((x) => +x.toFixed(2)) }));
-  // through the shaft (the darkest of the middle third of the row) against beside it (the row's two ends): the rain is
-  // in the sky pass and in the haze in front of the mountains behind, so the row itself is the comparison (with the
-  // haze ready, hiding the sky pass alone no longer removes the shaft)
-  const row = r.withRain.filter((x) => x > 0), n = row.length;
-  const through = Math.min(...row.slice(Math.floor(n / 3), Math.ceil((2 * n) / 3)));
-  const beside = (row[0] + row[n - 1]) / 2;
+  // through the shaft (the middle third of the row, where the cell is) the rain takes light away; beside it (the row's
+  // two ends, 13 degrees either side) it changes little: each against the same pixel with the rain off
+  const n = r.ratios.length;
+  const through = Math.min(...r.ratios.slice(Math.floor(n / 3), Math.ceil((2 * n) / 3)));
+  const beside = Math.min(r.ratios[0], r.ratios[n - 1]);
+  expect(r.withRain.every((x) => x > 0), 'every probe read').toBe(true);
   expect(r.drawn, 'the shafts were drawn').toBeGreaterThanOrEqual(2);
-  expect(through / beside, 'through the shaft against beside it').toBeLessThan(0.8);
+  expect(through, 'through the shaft, against the same pixel without the rain').toBeLessThan(0.8);
+  expect(beside, 'beside the shaft, against the same pixel without the rain').toBeGreaterThan(0.9);
   expect(r.fade).toBeGreaterThan(300);
   expect(r.fade).toBeLessThan(r.baseAgl);
   expect(r.above).toBeGreaterThan(0);
@@ -320,6 +325,12 @@ test('still: paused, the rain is a function of its instant (the same picture twi
     const a = await p.screenshot({ clip: { x: 340, y: 200, width: 600, height: 400 } });
     await p.evaluate(async () => { window.__skyline.invalidate(); await window.__rn.settle(); });
     const b = await p.screenshot({ clip: { x: 340, y: 200, width: 600, height: 400 } });
+    // what the picture was made from (logged: a difference is then read, not guessed)
+    const state = await p.evaluate(() => {
+      const s = window.__skyline, k = s.clouds.rain && s.clouds.rain.streaks, S = k && k.r.uniforms;
+      return { t: S && S.t.value, vel: S && S.camVel.value.toArray(), cam: s.camera.position.toArray(), ev: s.look.exposure.lastReadingEv, frames: s.loop.frames, drawn: s.clouds.stats.rain && s.clouds.stats.rain.drawn };
+    });
+    console.log('still state', JSON.stringify(state));
     return [a, b];
   };
   const [a, b] = await one(page);
@@ -340,6 +351,10 @@ test('still: paused, the rain is a function of its instant (the same picture twi
   const twice = await diff(a, b), reload = await diff(a, c);
   await other.close();
   console.log('still', JSON.stringify({ twice, reload }));
+  // (a difference is kept to be looked at: the pictures and where the rain stood)
+  if (twice.share >= 0.001 || reload.share >= 0.001) {
+    for (const [name, body] of [['first', a], ['again', b], ['reload', c]]) await test.info().attach(name, { body, contentType: 'image/png' });
+  }
   expect(twice.share, 'the same picture twice while paused').toBeLessThan(0.001);
   expect(reload.share, 'the same picture after a reload').toBeLessThan(0.001);
 });

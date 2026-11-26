@@ -241,16 +241,32 @@ export function createCloudSystem(app) {
   // phase 7: rain below the bases (src/weather/rain/): the field the haze march and the sky pass read, made the first
   // time the storms' state has any rain, so a dry sky, cloudy or not, makes and compiles none of it
   let rain = null, rainKey = '';
+  /** tests: the shafts' rain off (the sky pass and the haze's medium both), to compare a view with and without it */
+  let rainOff = false;
+  /**
+   * Readiness from what was really drawn: an object whose pipeline three is still creating is skipped, yet its
+   * onAfterRender runs (a compile's promise can resolve before the renderer draws it; a camera move has been seen to
+   * need a new pipeline for the shafts, skipped for a second and a half while the counts went on). A draw call made
+   * between onBeforeRender and onAfterRender is a real draw; the last attempt skipped keeps the rain pending.
+   */
+  const countDraws = (mesh, key) => {
+    let before = 0;
+    mesh.onBeforeRender = (r) => { before = r.info.render.drawCalls; };
+    mesh.onAfterRender = (r) => {
+      if (!rain) return;
+      const real = r.info.render.drawCalls > before;
+      if (real) rain.drawn[key]++;
+      rain.skipped[key] = !real;
+    };
+  };
   const rainFor = () => {
     if (!rain) {
       // virga hangs from the lowest layer (layer set 0: the field's layers are sorted by base)
       const field = createRainField({ coverageAt: (xz) => cn.coverage(cn.U.layerSets[0], xz, 2) });
       const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null });
       scene.add(shafts.mesh);
-      rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null }, drawn: { shafts: 0, streaks: 0 } };
-      // what has really been drawn: a compile's promise can resolve before the renderer draws the object (a program
-      // still linking on the WebGL2 backend is skipped), so readiness counts draws
-      shafts.mesh.onAfterRender = () => { rain.drawn.shafts++; };
+      rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null }, drawn: { shafts: 0, streaks: 0 }, skipped: { shafts: false, streaks: false } };
+      countDraws(shafts.mesh, 'shafts');
     }
     return rain;
   };
@@ -263,7 +279,7 @@ export function createCloudSystem(app) {
     const meshes = r.meshes || [r.mesh];
     for (const m of meshes) scene.add(m);
     R.streaks = { r, meshes, compile: { promises: null, priming: false, restore: null, ready: false } };
-    meshes[0].onAfterRender = () => { R.drawn.streaks++; };
+    countDraws(meshes[0], 'streaks');
     return R.streaks;
   }
   function updateStreaks(R) {
@@ -341,20 +357,20 @@ export function createCloudSystem(app) {
   function rainPending() {
     if (env.mode !== 'clock' || !env.state || !app.storms) return false;
     const sh = app.storms.precipitation.shafts(env.state.timeMs);
-    const wantShafts = sh.kind !== 'none';
+    const wantShafts = !rainOff && sh.kind !== 'none';
     const wantStreaks = env.state.rain && env.state.rain.rateMmH > 0;
     if (!wantShafts && !wantStreaks) return false;
     if (!stats.compiled) return true;
     if (!rain) return true;
-    if (wantShafts && (!rain.ready || rain.drawn.shafts < 2)) return true;
-    if (wantStreaks && (!rain.streaks || !rain.streaks.compile.ready || rain.drawn.streaks < 2)) return true;
+    if (wantShafts && (!rain.ready || rain.drawn.shafts < 2 || rain.skipped.shafts)) return true;
+    if (wantStreaks && (!rain.streaks || !rain.streaks.compile.ready || rain.drawn.streaks < 2 || rain.skipped.streaks)) return true;
     return false;
   }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
     const sh = st ? st.precipitation.shafts(env.state.timeMs) : null;
-    const any = !!sh && sh.kind !== 'none';
+    const any = !rainOff && !!sh && sh.kind !== 'none';
     const atCamera = env.state && env.state.rain && env.state.rain.rateMmH > 0;
     if (!any && !atCamera && !rain) return '';
     const R = rainFor();
@@ -371,7 +387,7 @@ export function createCloudSystem(app) {
       R.compile.priming = true;
       R.shafts.mesh.visible = true;
     } else R.shafts.update(any && R.ready, app.look && app.look.current ? app.look.current.ambientLux : 0);
-    stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn, drawn: { ...R.drawn } };
+    stats.rain = { kind: sh ? sh.kind : 'none', ready: R.ready, visible: R.shafts.mesh.visible, cores: sh ? sh.cores.length : 0, hazeOn: R.hazeOn, drawn: { ...R.drawn }, skipped: { ...R.skipped } };
     updateStreaks(R);
     if (!any) return '';
     return `${sh.kind}|${Math.round(sh.rateMmH * 10)}|${Math.round(sh.fadeAglM / 50)}|${sh.cores.map((c) => `${Math.round(c.x / 200)},${Math.round(c.z / 200)},${Math.round(c.rateMmH)}`).join(';')}`;
@@ -390,6 +406,8 @@ export function createCloudSystem(app) {
     get states() { return states; },
     /** phase 7: the rain's renderers and state (field, shafts, streaks), once it has rained */
     get rain() { return rain; },
+    get rainOff() { return rainOff; },
+    set rainOff(v) { rainOff = !!v; app.invalidate(); },
     prepare,
 
     /** Frame step 43. */

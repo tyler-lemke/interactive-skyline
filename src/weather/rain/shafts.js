@@ -6,12 +6,12 @@
 // Per pixel: the view ray's span inside the rain's height band (from the fade height to the base), out to 60 km, in
 // SAMPLES steps of the field's extinction; each step lit by the Sun through the clouds above it (the cloud shadow
 // lookup) with the drops' forward-peaked phase, and by the sky's light under the clouds (isotropic, the light the look
-// gives); the haze in front at the optical-depth-weighted point (the froxels' aerial perspective), as the clouds do.
+// gives); the haze in front of the rain (the froxels' aerial perspective, read before the rain begins: it holds the rain too).
 import { Mesh, SphereGeometry, BackSide } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, float, vec3, vec4, normalize, max, min, exp, dot, pow, select, positionWorld, positionLocal, cameraPosition, cameraFar,
-  uniform, renderGroup, Loop, int, If, texture, modelWorldMatrixInverse,
+  uniform, renderGroup, Loop, int, If, texture, modelWorldMatrixInverse, sqrt, floor,
 } from 'three/tsl';
 import { Color } from 'three';
 import { exposure } from '../../render/materials/shared.js';
@@ -48,7 +48,7 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
       const t0 = max(select(inBand, float(0), min(tA, tB)), 0);
       const t1 = min(select(dy.abs().lessThan(1e-5), select(inBand, float(MAX_DISTANCE_M), float(0)), max(tA, tB)), MAX_DISTANCE_M);
       If(t1.greaterThan(t0.add(1)), () => {
-        const T = float(1).toVar(), L = vec3(0).toVar(), wSum = float(0).toVar(), tW = float(0).toVar();
+        const T = float(1).toVar(), L = vec3(0).toVar(), tIn = float(1e9).toVar();
         const nuS = dot(dir, C.sunDir);
         const pS = hg(nuS, 0.85);
         const mu = C.sunDir.y;
@@ -68,8 +68,8 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
             const overhead = cloudShadow ? shadow.mul(0.7).add(0.3) : float(1);
             const J = vec3(C.sunToa).mul(Tsun).mul(shadow).mul(pS).add(vec3(ambientLux).mul(overhead).div(Math.PI));
             const w = T.mul(a);
+            tIn.assign(select(a.greaterThan(1e-4), min(tIn, t.sub(dt.mul(0.5))), tIn));
             L.addAssign(w.mul(J));
-            wSum.addAssign(w); tW.addAssign(w.mul(t));
             T.mulAssign(float(1).sub(a));
           }
         };
@@ -82,8 +82,8 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
         // the cores: each one's chord, exactly (the ray against the leaning cylinder: in the frame carried up the fall
         // vector to the base, q(t) = q0 + t dq, a circle of the core's reach), within the band's span: steps along the
         // whole span alias against a shaft two kilometres wide 15 km away (horizontal bands)
-        const q0 = cam.xz.add(F.slant.mul(F.baseAgl.sub(cam.y)));
-        const dq = dir.xz.sub(F.slant.mul(dir.y));
+        const q0 = cam.xz.sub(F.slant.mul(F.baseAgl.sub(cam.y)));
+        const dq = dir.xz.add(F.slant.mul(dir.y));
         const dxz = vec3(dq.x, 0, dq.y), a2 = dot(dxz, dxz);
         for (const k of F.cores) {
           If(k.z.greaterThan(0), () => {
@@ -100,8 +100,14 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
         }
         const alpha = float(1).sub(T);
         If(alpha.greaterThan(1e-4), () => {
-          const tE = tW.div(max(wSum, 1e-6));
-          const ap = atm.froxels.aerialPerspective(cameraPosition.add(dir.mul(tE)));
+          // the haze in front of the rain: the haze volume holds the rain too (its medium hook, for what is seen through
+          // it), so read at the rain's own distance it takes the shaft's light out a second time and puts its own
+          // smoothed, unshadowed rain light in (the shaft vanished); read at the end of the last of its slices before
+          // the ray first meets rain (slice k ends at maxDistance ((k + 1) / n)^2), it carries only what is in front
+          const F2 = atm.froxels.uniforms;
+          const kIn = floor(sqrt(min(tIn.div(F2.maxDistance), 1)).mul(F2.n));
+          const tAp = F2.maxDistance.mul(kIn.div(F2.n).mul(kIn.div(F2.n)));
+          const ap = atm.froxels.aerialPerspective(cameraPosition.add(dir.mul(max(tAp, 1))));
           // L is the in-scattered light already weighted by the opacity: normal blending wants it per unit opacity
           out.assign(vec4(L.div(alpha).mul(exposure).mul(ap.a).add(ap.rgb), alpha));
         });

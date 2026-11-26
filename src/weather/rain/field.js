@@ -11,6 +11,8 @@ import { uniform, renderGroup, float, vec2, vec3, max, min, smoothstep, length, 
 import { RAIN_EXTINCTION, CORE_REACH } from '../precipitation.js';
 
 export const MAX_CORES = 6;
+/** The steepest a shaft leans from the vertical (degrees; tuned). */
+export const LEAN_MAX_DEG = 20;
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 
 /** A cheap value noise in 2D (0..1), for the streaks. */
@@ -44,7 +46,7 @@ export function createRainField({ coverageAt = null } = {}) {
     fadeAgl: rg(0, 'rnFade'),
     /** the cores: (x, z, radius, rate); radius 0 for an empty slot */
     cores: Array.from({ length: MAX_CORES }, (_, i) => rg(new Vector4(0, 0, 0, 0), `rnCore${i}`)),
-    /** the fall vector's horizontal drift per metre of fall (the wind over the fall speed), for the streaks' slant */
+    /** the shaft's horizontal drift per metre of fall (downwind; the wind over the fall speed, the lean capped) */
     slant: rg(new Vector2(), 'rnSlant'),
     /** the fall direction (world, unit), for the light's phase */
     fall: rg(new Vector3(0, -1, 0), 'rnFall'),
@@ -53,10 +55,10 @@ export function createRainField({ coverageAt = null } = {}) {
   const rateAt = (P) => Fn(() => {
     const R = float(0).toVar();
     If(U.on.greaterThan(0.5).and(P.y.greaterThanEqual(U.fadeAgl)).and(P.y.lessThanEqual(U.baseAgl)), () => {
-      // the position carried up the fall vector to the base: a streak keeps its place along the fall, and a shaft
-      // leans downwind (drops drift with the wind as they fall: the core at a height is the core at the base, moved by
-      // the drift down to that height), so the cores are found at q
-      const q = P.xz.add(U.slant.mul(U.baseAgl.sub(P.y)));
+      // the position carried back up the fall vector to the base: a streak keeps its place along the fall, and a shaft
+      // leans downwind (drops drift with the wind as they fall: at a height the shaft stands downwind of its core at the
+      // base by the drift down to there), so the cores are found at q, upwind of P
+      const q = P.xz.sub(U.slant.mul(U.baseAgl.sub(P.y)));
       const streak = valueNoise(q.div(70)).mul(0.6).add(valueNoise(q.div(19)).mul(0.4)).mul(1.4).add(0.3);
       // virga falls from the clouds: where the layer above is thin it is thin (the CPU field keeps a uniform rate aloft)
       const under = coverageAt ? smoothstep(0.02, 0.35, coverageAt(q)) : float(1);
@@ -98,7 +100,11 @@ export function createRainField({ coverageAt = null } = {}) {
       const cores = [...(s.cores || [])].sort((a, b) => b.rateMmH - a.rateMmH).slice(0, MAX_CORES);
       U.cores.forEach((u, i) => { const c = cores[i]; u.value.set(c ? c.x : 0, c ? c.z : 0, c ? c.radiusM : 0, c ? c.rateMmH : 0); });
       const v = Math.max(fallSpeedMs || 7, 1);
-      U.slant.value.set((wind ? wind.x : 0) / v, (wind ? wind.z : 0) / v);
+      // a cell moves with the wind that steers it, so its shaft leans by the wind relative to it, not the whole wind
+      // over the fall speed (8 m/s over 7 leaned shafts 50 degrees): capped at LEAN_MAX_DEG (tuned to photographs)
+      const sx = (wind ? wind.x : 0) / v, sz = (wind ? wind.z : 0) / v, sl = Math.hypot(sx, sz), cap = Math.tan((LEAN_MAX_DEG * Math.PI) / 180);
+      const k = sl > cap ? cap / sl : 1;
+      U.slant.value.set(sx * k, sz * k);
       U.fall.value.set(wind ? wind.x : 0, -v, wind ? wind.z : 0).normalize();
       return any;
     },
