@@ -321,6 +321,9 @@ test('still: paused, the rain is a function of its instant (the same picture twi
       await rn.settle();
       rn.backdrop(30);
       await rn.settle();
+      // the canvas alone: the page's own overlays (a hint fading in, its state kept across the reload) are not the rain
+      const canvas = s.renderer.domElement;
+      for (const el of document.querySelectorAll('body *')) if (el !== canvas && !el.contains(canvas)) el.style.visibility = 'hidden';
     });
     const a = await p.screenshot({ clip: { x: 340, y: 200, width: 600, height: 400 } });
     await p.evaluate(async () => { window.__skyline.invalidate(); await window.__rn.settle(); });
