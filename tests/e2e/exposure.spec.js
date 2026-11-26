@@ -131,8 +131,10 @@ test('Eye mode: the exposure follows the light, not the view, and a move draws o
     seeks.push({ hour, first, later });
   }
   for (const r of seeks) expect(r.first, `seek to ${r.hour} h`).toBe(r.later);
-  // camera moves by the hooks: the exposure stays, each move draws one frame, then the loop is idle
-  await page.waitForFunction(() => window.__skyline.loop.tier === 'idle', null, { timeout: 600_000 });
+  // camera moves by the hooks: the exposure stays, each move draws one frame, then the loop is idle.
+  // settle() and not the idle tier alone: the view tiles are drawn again 400 ms after the last seek, with one frame
+  // (src/app/sim.js), and that frame was counted with the first move when the seeks ran fast (4 frames for 3, once)
+  await page.evaluate(() => window.__skyline.loop.settle());
   const moves = [];
   for (const [dx, dz] of [[-3000, 0], [0, 2500], [1500, -1500]]) {
     const before = await page.evaluate(() => ({ k: window.__skyline.uniforms.exposure.value, f: window.__skyline.perf.frames() }));

@@ -104,6 +104,41 @@ test.describe('shadows', () => {
     }
   });
 
+  test('the view tiles are pictures of their own views wherever the main camera stands, and the main view keeps its shadows', async ({ page }) => {
+    await boot(page, 'lv');
+    await page.evaluate((show) => window.__skyline.attractions.freeze(show), SHOW_TIME);
+    const pixels = () => page.evaluate(async () => {
+      const s = window.__skyline;
+      const bmp = await createImageBitmap(await s.capture());
+      const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+      const g = c.getContext('2d');
+      g.drawImage(bmp, 0, 0);
+      return { main: Array.from(g.getImageData(0, 0, c.width, c.height).data),
+        tiles: [...document.querySelectorAll('.views canvas')].map((t) => Array.from(t.getContext('2d').getImageData(0, 0, t.width, t.height).data)) };
+    });
+    /** The main view and the tiles with the main camera at `view`, before and after the tiles are drawn again. */
+    const at = async (view) => {
+      await page.evaluate((v) => window.__skyline.setView(v), view);
+      await settle(page);
+      const before = await pixels();
+      // a seek to the same time: the tiles are drawn again 400 ms later (src/app/sim.js) and nothing else changes
+      await page.evaluate(() => { const s = window.__skyline; s.clock.set(s.clock.timeMs); });
+      await settle(page);
+      return { before, after: await pixels() };
+    };
+    /** Share of pixels whose largest channel difference is over 8 of 255. */
+    const share = (x, y) => { let off = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])) > 8) off++; return off / (x.length / 4); };
+    const aerial = await at('aerial'), east = await at('east'), strat = await at('strat');
+    const tiles = aerial.after.tiles.map((t, i) => [share(t, east.after.tiles[i]), share(t, strat.after.tiles[i])]);
+    const main = [aerial, east, strat].map((v) => share(v.before.main, v.after.main));
+    console.log('tiles, drawn with the main camera elsewhere:', JSON.stringify(tiles.map((p) => p.map((v) => +v.toFixed(4)))), 'main view across a redraw of the tiles:', JSON.stringify(main.map((v) => +v.toFixed(5))));
+    // the cascades follow the camera: drawn with the main view's maps, each tile differed by 5.5 to 7.4 % with the
+    // main camera elsewhere (25 Nov 2026, both backends); fitted to its own viewpoint, by under 0.5 %
+    for (const pair of tiles) for (const v of pair) expect(v).toBeLessThan(0.02);
+    // and the main view has its own cascades back in the same frame: left with a tile's, 4.7 % of it lost its shadows
+    for (const v of main) expect(v).toBeLessThan(0.001);
+  });
+
   test('an edit redraws only the cascades that hold the building', async ({ page }) => {
     await boot(page, 'lv');
     await page.evaluate((show) => { const s = window.__skyline; s.attractions.freeze(show); s.setView('strat'); }, SHOW_TIME);
@@ -121,19 +156,29 @@ test.describe('shadows', () => {
     const all = (await renders(page)).map((_, i) => i).join(',');
     const cases = Object.entries(pick).filter(([held]) => held !== all).slice(0, 3);
     expect(cases.length).toBeGreaterThan(0);
+    // the counts three frames after an edit, read in the page: the edit's own redraw. The view tiles are drawn again
+    // 400 ms after it (src/city/views.js refreshSoon), and that redraw fits every cascade to each tile's viewpoint
+    const afterEdit = (edit, arg) => page.evaluate(async ({ edit, arg }) => {
+      const s = window.__skyline;
+      if (edit === 'hide') { s.select(arg); document.querySelector('#card [data-act="hide"]').click(); }
+      else dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true }));
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(d))));
+      return s.shadows.debug.cascades().map((c) => c.renders);
+    }, { edit, arg });
     for (const [held, id] of cases) {
       const r0 = await renders(page);
       // hide by the card, as a click does (an edit: buildings:changed, then renderer.shadowMap.needsUpdate)
-      await page.evaluate((id) => { const s = window.__skyline; s.select(id); document.querySelector('#card [data-act="hide"]').click(); }, id);
-      await settle(page);
-      const r1 = await renders(page);
+      const r1 = await afterEdit('hide', id);
       const want = held ? held.split(',').map(Number) : [];
       expect(r1.map((v, i) => v - r0[i]), `${id} held by [${held}]`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
-      // undo: the same cascades again
-      await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true })));
       await settle(page);
-      const r2 = await renders(page);
-      expect(r2.map((v, i) => v - r1[i]), `undo ${id}`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
+      // the tiles' redraw that followed drew the cascades for the viewpoints, the main view's last
+      const t1 = await renders(page);
+      expect(t1.reduce((a, v, i) => a + v - r1[i], 0), `the tiles after hiding ${id}`).toBeGreaterThan(0);
+      // undo: the same cascades again
+      const r2 = await afterEdit('undo');
+      expect(r2.map((v, i) => v - t1[i]), `undo ${id}`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
+      await settle(page);
     }
     // and renderer.shadowMap.needsUpdate alone still means every cascade
     const r3 = await renders(page);

@@ -46,10 +46,14 @@ export function initSim(app) {
   const refreshTiles = () => {
     clearTimeout(tiles);
     tiles = setTimeout(() => {
+      tiles = null;
       syncAddress();
       if (app.views) { app.views.stale = true; invalidate(); }
     }, 400);
   };
+  // loop.settle() waits for that redraw (src/render/frameLoop.js pending): a test that settles after a seek then
+  // counts frames, or takes a picture, no longer races this timer
+  if (app.loop && app.loop.pending) app.loop.pending(() => tiles !== null);
   clock.on('seek', refreshTiles);
   clock.on('state', () => { refreshTiles(); syncAddress(); });
 

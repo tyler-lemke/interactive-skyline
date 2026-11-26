@@ -15,6 +15,11 @@ for (const backend of ['webgpu', 'webgl2']) {
     // into plan 01's join, 3 of 4 runs at two workers); this spec is about what Fly gives back, not about the governor
     await openFlight(page, `city=lv&q=high&backend=${backend === 'webgl2' ? 'webgl' : backend}`); // the address says webgl
     expect(await page.evaluate(() => window.__skyline.perf.gpu().backend)).toBe(backend);
+    // the level chosen, not 'auto', as in orbit.spec.js: on a busy machine the governor lowers the render scale to 0.9
+    // during the flight and the idle map never draws the ten fast frames that raise it, so the map came back with
+    // 14.8 % of its pixels changed (2 of 4 runs at a load of 21 to 25, 25 Nov 2026; renderScale 0.9 in both, 1 in the
+    // two that passed). That is the governor's doing, not Fly's
+    await page.evaluate(() => { const q = window.__skyline.quality; q.set(q.level); });
     await page.evaluate(() => window.__skyline.setView('aerial'));
     await mapAtRest(page);
 
@@ -75,7 +80,9 @@ for (const backend of ['webgpu', 'webgl2']) {
     const d = await diffShots(page, shotBefore, shotAfter);
     await test.info().attach(`${backend}-map-before.png`, { body: shotBefore, contentType: 'image/png' });
     await test.info().attach(`${backend}-map-after.png`, { body: shotAfter, contentType: 'image/png' });
-    console.log(backend, 'map before and after Fly', JSON.stringify(d));
+    // with the render scale and the level, since a lowered scale changes about 15 % of the pixels on its own
+    const q = await page.evaluate(() => ({ level: window.__skyline.quality.level, renderScale: window.__skyline.quality.renderScale }));
+    console.log(backend, 'map before and after Fly', JSON.stringify({ ...d, ...q }));
     expect(d.share, 'share of pixels that changed').toBeLessThan(0.001);
     expect(problems).toEqual([]);
   });
