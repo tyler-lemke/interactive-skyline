@@ -9,7 +9,7 @@ import {
   cabinAdaptation, guardEv, cabinCdM2, stepLift, CABIN_ADAPT, CABIN_GAIN, cabinLightLevel,
   createModelledCabin, setExposureSource,
 } from '../../../src/flight/cabin/cabin.js';
-import { priorLuminance } from '../../../src/render/photometry.js';
+import { priorLuminance, viewPriorLuminance } from '../../../src/render/photometry.js';
 import { flightPriorTerms } from '../../../src/flight/exposure.js';
 import { defaultSeat } from '../../../src/flight/cabin/lopa.js';
 import { createEnvNodes } from '../../../src/env/nodes.js';
@@ -95,6 +95,16 @@ describe('guardEv: what the dusk guard took from the exposure', () => {
     expect(guarded.keyAltDeg).toBeGreaterThan(3);
     expect(guardEv(guarded, 0.2)).toBeCloseTo(Math.log2(priorLuminance(guarded) / priorLuminance({ ...guarded, keyAltDeg: 0.2 })), 9);
     expect(guardEv(guarded, 0.2)).toBeGreaterThan(0.5);
+  });
+  it('under the atmosphere, with the view prior the exposure came from (the terms carry its sky term)', () => {
+    // lv-19-dusk at 10,000 ft on the joined branch: the atmosphere leaves 474 lux of a Sun 0.15 degrees up and 1,042 of
+    // sky, so the guard moves the prior by hundredths of an EV, and the cabin takes back that much and no more
+    const t = { keyLux: 474, keyAltDeg: 0.15, ambientLux: 1042, cityLux: 0.25, emissionLux: 0 };
+    const guarded = { ...flightPriorTerms(t, { keyIsSun: true }), skyHorizonCdM2: 1500 };
+    const want = Math.log2(viewPriorLuminance(guarded) / viewPriorLuminance({ ...guarded, keyAltDeg: 0.15 }));
+    expect(guardEv(guarded, 0.15)).toBeCloseTo(want, 9);
+    expect(guardEv(guarded, 0.15)).toBeGreaterThan(0);
+    expect(guardEv(guarded, 0.15)).toBeLessThan(0.05);
   });
   it('is nothing by day, at night, or without terms', () => {
     expect(guardEv({ ...terms, keyAltDeg: 30 }, 30)).toBe(0);

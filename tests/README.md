@@ -216,3 +216,28 @@ one (`--backend webgl`).
 | `traffic-smoke.mjs` | the traffic and valley parts' stats and a frame at a place and time |
 | `corridor-budget.mjs`, `cabin-check.mjs`, `vehicles-load.mjs` | in Node, no browser: the corridor's meshing budget over the real terrain; the cabin and vehicle GLBs checked against their sidecars |
 
+
+## Phase 3 (plan 01): atmosphere and light
+
+| Spec | What |
+|---|---|
+| `tests/unit/sky/atmosphere.test.js` | the medium and the CPU reference (`src/sky/atmosphere/cpu.js`): Rayleigh optical depth, the analytic integral, air mass at the horizon, the Sun above the atmosphere, Green's zenith extinction, transmittance's symmetry, each city's clear air, the CPU sky against Bruneton's tables, light at the ground (T3.1, T3.5) |
+| `tests/unit/sky/twilight.test.js` | horizontal illuminance from +5 to -18 degrees against `tests/reference/twilight.json`; section 7.4.1's twilight correction fails it and was deleted (T3.8) |
+| `tests/unit/sky/naturalSky.test.js` | the moonless zenith (21.6 to 22.0 mag/arcsec2) and the full Moon's against Krisciunas and Schaefer (T3.7) |
+| `tests/unit/env/switchOn.test.js` | street lights, signs and windows through dusk, the hour-of-night occupancy (T3.9) |
+| `tests/e2e/atmosphereLuts.spec.js` | the GPU tables against the CPU at 200 texels; rebuilt only when the medium changes; no shader for a new aerosol (T3.2) |
+| `tests/e2e/sky.spec.js` | the sky against Bruneton's tables at six Sun altitudes, the Moon's orientation and bright limb, Venus in civil twilight, the sky-view tables' rebuild rules (T3.3) |
+| `tests/e2e/aerialPerspective.spec.js` | Koschmieder contrast, the horizon's dip from 10,668 m, the volume's rebuild rules (T3.4) |
+| `tests/e2e/atmosphereValidation.spec.js` | section 8.2's rows in the running app; the list of where every row is tested (T3.8) |
+| `tests/e2e/dusk.spec.js` | windows through dusk, the sky glass reflects (T3.9); near-white at +2° beside the Sun and at it (the phase 3 review) |
+
+The oracle (`tests/helpers/bruneton.js`) reads Bruneton's precomputed tables that `@takram/three-atmosphere` ships (a
+dev dependency) and samples them with a port of his runtime lookups. Tools in `tools/atmosphere/`: `compare-oracle.mjs`
+(CPU against the oracle), `bakeoff.*` (T3.0's harness), `twilight.mjs`, `prior-scan.mjs` (the exposure prior through
+a dusk), `shot.mjs` (one frame on the GPU), `altitudes.mjs` and `altsheet.py` (contact sheets at three heights),
+`photoboard.mjs` (section 8.4's boards; the photographs in `tests/reference/photos/photos.json` are not sourced yet),
+`meter-offsets.mjs` (Camera mode's settled meter against the exposure prior and against the level grey card, five views
+by eight azimuths at eight lights; `offsets.json` is the phase 3 review's run, each row with both offsets).
+
+These specs compare no golden picture: run them on the GPU (`--project=gpu-functional`). `playwright.gpu-dev.config.js`
+runs any spec on the GPU against a build already served on 4933, for iterating.

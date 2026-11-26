@@ -5,8 +5,8 @@ import { isHidden, isMoved } from '../interaction/edits.js';
 import { createPerf } from '../render/perf.js';
 import { createCapture } from '../render/capture.js';
 import * as uniforms from '../render/materials/shared.js';
-import { MeshBasicNodeMaterial, Mesh, PlaneGeometry, BoxGeometry, MeshBasicMaterial } from 'three/webgpu';
-import { vec3, vec4 } from 'three/tsl';
+import { MeshBasicNodeMaterial, MeshLambertNodeMaterial, Mesh, PlaneGeometry, BoxGeometry, MeshBasicMaterial } from 'three/webgpu';
+import { vec3, vec4, positionWorld, cameraPosition, normalize, reflect, normalWorld } from 'three/tsl';
 
 const lerp = THREE.MathUtils.lerp;
 
@@ -39,6 +39,8 @@ export function installHooks(app) {
     backend: app.backend, rendererInfo: { kind: app.rendererKind, backend: app.backend, reason: app.backendReason },
     capture: createCapture({ ...app, draw: app.draw }),
     pipeline: app.pipeline, look: app.look || null, quality: app.quality || null,
+    /** plan 01, phase 3: the atmosphere (src/sky/atmosphere/index.js) on the new renderer; null on the classic one */
+    atmosphere: app.atmosphere || null,
     /** plan 01, T3.6: the shadows (section 11.6): castsFrom, addLocalCascade, registerHeightField; stats and debug */
     shadows: app.shadows || null,
     /** pipeline.probe(): scene-referred light at a point of the screen, before exposure (T2.4) */
@@ -46,7 +48,7 @@ export function installHooks(app) {
     /** the uniforms every material shares (night, clock, haze, exposure, physical, switchOn, legacyScale, ...) */
     uniforms,
     /** a few three/webgpu and three/tsl names, for tests that add their own node materials (probe, stages) */
-    webgpu: { MeshBasicNodeMaterial, Mesh, PlaneGeometry, BoxGeometry, MeshBasicMaterial }, tsl: { vec3, vec4 },
+    webgpu: { MeshBasicNodeMaterial, MeshLambertNodeMaterial, Mesh, PlaneGeometry, BoxGeometry, MeshBasicMaterial }, tsl: { vec3, vec4, positionWorld, cameraPosition, normalize, reflect, normalWorld },
     /** three.js's Raycaster and Vector3, for the stability tools (tools/stability/pair.mjs names the surfaces that fight) */
     three: { Raycaster: THREE.Raycaster, Vector3: THREE.Vector3 },
   };

@@ -21,7 +21,7 @@ import {
 import { Vector4 } from 'three';
 import { FUSELAGE, WINDOW, CABIN, bodyZ } from '../aircraft/dimensions.js';
 import { windowStations, rowFront, seatCentreX, ROWS } from './lopa.js';
-import { priorLuminance } from '../../render/photometry.js';
+import { priorLuminance, viewPriorLuminance } from '../../render/photometry.js';
 import { GUARD_DEG } from '../exposure.js';
 
 /** The cabin's layer (plan 7.6's table: CABIN 11). */
@@ -486,7 +486,10 @@ export const TRIM_ALBEDO = 0.66;
  */
 export function guardEv(terms, sunAltDeg) {
   if (!terms || !Number.isFinite(sunAltDeg) || !(terms.keyAltDeg > sunAltDeg) || sunAltDeg <= -GUARD_DEG) return 0;
-  const guarded = priorLuminance(terms), raw = priorLuminance({ ...terms, keyAltDeg: sunAltDeg });
+  // under plan 01's atmosphere the exposure comes from the view prior, whose sky term the look puts in the terms
+  // (src/render/look.js, decision 26 of plan 01); the classic sky's from the level card
+  const lum = Number.isFinite(terms.skyHorizonCdM2) ? viewPriorLuminance : priorLuminance;
+  const guarded = lum(terms), raw = lum({ ...terms, keyAltDeg: sunAltDeg });
   return guarded > 0 && raw > 0 ? Math.max(0, Math.log2(guarded / raw)) : 0;
 }
 

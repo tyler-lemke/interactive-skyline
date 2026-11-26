@@ -4,7 +4,7 @@
 //
 // Scene axes: +x east, +y up, -z north. A direction from azimuth (clockwise from north) and altitude is
 //   x = sin(az) cos(alt),  y = sin(alt),  z = -cos(az) cos(alt)
-// the formula the fixed sun has always used (src/sky/legacySky.js).
+// the formula the fixed sun has always used (src/render/legacy/legacySky.js).
 import { Body, Observer, MakeTime, Equator, Horizon, Illumination, Libration, RotationAxis, Rotation_EQJ_HOR, RotateVector,
   Vector as AVector, SearchRiseSet, SearchAltitude, SearchHourAngle } from 'astronomy-engine';
 import { Vector3, Matrix3 } from 'three';

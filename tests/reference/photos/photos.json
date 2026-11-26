@@ -1,0 +1,18 @@
+{
+  "about": "Plan 01, section 8.4 and T3.8: real photographs of Las Vegas with a known place, date and time (to five minutes), each with its licence, for photo boards (tools/atmosphere/photoboard.mjs writes docs/validation/). A row with \"file\": null is wanted and not yet sourced: it needs a photograph whose licence allows keeping it in the repository (public domain, CC0, CC BY, CC BY-SA), its author, its source page, and its time and camera pinned down.",
+  "camera": "place: { lat, lon, heightM above the ground }; view: { azDeg, altDeg (of the frame's centre), fovDeg (vertical) }; timeUtc: ISO 8601",
+  "photos": [
+    { "id": "clear-noon", "want": "clear noon", "file": null },
+    { "id": "golden-hour", "want": "golden hour", "file": null },
+    { "id": "sunset-spring-mountains", "want": "sunset toward the Spring Mountains", "file": null },
+    { "id": "civil-twilight-lights", "want": "civil twilight with lights coming on", "file": null },
+    { "id": "night-strat", "want": "deep night from the Strat", "file": null },
+    { "id": "full-moon-night", "want": "a full-Moon night", "file": null },
+    { "id": "haze", "want": "haze", "file": null },
+    { "id": "dust", "want": "a dust day", "file": null },
+    { "id": "cumulus", "want": "cumulus", "file": null },
+    { "id": "overcast", "want": "overcast", "file": null },
+    { "id": "monsoon-rain", "want": "monsoon rain with wet streets", "file": null },
+    { "id": "lightning", "want": "lightning", "file": null }
+  ]
+}

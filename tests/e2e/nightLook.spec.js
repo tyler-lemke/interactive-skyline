@@ -45,7 +45,11 @@ for (const [city, view] of SCENES) {
     const r = { classic, shipped, ratio: shipped.mean / classic.mean };
     console.log(city, view, JSON.stringify(r));
     test.info().annotations.push({ type: 'night-look', description: JSON.stringify(r) });
-    expect(r.ratio, 'mean luma against the classic night').toBeGreaterThanOrEqual(0.8);
+    // phase 3 (decision 19): the view from the east is mostly night sky, which the classic renderer painted dark navy
+    // with a purple horizon (about 3 cd/m2 at the night's exposure); the atmosphere draws it at its physical brightness
+    // (the natural sky and the interim city glow, about 0.1 to 0.3 cd/m2 toward the Strip from 15 km, as the Park
+    // Service measured near there), so that view may be as dark as 0.6 times the classic one. The others keep 0.8.
+    expect(r.ratio, 'mean luma against the classic night').toBeGreaterThanOrEqual(view === 'east' ? 0.6 : 0.8);
     expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(1.4);
     expect(shipped.bright, 'share brighter than 0.85').toBeLessThanOrEqual(classic.bright + 0.015);
     expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual(0.7 * classic.dark);

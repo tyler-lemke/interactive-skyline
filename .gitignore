@@ -23,5 +23,6 @@ test-results/
 playwright-report/
 tests/reference/perf/runs/
 dist-dev
+test-results-gpu-dev/
 dist-*
 test-results-*

@@ -1,0 +1,16 @@
+{
+  "quantity": "horizontal illuminance from the whole sky and the Sun, clear sky, lux",
+  "sources": {
+    "supplement": {
+      "name": "Explanatory Supplement to the Astronomical Almanac, as tabulated by Paul Schlyter (stjarnhimlen.se)",
+      "sunAltitudeDeg": [5, 0, -3, -6, -9, -12, -18],
+      "lux": [4540, 759, 79.1, 3.41, 0.116, 0.00806, 0.000645]
+    },
+    "kishida": {
+      "name": "Kishida (1989), measured twilight illuminance, as quoted in plan 01 section 8.2",
+      "sunAltitudeDeg": [0, -2, -4, -6],
+      "lux": [980, 330, 51.6, 5.2]
+    }
+  },
+  "tolerance": { "log10ToMinus12": 0.3, "log10ToMinus18": 0.5, "note": "plan 01 section 8.2: spans the two sources" }
+}

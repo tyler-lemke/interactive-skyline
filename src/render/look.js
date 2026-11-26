@@ -1,21 +1,32 @@
-// The shipped look on the new renderer (plan 01, T2.5 and T2.6): physical light, pre-exposure, automatic exposure.
-// Frame step 44, after env.update and the legacy sky (40) and before the pipeline (60). Each rendered frame it
-//   1. turns what the legacy sky set (its keyframes: key body, sun power, street glow) into lux and cd/m2
-//      (src/render/photometry.js),
-//   2. runs the exposure (src/render/exposure.js) from the prior those lights give,
-//   3. writes the pre-exposed intensities: key light, sky ambient (the hemisphere light), the city's own ambient
-//      light, the ground's street glow, and the uniforms the materials read (exposure, legacyScale, switch-on).
+// The shipped look on the new renderer (plan 01, T2.5, T2.6 and phase 3): physical light, pre-exposure, automatic
+// exposure. Frame step 44, after env.update and the sky (40) and before the pipeline (60). Each rendered frame it
+//   1. takes the light from the atmosphere (src/sky/lighting.js createSkyLight: the key body through the
+//      atmosphere, the sky's light as spherical harmonics) and the interim city light (src/render/photometry.js),
+//   2. runs the exposure (src/render/exposure.js) from the prior those lights give (decision 17),
+//   3. writes the pre-exposed intensities: key light, the sky's light probe, the city's own ambient light, the
+//      ground's street glow, and the uniforms the materials read (exposure, legacyScale, switch-on), and hands the
+//      lights and the exposure to the atmosphere, whose sky is the scene's background and whose aerial perspective
+//      is the scene's fog node.
 //
-// `?display=classic` keeps the classic look instead: the legacy sky's own values, exposure 1, ACES, no bloom. The
-// parity specs use it to compare materials with the classic renderer; nothing here runs on that renderer.
-import { AmbientLight, Color } from 'three';
-import { physicalLights, priorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
-import { createExposure } from './exposure.js';
+// `?display=classic` keeps the classic look instead, on the classic sky (src/render/legacy/legacySky.js, decision
+// 16): its own values, exposure 1, ACES, no bloom. The parity specs use it to compare materials with the classic
+// renderer; nothing here runs on that renderer.
+import { AmbientLight, Color, Mesh, SphereGeometry, BackSide } from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { physicalLights, priorEv100, viewPriorEv100, streetCdM2, PHOTOMETRY } from './photometry.js';
+import { createExposure, VIEW_EYE, LEGACY_EYE } from './exposure.js';
+import { shadowOptions } from './shadows.js';
+import { TERRAIN_BELOW_DEG } from '../sky/atmosphere/lightNode.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
+import { positionWorld, positionLocal, cameraPosition, cameraFar, normalize, modelWorldMatrixInverse, vec4 } from 'three/tsl';
+import { skyNode } from '../sky/atmosphere/skyNode.js';
+import { createSkyLight } from '../sky/lighting.js';
 
 const DEG = Math.PI / 180;
+/** The moonless natural night sky at the zenith until T3.7 draws it (21.6 mag/arcsec2). */
+const NATURAL_ZENITH_CDM2 = 10.8e4 * 10 ** (-0.4 * 21.6);
 /** Tone mapping and bloom of the shipped look (section 7.3). */
 /** AgX renders mid-grey about half a stop darker than ACES: the shipped display exposes that much more. */
 export const SHIPPED_OFFSET_EV = 0.5;
@@ -36,6 +47,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
 
   const current = { keyLux: 0, ambientLux: 0, cityLux: 0, priorEv: 15, keyAltDeg: 32 };
   const exposure = createExposure({ renderer, pipeline, uniform: exposureUniform, clock, settings, offsetEv: SHIPPED_OFFSET_EV, invalidate: app.invalidate,
+    // the atmosphere's view prior has its own Eye curve; the classic sky keeps the level card's
+    curve: app.atmosphere && !classicDisplay && sky.physical ? VIEW_EYE : LEGACY_EYE,
     prior: () => current.priorEv });
   if (classicDisplay) {
     exposure.hold(1);
@@ -45,8 +58,56 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     pipeline.configure(SHIPPED_DISPLAY);
   }
 
+  const atm = app.atmosphere;
+  const physicalSky = !!atm && !classicDisplay && !!sky.physical;
+  // the J2000 -> scene rotation (the ecliptic for the zodiacal light), memoised to a minute of simulation time
+  let eqjKey = NaN, eqjValue = null;
+  const eqjAt = (t) => { const k = Math.round(t / 60000); if (k !== eqjKey) { eqjKey = k; eqjValue = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; } return eqjValue; };
+  const skyLight = physicalSky ? createSkyLight(atm) : null;
+  /** The environment's sky values from the atmosphere (section 11.4). */
+  const writeSky = (s, L) => {
+    s.sky.ambientLux = L.skyLux;
+    s.sky.horizontalLux = L.skyLux + L.directLux;
+    s.sky.zenithCdM2 = Math.max(L.zenithCdM2, NATURAL_ZENITH_CDM2);
+  };
+  // ...written by the environment itself each time it builds a state (src/env/environment.js setSkyProvider), so an
+  // update between frames (Drive's seeks and weather changes make them) never shows its own table to a draw that
+  // follows (the review of phase 3: Drive's lamps and wet road read these in their beforeRender)
+  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })));
+  current.sh = new Array(27).fill(0);
+  current.keyRgb = [1, 1, 1];
+
   function lights() {
     const s = env.state, c = sky.classic;
+    if (physicalSky) {
+      const L = skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) });
+      current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
+      current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
+      atm.keyLight.dir.value.copy(L.key.dir);
+      // whether there is a key light: the light the node is given (above the atmosphere, x weight), not what reaches the
+      // ground (0 just below the horizon while the Sun's weight is not yet: the node would then skip the transmittance
+      // and pass the light at full strength)
+      const keyLit = L.key.toaLux > 0;
+      atm.keyLight.lit.value = keyLit ? 1 : 0;
+      atm.keyLight.terrain.value = keyLit && L.key.altDeg < TERRAIN_BELOW_DEG ? 1 : 0;
+      current.ambientLux = L.skyLux; current.sh = L.sh;
+      Object.assign(current, physicalLights({ keyBody: 'none' }, { pinned: c.pinned, moonLux: 0, ambientLux: L.skyLux, street: s.lights.street }), { keyLux: L.key.lux });
+      // the view prior (the phase 3 review): what a level view holds, from the light alone
+      current.skyHorizonCdM2 = L.skyHorizonCdM2;
+      if (!priorTerms) current.priorEv = viewPriorEv100(current);
+      else {
+        // a mode whose camera is not standing in the lit city (Fly) replaces the light terms; the sky near the horizon
+        // stays the atmosphere's
+        current.priorTerms = priorTerms({ keyLux: current.keyLux, keyAltDeg: current.keyAltDeg, ambientLux: current.ambientLux,
+          cityLux: current.cityLux, emissionLux: current.emissionLux, keyBody: s.key.body, street: s.lights.street });
+        // the view prior's sky term rides with the terms, so what reads them (Fly's cabin, src/flight/cabin/cabin.js
+        // guardEv) computes with the prior that set the exposure (decision 26)
+        current.priorTerms.skyHorizonCdM2 = L.skyHorizonCdM2;
+        current.priorEv = viewPriorEv100(current.priorTerms);
+      }
+      writeSky(s, L);
+      return;
+    }
     const keyDir = s && s.key && s.key.body !== 'none' ? s.key.dir : sky.sun.position.clone().sub(sky.sun.target.position).normalize();
     current.keyAltDeg = c.pinned ? 32 : Math.asin(Math.max(-1, Math.min(1, keyDir.y))) / DEG;
     const ambientLux = c.pinned ? (c.keyBody === 'sun' ? 15000 : s.sky.ambientLux) : s.sky.ambientLux;
@@ -64,20 +125,32 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   // The physical, pre-exposed intensities are put on the lights only while the pipeline draws, and the classic
   // values the legacy sky set are put back after: window.__skyline.sun and the landmark checker read them, and
   // they keep their meaning between frames (the hooks contract).
-  const saved = { sun: 0, hemi: 0, terrain: [] };
+  const saved = { sun: 0, hemi: 0, terrain: [], sunColor: new Color() };
   function applyLight(on) {
     if (classicDisplay) return;
     const terrain = sky.terrain || [];
     if (!on) {
-      sky.sun.intensity = saved.sun; sky.hemi.intensity = saved.hemi; cityLight.intensity = 0;
+      sky.sun.intensity = saved.sun; cityLight.intensity = 0;
+      if (sky.hemi) sky.hemi.intensity = saved.hemi;
+      if (physicalSky) sky.sun.color.copy(saved.sunColor);
       terrain.forEach((t, i) => { t.mesh.material.emissiveIntensity = saved.terrain[i]; });
       return;
     }
-    saved.sun = sky.sun.intensity; saved.hemi = sky.hemi.intensity;
+    saved.sun = sky.sun.intensity; saved.hemi = sky.hemi ? sky.hemi.intensity : 0;
+    saved.sunColor.copy(sky.sun.color);
     saved.terrain = terrain.map((t) => t.mesh.material.emissiveIntensity);
     const k = exposureUniform.value, c = sky.classic;
-    sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
-    sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
+    if (physicalSky) {
+      // above the atmosphere: the key light's node multiplies by the transmittance at each fragment (T3.5)
+      sky.sun.color.setRGB(...current.keyToaRgb);
+      sky.sun.intensity = current.keyToaLux * k;
+      const co = sky.probe.sh.coefficients;
+      for (let i = 0; i < 9; i++) co[i].set(current.sh[i * 3] * k, current.sh[i * 3 + 1] * k, current.sh[i * 3 + 2] * k);
+    } else {
+      sky.sun.intensity = (current.keyLux * k) / lumOf(sky.sun.color);
+      sky.hemi.intensity = (current.ambientLux * k) / lumOf(sky.hemi.color);
+    }
+    // Fly (plan 03) may give the city's ambient light its own lux (look.setPriorTerms: the lamps' light at the aircraft)
     const cityLux = current.priorTerms && Number.isFinite(current.priorTerms.cityLightLux) ? current.priorTerms.cityLightLux : current.cityLux;
     cityLight.intensity = (cityLux * k * env.nodes.cityFactor.value) / lumOf(cityLight.color);
     terrain.forEach((t, i) => {
@@ -87,6 +160,42 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   }
   pipeline.around.push(applyLight);
   if (!classicDisplay) lights();
+
+  // phase 3: the atmosphere's sky behind everything (T3.3) and its aerial perspective on everything lit (T3.4)
+  if (physicalSky) {
+    sky.sun.atmosphere = atm;
+    atm.keyLight.on.value = 1;
+    // the far terrain shadow counts once on surfaces: the key light's node (src/sky/atmosphere/lightNode.js) multiplies
+    // env.nodes.terrainShadow into every surface the key light reaches, those that receive no shadow map too (Drive's
+    // road and roadside, the wide terrain, the apron), so the cascades' node must not multiply it again (T3.6's seam,
+    // src/render/shadows.js shadowOptions; read when initShadows builds the node, after the look). The haze's march
+    // samples it on its own (froxels.js).
+    shadowOptions.terrainInKeyShadow = false;
+    // the sky on a dome around the camera, a mesh in the scene rather than scene.backgroundNode, as the classic dome was:
+    // tools and specs that hide the scene's objects to draw one alone (Drive's cabin checks) see the clear colour around
+    // it, and Drive saves and restores sky.dome around a drive. Drawn after everything opaque, depth-tested, at 0.98 of
+    // the drawing camera's far plane (so behind all the ground and the city), so the sky's shader runs only where the sky
+    // shows: drawn first and untested it ran on every pixel, 1.1 ms a frame in Salt Lake City's views on the WebGL2
+    // backend (the joined phase 3's speed, 25 November). Whatever blends over it is transparent, drawn after it. Its
+    // vertices are placed in the shader from the drawing camera's own position and far plane (per-render uniforms), not
+    // by moving the mesh: with a depth test the mesh's transform has to match the camera that draws it exactly, and one
+    // set in onBeforeRender missed a draw in five in the Venus check (the sky not drawn at all).
+    const domeMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: true, fog: false });
+    // The mesh's own transform is taken back out (modelWorldMatrixInverse): the classic dome's users move and scale
+    // sky.dome (Fly scales it to just inside its far plane, src/flight/world.js; Drive saves and restores it), and a
+    // scale of 5 at cruise put this dome beyond the far plane, the clear colour in its place (the night final drew a
+    // pale grey sky, the Fly merge of 25 November).
+    domeMaterial.positionNode = modelWorldMatrixInverse.mul(vec4(cameraPosition.add(positionLocal.mul(cameraFar.mul(0.98))), 1)).xyz;
+    domeMaterial.colorNode = skyNode(atm, atm.sky, normalize(positionWorld.sub(cameraPosition)), { moonMap: atm.moonMap });
+    const dome = new Mesh(new SphereGeometry(1, 48, 24), domeMaterial);
+    dome.name = 'sky';
+    dome.frustumCulled = false;
+    dome.renderOrder = 1e9;
+    scene.add(dome);
+    sky.dome = dome;
+    scene.fogNode = atm.froxels.fogNode;
+    atm.loadMoonMap().then(() => app.invalidate());
+  }
 
   const look = {
     display, exposure, current, cityLight,
@@ -98,6 +207,10 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       exposure.update(frame);
       // the interim legacy surfaces follow the exposure's departure from what the prior alone would give
       legacyScale.value = exposureUniform.value / exposure.expectedFor(current.priorEv);
+      if (physicalSky) {
+        const t = env.state.timeMs;
+        atm.setLights(env.state, exposureUniform.value, { ...env.ephemeris.at(t), eqjToScene: eqjAt(t) });
+      }
     },
     /** After the frame is drawn: meter it for the next. */
     afterRender() { if (!classicDisplay) exposure.afterRender(); },

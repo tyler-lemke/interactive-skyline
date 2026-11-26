@@ -16,7 +16,8 @@
 //     clamp       the meter is kept within -3 and +2 EV of the prior
 //     adaptation  exponential in EV: 0.6 s toward brighter, 3 s toward darker; instantaneous on a seek or when the
 //                 clock runs faster than 60x
-//   prior       L = 0.2 (E_key max(sin alt, 0) + E_sky + E_city) / pi (src/render/photometry.js)
+//   prior       what a level view holds, from the light alone (src/render/photometry.js, viewPriorEv100); the
+//               classic sky keeps the level card, L = 0.2 (E_key max(sin alt, 0) + E_sky + E_city) / pi
 //   compensation  +-EV from the settings
 import { RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatType, HalfFloatType, RGBAFormat, NearestFilter } from 'three/webgpu';
 import { Fn, texture, uniform, vec2, vec4, float, uv, log2, max, min, dot, vec3, length, exp, Loop, int } from 'three/tsl';
@@ -39,18 +40,51 @@ export const SETTLED_EV = 0.03;
 export const REOPEN_EV = 0.15;
 
 /**
- * Eye mode's key: 0.18 at EV100 9 and above, falling to EYE_NIGHT_KEY at EYE_NIGHT_EV and below, linear in log2 of
- * the key (in stops) between. Section 7.2 proposed 0.05 at EV -4; phase 2 used 0.03 at EV 0, linear in the key,
- * which with the meter gone (decision 14) drew the city at night (EV about 1) at three times the classic look's
- * brightness, walls beige under the interim city light; the stability pass lowered the dark end to match the classic
- * night's tone (a tunable perceptual model, checked against the photo boards in phase 4).
+ * Eye mode's key, as knots [EV100, key] joined linearly in log2 of the key (in stops), flat beyond the end knots; and
+ * a shift: Eye mode exposes for the prior less `shift` EV. Section 7.2 proposed 0.05 at EV -4; phase 2 used 0.03 at
+ * EV 0, linear in the key, which with the meter gone (decision 14) drew the city at night (EV about 1) at three times
+ * the classic look's brightness; the stability pass lowered the dark end to 0.005 at EV 1 to match the classic night's
+ * tone (LEGACY_EYE, 0.005 at EV 1 to 0.18 at EV 9, on the level-card prior; a tunable perceptual model, checked against
+ * the photo boards in phase 4).
+ *
+ * VIEW_EYE, on the view prior (src/render/photometry.js, viewPriorEv100; the phase 3 review). The view prior reads 0.6
+ * to 0.95 EV above the card by day and 1.1 EV above it at night, where the city's light is most of what the camera
+ * sees; at a low Sun up to 2.5 EV above it, and the exposure falls with it: that was the overexposed dusk. The curve
+ * keeps the day's and the night's exposure as they were on the card, each knot for a reason:
+ *   1.15  the night's view prior (1.13): its key is the old night's exposure carried over (0.0061)
+ *   3.0   the exposure held from the night to here (the key rises a stop per EV): the view prior of a Sun near -7
+ *         degrees. Through the end of twilight the prior rises with the sky's own light (0.6 EV at -9 degrees, 3.2 at
+ *         -6) while a view held by the city's lights does not change, and with a steeper fall of the exposure such a
+ *         view was darker at -9 than at -18 and at -6 than at -9 (the dusk sheets; the noon-to-midnight scrub of
+ *         tests/e2e/exposure.spec.js)
+ *   8.0   the prior of a Sun at -3 degrees; from here up the curve is the one the offsets were fitted with (log-linear
+ *         from 0.0096 at EV 1.8 to 0.18 at 14.5), so the dusk from -3 degrees up is as measured
+ *   14.5  the day's 0.18 from the prior of a Sun at 10 degrees (the classic curve's day reached down to the horizon;
+ *         ending it at EV 15, a Sun near 25 degrees, dimmed the +10 degree frame against the +2 degree one)
+ * Above `brightEv` (the prior of a Sun a little above 30 degrees) the key falls `brightSlope` stops per EV: the sky
+ * near the horizon, one of the prior's terms, hardly changes from a 30 degree Sun to a 90 degree one while the level
+ * card keeps growing, so the view prior rises 0.31 EV less than the card over that range, and a flat key exposed a high
+ * Sun 0.2 EV brighter than before (the day is to stay as it was within 0.15 EV). `shift` takes the day's 0.82 EV back.
+ * Neither the shift nor the key touches the prior or Camera mode.
  */
-export const EYE_NIGHT_KEY = 0.005;
-export const EYE_NIGHT_EV = 1;
-export const EYE_DAY_EV = 9;
-export function eyeKey(ev100) {
-  const t = Math.min(1, Math.max(0, (ev100 - EYE_NIGHT_EV) / (EYE_DAY_EV - EYE_NIGHT_EV)));
-  return EYE_NIGHT_KEY * (0.18 / EYE_NIGHT_KEY) ** t;
+export const LEGACY_EYE = Object.freeze({ knots: [[1, 0.005], [9, 0.18]], shift: 0 });
+export const VIEW_EYE = Object.freeze({ knots: [[1.15, 0.0061], [3, 0.0061 * 2 ** 1.85], [8, 0.0401], [14.5, 0.18]], brightEv: 16, brightSlope: 0.4, shift: 0.822 });
+export const EYE_NIGHT_KEY = VIEW_EYE.knots[0][1];
+export const EYE_NIGHT_EV = VIEW_EYE.knots[0][0];
+export const EYE_DAY_EV = VIEW_EYE.knots[VIEW_EYE.knots.length - 1][0];
+export function eyeKey(ev100, curve = VIEW_EYE) {
+  const K = curve.knots;
+  let k;
+  if (ev100 <= K[0][0]) k = K[0][1];
+  else if (ev100 >= K[K.length - 1][0]) k = K[K.length - 1][1];
+  else {
+    let i = 1;
+    while (K[i][0] < ev100) i++;
+    const [e0, k0] = K[i - 1], [e1, k1] = K[i];
+    k = k0 * (k1 / k0) ** ((ev100 - e0) / (e1 - e0));
+  }
+  if (curve.brightEv !== undefined && ev100 > curve.brightEv) k *= 2 ** (-curve.brightSlope * (ev100 - curve.brightEv));
+  return k;
 }
 
 /** The EV to expose at, from a metered EV (or null) and the prior's: the meter clamped to [prior - 3, prior + 2]. */
@@ -68,12 +102,12 @@ export function adaptEv(currentEv, target, dtS) {
 }
 
 /**
- * The pre-exposure for a scene EV in a mode: Camera maps the average to middle grey (exposureFromEv100); Eye scales
- * that by key / 0.18. `compensation` is in EV (+1 = twice as bright).
+ * The pre-exposure for a scene EV in a mode: Camera maps the average to middle grey (exposureFromEv100); Eye exposes
+ * for the EV less the curve's shift and scales that by key / 0.18. `compensation` is in EV (+1 = twice as bright).
  */
-export function exposureFor(ev100, mode = 'eye', compensation = 0) {
-  const k = exposureFromEv100(ev100) * 2 ** compensation;
-  return mode === 'camera' ? k : k * (eyeKey(ev100) / 0.18);
+export function exposureFor(ev100, mode = 'eye', compensation = 0, curve = VIEW_EYE) {
+  if (mode === 'camera') return exposureFromEv100(ev100) * 2 ** compensation;
+  return exposureFromEv100(ev100 - curve.shift) * 2 ** compensation * (eyeKey(ev100, curve) / 0.18);
 }
 
 const SIZE = 64;
@@ -148,7 +182,7 @@ function createMeter(renderer, colorTexture) {
  * frame; the first meter reading taken after the seek is then applied at once. Continuous change (a pan, the clock
  * playing) adapts with the time constants above.
  */
-export function createExposure({ renderer, pipeline, prior, uniform: exposureUniform, settings = {}, clock = null, offsetEv = 0, invalidate = () => {} }) {
+export function createExposure({ renderer, pipeline, prior, uniform: exposureUniform, settings = {}, clock = null, offsetEv = 0, invalidate = () => {}, curve = VIEW_EYE }) {
   const canMeter = !!(pipeline && pipeline.scenePass);
   let meter = null;
   const mode0 = settings.exposureMode === 'camera' ? 'camera' : 'eye';
@@ -212,7 +246,7 @@ export function createExposure({ renderer, pipeline, prior, uniform: exposureUni
         state.ev = state.target = state.prior;
         state.lastPrior = state.prior;
         state.awaiting = false; state.settled = true;
-        exposureUniform.value = exposureFor(state.ev, 'eye', state.compensation + offsetEv);
+        exposureUniform.value = exposureFor(state.ev, 'eye', state.compensation + offsetEv, curve);
         return;
       }
       // the light itself moved since the last frame (a scrub, the clock playing): the exposure then always follows
@@ -286,7 +320,7 @@ export function createExposure({ renderer, pipeline, prior, uniform: exposureUni
     /** That reading as EV100 (null before the first). */
     get lastReadingEv() { return meter && meter.latest ? ev100FromLuminance(meter.latest.luminanceCdM2) : null; },
     /** The exposure the prior alone would give (for surfaces that keep their classic relation to the scene). */
-    expectedFor: (ev) => exposureFor(ev, state.mode, state.compensation + offsetEv),
+    expectedFor: (ev) => exposureFor(ev, state.mode, state.compensation + offsetEv, curve),
     dispose() { if (meter) meter.dispose(); meter = null; },
   };
   return sub;

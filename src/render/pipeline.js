@@ -50,6 +50,7 @@ function legacyPipeline({ renderer, scene, camera }) {
     legacy: true,
     render() { renderer.render(scene, cam); },
     setCamera(c) { cam = c; },
+    prepare: [], around: [],
     addStage() { return () => {}; },
     configure() {},
     get settings() { return { toneMapping: 'aces', bloom: 0, contrast: 0, saturation: 0 }; },
@@ -159,6 +160,9 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       // change of renderer.samples (a quality level) takes effect through a rebuild
       if (renderer.samples !== builtSamples) build();
       token.value++;
+      // work that must be current before anything reads it this frame (the atmosphere's tables), for the camera
+      // that draws; not a stage, so it leaves the scene pass's buffers alone
+      for (const fn of pipeline.prepare) fn(scenePass.camera);
       for (const fn of pipeline.around) fn(true);
       renderer.toneMapping = NoToneMapping; // the graph tone-maps; the renderer must not do it again
       output.render();
@@ -167,6 +171,8 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     },
     /** fn(true) before and fn(false) after every render (the look puts its light on the scene only while drawing). */
     around: [],
+    /** fn(camera) at the start of every render, before `around` (the atmosphere rebuilds its tables there). */
+    prepare: [],
     /** The active view: shadows, atmosphere and exposure follow it. */
     setCamera(c) { scenePass.camera = c; output.needsUpdate = true; },
     /**
@@ -203,7 +209,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
      */
     async probe(ndcX, ndcY) {
       pipeline.render();
-      probeUv.value.set((ndcX + 1) / 2, (ndcY + 1) / 2);
+      probeUv.value.set((ndcX + 1) / 2, (1 - ndcY) / 2); // texture rows run from the top of the frame
       const target = renderer.getRenderTarget();
       renderer.setRenderTarget(probeTarget);
       probeQuad.render(renderer);
@@ -212,6 +218,22 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       const k = 1 / (exposure.value || 1);
       const rgb = [px[0] * k, px[1] * k, px[2] * k];
       return { luminanceCdM2: lum(...rgb), rgb };
+    },
+    /** probe() at several points of one frame: [{ luminanceCdM2, rgb }] in the order given ([[ndcX, ndcY], ...]). */
+    async probeMany(points) {
+      pipeline.render();
+      const target = renderer.getRenderTarget(), out = [];
+      const k = 1 / (exposure.value || 1);
+      for (const [x, y] of points) {
+        probeUv.value.set((x + 1) / 2, (1 - y) / 2);
+        renderer.setRenderTarget(probeTarget);
+        probeQuad.render(renderer);
+        renderer.setRenderTarget(target);
+        const px = await renderer.readRenderTargetPixelsAsync(probeTarget, 0, 0, 1, 1);
+        const rgb = [px[0] * k, px[1] * k, px[2] * k];
+        out.push({ luminanceCdM2: lum(...rgb), rgb });
+      }
+      return out;
     },
     dispose() { output.dispose(); if (bloom) bloom.dispose(); probeTarget.dispose(); probeMaterial.dispose(); },
   };

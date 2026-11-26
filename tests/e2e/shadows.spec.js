@@ -284,6 +284,98 @@ test.describe('shadows', () => {
     });
   }
 
+  for (const backend of ['webgpu', 'webgl2']) test(`${backend}: a material built before a height field is registered receives that field's shadow (the drive corridor's case)`, async ({ page }) => {
+    // The ground's and the city's materials are built at the first frames; Drive registers its corridor's heights later.
+    // A late field once swapped its slot's texture, which those materials never rebound (the Fly merge, part 2): its
+    // shadow reached only materials built after it. Here a synthetic field (a flat floor 40 m under the ground with a
+    // pillar 900 m over it) is registered after everything is drawn, under a Sun 20 degrees up in the west, and the
+    // ground east of the pillar, drawn by its own materials from the first frame, must darken while beside it nothing
+    // changes.
+    await boot(page, 'lv', `backend=${backend === 'webgl2' ? 'webgl' : 'webgpu'}`);
+    test.skip(await page.evaluate(() => window.__skyline.shadows.debug.software), 'a software rasterizer marches the coarse field alone (TERRAIN.softwareMinStepM)');
+    await page.evaluate(() => { const s = window.__skyline; s.setView('aerial'); s.env.freeze({ sunAzAlt: [270, 20] }); });
+    await settle(page);
+    const where = await page.evaluate(() => {
+      const s = window.__skyline, { Raycaster, Vector3 } = s.three, ray = new Raycaster();
+      // the ground a little below the middle of the view
+      ray.setFromCamera({ x: 0, y: -0.35 }, s.camera);
+      const hit = ray.intersectObjects(s.scene.children, true).find((h) => h.object.isMesh && h.object.visible);
+      return hit ? [hit.point.x, hit.point.y, hit.point.z] : null;
+    });
+    expect(where).not.toBeNull();
+    const [px, py, pz] = where;
+    const shot = async () => page.screenshot();
+    const boxes = (o) => page.evaluate(({ px, py, pz }) => {
+      const s = window.__skyline, { Vector3 } = s.three;
+      const at = (dx, dz) => { const v = new Vector3(px + dx, py, pz + dz).project(s.camera); return [v.x, v.y]; };
+      return { strip: at(300, 0), north: at(300, -300), south: at(300, 300) };
+    }, o);
+    const b = await boxes({ px, py, pz });
+    const lumaOf = (png) => page.evaluate(async ({ b64, b }) => {
+      const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+      const out = {};
+      for (const [k, [u, v]] of Object.entries(b)) {
+        const cx = Math.round(((u + 1) / 2) * img.width), cy = Math.round(((1 - v) / 2) * img.height), h = 4;
+        const d = x.getImageData(cx - h, cy - h, 2 * h + 1, 2 * h + 1).data;
+        let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        out[k] = sum / (d.length / 4);
+      }
+      return out;
+    }, { b64: png.toString('base64'), b });
+    const before = await lumaOf(await shot());
+    const fields = await page.evaluate(({ px, py, pz }) => {
+      const s = window.__skyline, sh = s.shadows;
+      const step = 4, n = 201, x0 = px - 400, y0 = -pz - 400, floor = py - 40, top = py + 900;
+      const h = new Float32Array(n * n).fill(floor);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.abs(i * step - 400) <= 60 && Math.abs(j * step - 400) <= 60) h[j * n + i] = top;
+      window.__lateField = sh.registerHeightField({ nx: n, ny: n, x0, y0, step, scale: 1, worldHeights: h, at: (i, j) => h[j * n + i] });
+      s.invalidate();
+      return sh.debug.fields().length;
+    }, { px, py, pz });
+    await settle(page);
+    const after = await lumaOf(await shot());
+    const probe = await page.evaluate(async ({ px, pz }) => {
+      const sh = window.__skyline.shadows;
+      const r = { strip: await sh.debug.terrainAt(px + 300, pz), north: await sh.debug.terrainAt(px + 300, pz - 300), fields: sh.debug.fields() };
+      window.__lateField();
+      return r;
+    }, { px, pz });
+    test.info().annotations.push({ type: 'late field', description: JSON.stringify({ where, b, before, after, probe, fields }) });
+    // the march put the strip in shadow (read through a probe built now) ...
+    expect(probe.strip).toBeLessThan(0.2);
+    expect(probe.north).toBeGreaterThan(0.8);
+    // ... and the ground's own materials, built before the field, show it: darker by 15 % at least (the sky still lights it), beside it the same
+    expect(after.strip).toBeLessThan(0.85 * before.strip);
+    expect(Math.abs(after.north - before.north)).toBeLessThan(0.05 * before.north + 2);
+    expect(Math.abs(after.south - before.south)).toBeLessThan(0.05 * before.south + 2);
+
+    // registered while a march is under way (the Sun just moved, its bands still running between frames): the field is
+    // marched too, not marked done with buffers never drawn (which read as full shadow over the whole field)
+    await page.evaluate(async ({ px, py, pz }) => {
+      const s = window.__skyline, sh = s.shadows;
+      s.env.freeze({ sunAzAlt: [280, 20] });
+      s.invalidate();
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      const step = 4, n = 201, x0 = px - 400, y0 = -pz - 400, floor = py - 40, top = py + 900;
+      const h = new Float32Array(n * n).fill(floor);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.abs(i * step - 400) <= 60 && Math.abs(j * step - 400) <= 60) h[j * n + i] = top;
+      window.__lateField = sh.registerHeightField({ nx: n, ny: n, x0, y0, step, scale: 1, worldHeights: h, at: (i, j) => h[j * n + i] });
+      s.invalidate();
+    }, { px, py, pz });
+    await settle(page);
+    const probe2 = await page.evaluate(async ({ px, pz }) => {
+      const sh = window.__skyline.shadows;
+      const r = { strip: await sh.debug.terrainAt(px + 300, pz), north: await sh.debug.terrainAt(px + 300, pz - 300), south: await sh.debug.terrainAt(px + 300, pz + 300) };
+      window.__lateField();
+      return r;
+    }, { px, pz });
+    test.info().annotations.push({ type: 'registered during a march', description: JSON.stringify(probe2) });
+    expect(probe2.strip).toBeLessThan(0.2);
+    expect(probe2.north).toBeGreaterThan(0.8);
+    expect(probe2.south).toBeGreaterThan(0.8);
+  });
+
   test('the far terrain shadow: at sunset on 21 June the valley west of the Strip is in shadow before the Strip', async ({ page }) => {
     await boot(page, 'lv');
     const at = async (hour, minute) => {

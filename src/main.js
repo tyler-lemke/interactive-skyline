@@ -6,7 +6,6 @@
 // attractions import and call below, which stay in this file.
 import { createApp } from './app/context.js';
 import { installHooks } from './app/hooks.js';
-import { createLegacySky } from './sky/legacySky.js';
 import { initSim, applyTimeParams } from './app/sim.js';
 import { loadTerrain } from './city/terrain.js';
 import { createBuildings } from './city/buildings.js';
@@ -29,10 +28,12 @@ import { initTransport } from './ui/transport.js';
 import { initWeather } from './weather/index.js';
 import { initAttractions } from './attractions.js';
 import { createPipeline } from './render/pipeline.js';
-import { createLook } from './render/look.js';
+import { createLook, displayFromSearch } from './render/look.js';
 import { initQuality } from './render/setupQuality.js';
 import { createBench } from './render/bench.js';
 import { warmUp } from './render/warmup.js';
+import { createAtmosphere } from './sky/atmosphere/index.js'; // phase 3, atmosphere and light
+import { createSky } from './sky/sky.js'; // phase 3, atmosphere and light
 import { initShadows } from './render/shadows.js';
 import { initDrive } from './drive/index.js'; // drive seam
 import { initFlight } from './flight/index.js'; // flight seam
@@ -43,15 +44,33 @@ const { cityId, city, pending, settings, scene, camera, renderer, controls, loop
 const drive = app.drive = { active: false, focus: null, holding: null }; // drive seam: set by Drive mode (src/drive/index.js) while it is active
 const fly = app.fly = { active: false, focus: null, blocked: null }; // flight seam: Fly mode (src/flight/index.js) sets these while it is active
 app.format = createFormat(settings, city);
-app.sky = createLegacySky().init(app);
+// phase 3 (decision 16): the classic sky only for the classic renderer and the classic display, as a chunk of its own
+app.sky = (app.rendererKind === 'legacy' || displayFromSearch(location.search) === 'classic'
+  ? (await import('./render/legacy/legacySky.js')).createLegacySky() : createSky()).init(app);
 initSim(app);
 // plan 01, phase 2: the render pipeline and the shipped look (physical light, automatic exposure) on the new
 // renderer; the classic renderer (?renderer=legacy) draws the scene directly, as before
 const pipeline = app.pipeline = createPipeline({ renderer, scene, camera, legacy: app.rendererKind === 'legacy', exposure: app.env.nodes.exposure });
 app.draw = () => pipeline.render();
+// plan 01, phase 3 (atmosphere and light): the atmosphere on the new renderer. Its tables are rebuilt before a frame
+// when what they depend on changed; its CPU reference is built here, while the city downloads.
+if (!pipeline.legacy) {
+  const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId, terrainShadow: app.env.nodes.terrainShadow });
+  pipeline.prepare.push((cam) => atmosphere.prepare(cam));
+  // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
+  let fed;
+  loop.add({ update: () => {
+    const m = app.env.mode === 'clock' && app.env.state ? app.env.state.medium : null;
+    if (m !== fed) { fed = m; atmosphere.setMedium(m); }
+  } }, 41);
+}
 if (!pipeline.legacy) loop.add(app.look = createLook(app), 44);
 initQuality(app);
-
+// phase 3: the aerial-perspective volume follows the quality profile (Low 16, High 32, Ultra 64 texels a side)
+if (app.atmosphere) {
+  app.atmosphere.froxels.setResolution(app.quality.profile.froxels);
+  app.quality.on('change', (q) => app.atmosphere.froxels.setResolution(q.profile.froxels));
+}
 // ------------------------------------------------------------------ load
 const model = await pending.model;
 const terrainData = await pending.terrain;
@@ -88,7 +107,11 @@ app.views.set(city.views[0].id);
 app.applySettings();
 applyTimeParams(app);
 // the WebGL2 backend links the first frame's programs in parallel, under the loading cover (src/render/warmup.js)
+// phase 3: the Moon's map (130 kB, downloaded beside the city) is in place before the first frame, so its arrival never
+// asks for a frame later
+if (app.atmosphere) await app.atmosphere.loadMoonMap();
 await warmUp(app);
+if (app.atmosphere) app.atmosphere.invalidate(); // phase 3: the warm-up frame skipped the table passes it linked
 document.getElementById('loading').classList.add('done');
 performance.mark('skyline-ready');
 const readyAt = performance.now();

@@ -63,6 +63,32 @@ export function priorLuminance({ keyLux, keyAltDeg, ambientLux, cityLux, emissio
 }
 export const priorEv100 = (o) => ev100FromLuminance(Math.max(priorLuminance(o), 1e-6));
 
+/**
+ * The view prior (the phase 3 review): what a level view holds, averaged over azimuth, predicted from the light alone.
+ * The level grey card above under-read a low Sun's scene by up to 2.5 EV (Camera mode's meter against it at 60, 30,
+ * 10, 2, -3, -6 and -9 degrees and at night, five standard views by eight azimuths, tools/atmosphere/meter-offsets.mjs;
+ * the table is in plan 01's phase 3 review): with the Sun low the camera sees the bright sky near the horizon and
+ * sunlit walls, which a level card does not. So the prior mixes four terms, weights fitted to that table:
+ *   card      the level card above
+ *   upright   an upright 20 % card averaged over azimuth: the key light at cos(alt) / pi, half the sky, half of a
+ *             30 % ground's return, the city's light
+ *   sky       the sky 2, 5 and 9 degrees above the horizon, averaged over azimuth (src/sky/lighting.js)
+ *   city      the city's own light and emission on a level card (its weight puts the night where the meter is)
+ * The weights are a fit, not physics (tools/atmosphere/meter-offsets.mjs's table, the app's own terms): the card and
+ * upright terms carry the day, the sky term the low Sun and twilight, the city term the night. Fitted so that the
+ * meter's offset averaged over the views is within +-0.5 EV at every altitude with the least spread, while the day's
+ * shift from the card stays within 0.12 EV of one value at 60 and 30 degrees (VIEW_EYE.shift takes it back).
+ */
+export const VIEW_PRIOR = Object.freeze({ card: 1.285, upright: 0.384, sky: 0.159, city: 0.589 });
+export function viewPriorLuminance(o) {
+  const { keyLux, keyAltDeg, ambientLux, cityLux, emissionLux = 0, skyHorizonCdM2 = 0 } = o;
+  const keyH = keyLux * Math.max(Math.sin(keyAltDeg * DEG), 0);
+  const upright = (0.2 * ((keyLux * Math.cos(Math.max(keyAltDeg, 0) * DEG)) / Math.PI + 0.5 * ambientLux + 0.5 * 0.3 * (keyH + ambientLux) + cityLux + emissionLux)) / Math.PI;
+  const city = (0.2 * (cityLux + emissionLux)) / Math.PI;
+  return VIEW_PRIOR.card * priorLuminance(o) + VIEW_PRIOR.upright * upright + VIEW_PRIOR.sky * skyHorizonCdM2 + VIEW_PRIOR.city * city;
+}
+export const viewPriorEv100 = (o) => ev100FromLuminance(Math.max(viewPriorLuminance(o), 1e-6));
+
 /** Exposure from EV100 (Lagarde and de Rousiers, eq. 69 and listing 28): 1 / (1.2 x 2^EV100). */
 export const exposureFromEv100 = (ev) => 1 / (1.2 * 2 ** ev);
 export const ev100FromExposure = (k) => Math.log2(1 / (1.2 * k));

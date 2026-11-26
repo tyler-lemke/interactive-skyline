@@ -19,12 +19,15 @@ import { colorTemperatureToLinearSrgb, luxFromMagnitude, cdM2FromMagArcsec2, mag
 import { PINNED_NIGHT } from '../app/settings.js';
 import { parseTimeParam } from '../sim/clock.js';
 import { createEnvNodes } from './nodes.js';
+import { switchOnAt } from './switchOn.js';
+import { zonedParts } from '../core/time.js';
 
 /** 23 March 2026 23:08 UTC: astronomy-engine puts the Sun at azimuth 245.00, altitude 32.05 over Las Vegas. */
 export const CLASSIC_AFTERNOON = Date.UTC(2026, 2, 23, 23, 8);
 /** 19 March 2026 05:00 UTC (10 pm PDT on the 18th): new Moon, the Sun 37 degrees down. */
 export const REFERENCE_NIGHT = Date.UTC(2026, 2, 19, 5, 0);
-/** Today's fixed light: the afternoon Sun by day, and the stand-in moon at night, from the same direction. */
+/** The pinned day's Sun (the afternoon light the app has always drawn). The classic renderer's pinned night still aims
+ * its stand-in moon from here (src/render/legacy/legacySky.js). */
 export const PINNED_SUN = [245, 32];
 /** The Sun this far down (true altitude) or further is night for settings.night, night-only extras and the theme. */
 export const NIGHT_BELOW_DEG = -6;
@@ -102,7 +105,7 @@ const dateSeed = (ms) => { const d = new Date(ms); return d.getUTCFullYear() * 1
  *   settings: Record<string, unknown>, seed?: number }} o
  */
 export function createEnvironment({ city, clock, ephemeris, settings, seed = null }) {
-  let mode = 'pinned', frozen = {}, derivedNight = null;
+  let mode = 'pinned', frozen = {}, derivedNight = null, skyProvider = null;
   const wx = { provider: null, request: null };
   const listeners = new Map();
   const emit = (type, payload) => { for (const fn of [...(listeners.get(type) || [])]) fn(payload); };
@@ -138,7 +141,9 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     // natural sky only until phase 4 adds the city's glow
     const zenithCdM2 = Math.max(ambientLux / (2 * Math.PI), cdM2FromMagArcsec2(21.6));
     const mag = magArcsec2FromCdM2(zenithCdM2);
-    const switchOn = smoothstep(2, -6, sAlt); // the night uniform's own ramp (T1.4)
+    // the city's lights by solar altitude and the hour of night (T3.9, src/env/switchOn.js)
+    const local = zonedParts(timeMs, city.tz);
+    const switchOn = switchOnAt(sTrue, local.hour + local.minute / 60);
     let weather = frozen.weather && typeof frozen.weather === 'object' ? frozen.weather : null;
     if (!weather && !pinned) {
       // a preset id from freeze(), else the provider's sample; ask for the provider if it has not loaded yet
@@ -152,7 +157,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       sun, moon, key,
       sky: { ambientLux, horizontalLux, zenithCdM2, magArcsec2: mag, bortle: bortle(mag), limitingMag: limitingMag(mag), phase: phaseOf(sTrue) },
       exposure: { ev100: frozen.ev100 ?? ev100FromIlluminance(Math.max(horizontalLux, 1e-4)), scale: 1 },
-      lights: { cityFactor: frozen.lights ?? 1, windows: switchOn, street: switchOn, signs: switchOn },
+      lights: { cityFactor: frozen.lights ?? 1, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
       weather, wind: new Vector3(Math.sin(toward) * wind.speedMs, 0, -Math.cos(toward) * wind.speedMs), visibilityM: weather.visibilityM,
       medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
       rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },
@@ -160,7 +165,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
   }
 
   const pinnedState = (night) => (night
-    ? build(REFERENCE_NIGHT, { standInMoon: true, pinned: true })
+    ? build(REFERENCE_NIGHT, { pinned: true }) // the reference night itself since phase 3 (decision 3): new Moon, no key light
     : build(CLASSIC_AFTERNOON, { sunAzAlt: PINNED_SUN, pinned: true }));
 
   const frozenTime = () => {
@@ -176,16 +181,20 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     state: null,
     /** In the clock state: whether the Sun is more than 6 degrees down. */
     get night() { return mode === 'clock' ? !!derivedNight : !!settings.night; },
-    ephemeris: { at: ephemeris.at, timeOfSunAltitude: ephemeris.timeOfSunAltitude, events: ephemeris.events },
+    ephemeris: { at: ephemeris.at, timeOfSunAltitude: ephemeris.timeOfSunAltitude, events: ephemeris.events, eqjToScene: ephemeris.eqjToScene },
 
     /** Frame step 40: rebuild the state. */
     update() {
       if (mode === 'pinned') {
-        if (!env.state || env.state.pinnedNight !== !!settings.night) env.state = Object.assign(pinnedState(!!settings.night), { pinnedNight: !!settings.night });
+        if (!env.state || env.state.pinnedNight !== !!settings.night) {
+          env.state = Object.assign(pinnedState(!!settings.night), { pinnedNight: !!settings.night });
+          if (skyProvider) skyProvider(env.state);
+        }
         return env.state;
       }
       const t = frozenTime() ?? clock.timeMs;
       env.state = build(t, { sunAzAlt: frozen.sunAzAlt || null });
+      if (skyProvider) skyProvider(env.state);
       const night = env.state.sun.trueAltDeg < NIGHT_BELOW_DEG;
       if (night !== derivedNight) {
         const first = derivedNight === null;
@@ -193,6 +202,17 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
         if (!first || night !== settings[PINNED_NIGHT]) emit('night', night);
       }
       return env.state;
+    },
+
+    /**
+     * Phase 3 (section 11.4): the renderer's atmosphere gives the sky's light. fn(state) writes state.sky's ambientLux,
+     * horizontalLux and zenithCdM2 each time a state is built, inside update() itself, so no update between frames (a
+     * freeze, a seek, a weather change) shows the environment's own table until the next frame; null goes back to the
+     * table. state.exposure.ev100 stays the environment's (the contract's quantity). Setting it rebuilds the state.
+     */
+    setSkyProvider(fn) {
+      skyProvider = fn || null;
+      if (env.state) { if (mode === 'pinned') env.state = null; env.update(); }
     },
 
     /** Enter the clock state: settings.night becomes derived from the Sun and is no longer saved. */

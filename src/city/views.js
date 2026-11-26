@@ -41,7 +41,11 @@ export function createViews(app, { near, groundY }) {
   if (app.loop && app.loop.pending) app.loop.pending(() => soon !== null);
   /** Draw each viewpoint's tile from the live scene, so the tiles follow night, the photo and hidden buildings. */
   function snapViews() {
-    const pos = camera.position.clone();
+    // the main camera given back exactly as it was, not re-aimed at the orbit target: a camera posed elsewhere with the
+    // controls off (the specs' probes, tools) came back from the tiles' frame looking at controls.target, and a probe of
+    // the next frame read the wrong view (aerialPerspective.spec.js's Koschmieder target, contrast -1.18, after the
+    // tiles began to be drawn 400 ms after more kinds of change: the Fly merge, 25 November)
+    const pos = camera.position.clone(), quat = camera.quaternion.clone();
     // the shadow cascades follow the camera: fitted to each viewpoint for its tile, and to the main view again after,
     // so a tile is a picture of its view at this moment and not of where the main camera happened to be
     const fitShadows = app.shadows && app.shadows.fitNow ? app.shadows.fitNow : null;
@@ -56,7 +60,8 @@ export function createViews(app, { near, groundY }) {
       v.thumb.getContext('2d').drawImage(canvas, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h, 0, 0, THUMB.w, THUMB.h);
     }
     camera.position.copy(pos);
-    camera.lookAt(controls.target);
+    camera.quaternion.copy(quat);
+    camera.updateMatrixWorld(true);
     if (fitShadows) fitShadows();
   }
   function setView(name) {

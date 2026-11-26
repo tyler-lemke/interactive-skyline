@@ -5,10 +5,11 @@ import { describe, it, expect } from 'vitest';
 import { Scene, Vector3, Color } from 'three';
 import { createLook, SHIPPED_OFFSET_EV } from '../../../src/render/look.js';
 import { physicalLights, priorEv100 } from '../../../src/render/photometry.js';
-import { exposureFor } from '../../../src/render/exposure.js';
+import { exposureFor, LEGACY_EYE } from '../../../src/render/exposure.js';
 import { exposure as exposureUniform } from '../../../src/render/materials/shared.js';
 
-/** A fake app with the parts the look reads: the legacy sky's classic values and plan 01's state. */
+/** A fake app with the parts the look reads: the legacy sky's classic values and plan 01's state. No atmosphere: the
+ * look takes the classic sky's path, the level-card prior and its Eye curve (LEGACY_EYE, decision 24). */
 function fakeApp({ keyBody = 'moon', altDeg = 30, ambientLux = 0.0006, street = 1, sunPower = 0.2, moonLux = 0.1 } = {}) {
   const dir = new Vector3(0, Math.sin((altDeg * Math.PI) / 180), -Math.cos((altDeg * Math.PI) / 180));
   const light = () => ({ intensity: 1, color: new Color(1, 1, 1), position: dir.clone(), target: { position: new Vector3() } });
@@ -32,7 +33,7 @@ describe('the look without a prior override', () => {
       const c = app.sky.classic;
       const terms = { ...physicalLights(c, { pinned: false, moonLux: app.env.state.moon.illuminanceLux, ambientLux: app.env.state.sky.ambientLux, street: app.env.state.lights.street }), keyAltDeg: look.current.keyAltDeg };
       expect(look.current.priorEv).toBe(priorEv100(terms));
-      expect(exposureUniform.value).toBe(exposureFor(priorEv100(terms), 'eye', SHIPPED_OFFSET_EV));
+      expect(exposureUniform.value).toBe(exposureFor(priorEv100(terms), 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE));
       expect(look.current.priorTerms).toBeUndefined();
     }
   });
@@ -61,7 +62,7 @@ describe('setPriorTerms', () => {
     look.update(frame(0));
     expect(seen).toMatchObject({ keyBody: 'moon', street: 0.5, cityLux: 0.5, emissionLux: 0.5, ambientLux: 0.0006 });
     expect(look.current.priorEv).toBe(priorEv100({ ...seen, cityLux: 0.25, emissionLux: 0 }));
-    expect(exposureUniform.value).toBe(exposureFor(look.current.priorEv, 'eye', SHIPPED_OFFSET_EV));
+    expect(exposureUniform.value).toBe(exposureFor(look.current.priorEv, 'eye', SHIPPED_OFFSET_EV, LEGACY_EYE));
     expect(look.current.priorTerms).toMatchObject({ cityLux: 0.25, emissionLux: 0 });
   });
   it('moves only the prior: the lights keep their own lux', () => {

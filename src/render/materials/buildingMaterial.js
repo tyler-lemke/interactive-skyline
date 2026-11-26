@@ -11,15 +11,15 @@
 //   classic   (?display=classic, the parity specs) exactly night.js v6: the `night` uniform scales the night light
 //   physical  windows, glow and LED skins in cd/m2 (src/render/photometry.js) times the exposure and the
 //             lights-out factor; windows switch on one by one through dusk, each against its own threshold
-//             (switchOn.windows); the facade's reflected sky is a legacy surface, scaled like the dome
+//             (switchOn.windows); the facade's glass reflects the atmosphere's sky cube (phase 3, T3.9)
 import { MeshLambertNodeMaterial, LineBasicNodeMaterial } from 'three/webgpu';
 import {
   attribute, varying, positionGeometry, normalGeometry, normalWorld, positionWorld, cameraPosition,
   materialEmissive, diffuseColor, vec2, vec3, float, fract, floor, dot, normalize, step, smoothstep, mix, max, abs, fwidth, cos,
-  sin, pow, clamp, reflect,
+  sin, pow, clamp, reflect, cubeTexture,
 } from 'three/tsl';
 import { night as sharedNight, clock as sharedClock, haze as sharedHaze, exposure as sharedExposure, physical as sharedPhysical,
-  switchOn as sharedSwitchOn, cityFactor as sharedCityFactor, legacyScale as sharedLegacyScale } from './shared.js';
+  switchOn as sharedSwitchOn, cityFactor as sharedCityFactor, legacyScale as sharedLegacyScale, skyCubeTarget } from './shared.js';
 import { PHOTOMETRY } from '../photometry.js';
 import { steady } from './steady.js';
 
@@ -119,8 +119,12 @@ export function buildingNodes({ variant = 'extruded', night = sharedNight, clock
     const sky = mix(haze.mul(0.35), mix(haze, zenith, pow(clamp(rw.y, 0, 1), 0.5)), step(1e-6, rw.y));
     const fres = pow(float(1).sub(clamp(dot(n, toEye), 0, 1)), 5).mul(0.96).add(0.04);
     const facadeDay = sky.mul(fres).mul(glass).mul(float(1).sub(night.mul(0.7))).mul(float(1).sub(frame.mul(detail).mul(0.6)));
+    // the physical look reflects the atmosphere's own sky (the sky cube, pre-exposed; T3.9): the sunset in west-facing
+    // glass, a dark sky at night with no special case
+    const skyNow = cubeTexture(skyCubeTarget.texture, rw).rgb;
+    const facadePhys = skyNow.mul(fres).mul(glass).mul(float(1).sub(frame.mul(detail).mul(0.6)));
     classicEmissive = classicEmissive.add(ledLight).add(facadeDay);
-    physicalEmissive = physicalEmissive.add(ledPhys).add(facadeDay.mul(legacyScale));
+    physicalEmissive = physicalEmissive.add(ledPhys).add(facadePhys);
   }
   return { color, emissive: mix(classicEmissive, physicalEmissive, physical) };
 }

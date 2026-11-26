@@ -5,7 +5,8 @@
 // They live in the render group: one uniform buffer shared by every object, refreshed once per render call. In the
 // default (per-object) group a changed value reached an object only when the renderer refreshed that object in
 // full, which it then had to do for every building on every frame (buildingMaterial.js, setupObserver).
-import { Color } from 'three';
+import { Color, HalfFloatType } from 'three';
+import { CubeRenderTarget } from 'three/webgpu';
 import { uniform as tslUniform, renderGroup } from 'three/tsl';
 
 const uniform = (value) => tslUniform(value).setGroup(renderGroup);
@@ -36,3 +37,11 @@ export const switchOn = {
  * exposure table's value for the current solar altitude, so they keep their classic relation to the scene.
  */
 export const legacyScale = uniform(1).setName('uLegacyScale');
+
+/**
+ * The sky as a small cube (plan 01, T3.5 and T3.9): 64 pixels a face, pre-exposed luminance (cd/m2 x exposure), drawn by
+ * the atmosphere (src/sky/atmosphere/index.js) from its own sky when the sky changes. Glass reflects it
+ * (buildingMaterial.js) and env.nodes.skyReflection reads it. Black until the atmosphere draws it (the classic look
+ * and the classic renderer never do).
+ */
+export const skyCubeTarget = new CubeRenderTarget(64, { type: HalfFloatType, generateMipmaps: false });

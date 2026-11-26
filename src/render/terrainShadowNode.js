@@ -6,10 +6,12 @@
 // height field, coarsest first, each with the field's grid as a uv transform, its heights (for the march) and the
 // march's result (for this node). A finer field that contains the point wins; outside every field the node is 1.
 import { DataTexture, RGBAFormat, UnsignedByteType, Vector4 } from 'three';
-import { texture, uniform, float, vec2, mix, renderGroup } from 'three/tsl';
+import { texture, uniform, float, vec2, vec4, mix, max, smoothstep, renderGroup } from 'three/tsl';
 
 /** Height fields the far terrain shadow can hold at once (today's two grids and one more: a drive corridor). */
 export const TERRAIN_SLOTS = 3;
+/** Each slot shows its field's march from a target this many texels a side (the grids are 650 to 1,050 a side). */
+export const SLOT_TEXELS = 1024;
 
 const white = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat, UnsignedByteType);
 white.needsUpdate = true;
@@ -41,12 +43,25 @@ export function slotUv(slot, posWorld) {
   return { uv, inside };
 }
 
-/** float 0..1: 1 where the key light reaches that point over the terrain. */
+/**
+ * How far below the march's surface a point still counts as on it (m): the drawn ground and the march's bilinear
+ * surface differ by a few metres on a slope, and the march already raises its surface by 1 m plus 5 % of its step.
+ */
+export const ON_SURFACE_M = 4;
+
+/**
+ * float 0..1: 1 where the key light reaches that point over the terrain. The march gives, per texel, the surface's
+ * visibility (r) and the heights where the light begins (g) and is full (b) above it; a point is lit by the larger of
+ * the surface's value and its own height's, so the ground keeps the march's value exactly and what stands above it is
+ * lit by its height: a tower's top and a summit at sunset over a valley already in shade, and the haze above it. (Read
+ * by the ground's value alone, a panel 3 km over the Strip took the Strip's shade: the Fly merge, 25 November.)
+ */
 export function terrainShadowNode(posWorld) {
-  let v = float(1);
+  let t = vec4(1, 1, 1.01, 1);
   for (const slot of terrainSlots) {
     const { uv, inside } = slotUv(slot, posWorld);
-    v = inside.select(slot.shadow.sample(uv).r, v);
+    t = inside.select(slot.shadow.sample(uv), t);
   }
-  return mix(float(1), v, terrainShadowStrength);
+  const above = smoothstep(t.g, max(t.b, t.g.add(0.01)), posWorld.y.sub(ON_SURFACE_M));
+  return mix(float(1), max(t.r, above), terrainShadowStrength);
 }

@@ -26,7 +26,7 @@ function at(page, where, { seat = '23F', look = null } = {}) {
     for (const el of document.body.children) if (!el.contains(s.renderer.domElement)) el.style.visibility = 'hidden';
     const st = f.stats();
     return { k: s.env.nodes.exposure.value, adaptation: st.cabinStage.adaptation, triangles: st.cabinStage.triangles, draws: st.cabinDrawCalls, stageDraws: st.cabinStage.draws,
-      backend: s.perf.gpu().backend, look: f.state().look };
+      backend: s.perf.gpu().backend, look: f.state().look, terms: s.look?.current?.priorTerms ?? null };
   }, { where, seat, look });
 }
 
@@ -112,7 +112,12 @@ for (const backend of ['webgpu', 'webgl2']) {
     const d = await at(page, { chapter: '10000' });
     console.log(backend, 'dusk 10000', JSON.stringify(d.adaptation));
     expect(d.adaptation.evShown).toBeLessThanOrEqual(-0.8 + 1e-6);
-    if (d.adaptation.exact) expect(d.adaptation.guardEv).toBeGreaterThan(1);
+    // what the guard took from the exposure, and the cabin takes back: 1.84 EV under the classic sky (its key 28,900 lux
+    // with the Sun 0.15 degrees up); under plan 01's atmosphere the same Sun is 474 lux through the air and the view
+    // prior's sky term carries the dusk, so the guard moves the exposure by hundredths of an EV (plan 01, decision 27)
+    const atmosphere = !!d.terms && Number.isFinite(d.terms.skyHorizonCdM2);
+    if (d.adaptation.exact && !atmosphere) expect(d.adaptation.guardEv).toBeGreaterThan(1);
+    else if (d.adaptation.exact) { expect(d.adaptation.guardEv).toBeGreaterThanOrEqual(0); expect(d.adaptation.guardEv).toBeLessThan(0.25); }
     else test.info().annotations.push({ type: 'note', description: "the session does not hand the cabin the prior's terms yet: the guard is not taken back" });
   });
 }

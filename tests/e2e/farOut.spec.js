@@ -32,12 +32,13 @@ const look = (page, pose) => page.evaluate(async ({ pose, W, H }) => {
   let clear = 0;
   for (let k = 3; k < px.length; k += 4) if (px[k] < 250) clear++;
   // the top eighth of the frame is sky: each row follows the gradient, so its colour barely changes along the row
-  let rowSpread = 0;
+  let rowSpread = 0, rowStep = 0;
   const top = [0, 0, 0];
   for (let j = 0; j < H / 8; j++) {
     let lo = [255, 255, 255], hi = [0, 0, 0];
     for (let i = 0; i < W; i++) {
       const p = at(i, j);
+      if (i > 0) { const q0 = at(i - 1, j); rowStep = Math.max(rowStep, ...[0, 1, 2].map((c) => Math.abs(p[c] - q0[c]))); }
       lo = lo.map((v, q) => Math.min(v, p[q])); hi = hi.map((v, q) => Math.max(v, p[q]));
       if (j < 4) for (let q = 0; q < 3; q++) top[q] += p[q] / (4 * W);
     }
@@ -49,7 +50,7 @@ const look = (page, pose) => page.evaluate(async ({ pose, W, H }) => {
     const p = at(i, j);
     if (Math.max(Math.abs(p[0] - top[0]), Math.abs(p[1] - top[1]), Math.abs(p[2] - top[2])) < 6) skyBelow++;
   }
-  return { pose, cam: s.camera.position.toArray().map(Math.round), clear, rowSpread, skyBelow, top: top.map(Math.round) };
+  return { pose, cam: s.camera.position.toArray().map(Math.round), clear, rowSpread, rowStep, skyBelow, top: top.map(Math.round) };
 }, { pose, W, H });
 
 const POSES = [];
@@ -69,8 +70,16 @@ for (const city of ['lv', 'slc']) {
       for (const r of rows) {
         const name = `${JSON.stringify(r.pose)} at ${r.cam}`;
         expect(r.clear, `clear pixels, ${name}`).toBe(0);
-        expect(r.rowSpread, `spread along a sky row, ${name}`).toBeLessThanOrEqual(24);
-        expect(r.skyBelow, `sky-coloured pixels below the horizon, ${name}`).toBeLessThanOrEqual(W * H * 0.002);
+        // the classic dome is a two-colour gradient: a sky row barely changes along it. The atmosphere's sky (phase 3,
+        // decision 20) brightens toward the Sun along a row, so there the test is that a row has no step between
+        // neighbouring pixels (a clipped wedge or a seam makes one), not a small spread
+        if (query === 'renderer=legacy') expect(r.rowSpread, `spread along a sky row, ${name}`).toBeLessThanOrEqual(24);
+        else expect(r.rowStep, `step between neighbouring sky pixels, ${name}`).toBeLessThanOrEqual(6);
+        // on the new renderer the sky is a dome behind everything, so below the horizon a missing piece of ground would
+        // show the atmosphere's virtual ground, not sky; what this colour rule still finds there is shaded snow on the
+        // Wasatch lit by the blue sky (0.7 % of the frame at Salt Lake City's north-east corner), so 1 % there; a
+        // clipped wedge covers tens of per cent
+        expect(r.skyBelow, `sky-coloured pixels below the horizon, ${name}`).toBeLessThanOrEqual(W * H * (query === 'renderer=legacy' ? 0.002 : 0.01));
       }
     });
   }
