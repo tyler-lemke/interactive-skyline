@@ -57,6 +57,10 @@ for (const backend of ['webgpu', 'webgl2']) {
         const page = await browser.newPage();
         const problems = watch(page);
         await boot(page, 'lv', query(q));
+        // a WebGPU case where the browser has no WebGPU adapter (the software projects): the app falls back to WebGL2,
+        // which refuses Ultra; there is nothing of WebGPU's to test
+        const got = await page.evaluate(() => window.__skyline.perf.gpu().backend);
+        test.skip(got !== backend, `the browser draws with ${got}, not ${backend}`);
         expect(await page.evaluate(() => !!window.__skyline.atmosphere)).toBe(true);
         await stage(page, { view: 'east', look: 'day' });
         return { page, problems };
