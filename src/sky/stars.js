@@ -21,7 +21,7 @@ import {
   select, cameraProjectionMatrix, cameraViewMatrix, cameraPosition, cameraFar, screenSize, texture, length, log, Fn, fract, smoothstep, mix,
 } from 'three/tsl';
 import { decodeStars } from './starCatalog.js';
-import { limitingMagnitude, starVisibility } from './visibility.js';
+import { limitingMagnitude, limitingMagnitudeMu, starVisibility, FADE_MAG, magArcsec2FromCdM2 } from './visibility.js';
 import { skyViewUvFromParams } from './atmosphere/luts.js';
 import { exposure } from '../render/materials/shared.js';
 
@@ -35,6 +35,8 @@ export const LUX_AT_MAG0 = 2.54e-6;
 export const TWINKLE = Object.freeze({ zenithSigma: 0.06, zenithHz: 12, exponent: 11 / 12, rateExponent: 0.5 });
 /** The natural night sky's zenith (cd/m2) for the background, until the atmosphere's own value is given. */
 const NATURAL_ZENITH = 2.0e-4;
+/** Stars this much fainter than the darkest sky's limit (and its fade) are still drawn: a margin for the bound. */
+const DRAW_MARGIN_MAG = 0.3;
 
 /** A star's illuminance above the atmosphere (lux). */
 export const starLux = (m) => LUX_AT_MAG0 * 10 ** (-0.4 * m);
@@ -58,25 +60,30 @@ export function createStars({ atm, skyglow }) {
     on: u(0, 'starsOn'),
   };
   const S = atm.sky, A = atm.A, luts = atm.luts;
-  let mesh = null, catalogue = null, loading = null;
+  let mesh = null, catalogue = null, loading = null, sortedMag = null, drawn = 0;
 
   function buildGeometry(cat) {
     const n = cat.count;
     const dir = new Float32Array(n * 4 * 3), mag = new Float32Array(n * 4), col = new Float32Array(n * 4 * 3), corner = new Float32Array(n * 4 * 2), seed = new Float32Array(n * 4);
     const idx = new Uint32Array(n * 6);
     const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    for (let i = 0; i < n; i++) {
+    // brightest first, so a draw range holds exactly the stars that can be seen (the rest cost a vertex shader each,
+    // 9,096 stars x 4 corners, and draw nothing); each star keeps its own twinkle phase (its catalogue index)
+    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => cat.vmag[a] - cat.vmag[b]);
+    sortedMag = Float32Array.from(order, (i) => cat.vmag[i]);
+    for (let q = 0; q < n; q++) {
+      const i = order[q];
       const r = cat.color[i * 3], g = cat.color[i * 3 + 1], b = cat.color[i * 3 + 2];
       const y = Math.max(0.2126 * r + 0.7152 * g + 0.0722 * b, 1e-3);
       for (let k = 0; k < 4; k++) {
-        const v = i * 4 + k;
+        const v = q * 4 + k;
         dir.set([cat.direction[i * 3], cat.direction[i * 3 + 1], cat.direction[i * 3 + 2]], v * 3);
         mag[v] = cat.vmag[i];
         col.set([r / y, g / y, b / y], v * 3);
         corner.set(C[k], v * 2);
         seed[v] = (i * 0.61803398875) % 1;
       }
-      idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
+      idx.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6);
     }
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(dir, 3)); // the J2000 direction (three wants a position)
@@ -166,6 +173,8 @@ export function createStars({ atm, skyglow }) {
     get catalogue() { return catalogue; },
     get loaded() { return !!catalogue; },
     get loading() { return loading; },
+    /** How many stars the draw range holds now (the brightest first). */
+    get drawn() { return drawn; },
     /** Fetch stars.bin once (the first night frame); adds the mesh to `scene`. */
     load(scene, url = '/data/sky/stars.bin') {
       if (!loading) loading = fetch(url).then((r) => r.arrayBuffer()).then((buf) => {
@@ -182,7 +191,17 @@ export function createStars({ atm, skyglow }) {
       return loading;
     },
     /** Frame step 44: the rotation of the sky, the eye's adaptation, twinkle. */
-    update({ eqjToScene, adaptationCdM2, naturalZenithCdM2 = null, on = 1, twinkle = 0, timeS = 0 }) {
+    update({ eqjToScene, adaptationCdM2, naturalZenithCdM2 = null, on = 1, twinkle = 0, timeS = 0, darkestCdM2 = 0 }) {
+      // the stars any part of the sky can show: fainter than the limit over the darkest background (Schaefer's term
+      // alone; the glare term only lowers it) plus the fade, with a margin, draw nothing; they are not drawn
+      if (mesh && sortedMag) {
+        const bg = Math.max(darkestCdM2, naturalZenithCdM2 || NATURAL_ZENITH, 1e-9);
+        const mMax = limitingMagnitudeMu(magArcsec2FromCdM2(bg)) + FADE_MAG / 2 + DRAW_MARGIN_MAG;
+        let lo = 0, hi = sortedMag.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (sortedMag[mid] <= mMax) lo = mid + 1; else hi = mid; }
+        drawn = on > 0 ? lo : 0;
+        mesh.geometry.setDrawRange(0, drawn * 6);
+      }
       if (eqjToScene) U.sceneFromEqj.value.copy(eqjToScene);
       U.adaptation.value = adaptationCdM2;
       if (naturalZenithCdM2) U.natural.value = naturalZenithCdM2;

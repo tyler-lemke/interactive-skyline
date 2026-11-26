@@ -333,6 +333,23 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       if (!st.skyTable) return 0;
       return G.combine(G.readSkyTable(st.skyTable, [d.x ?? d[0], d.y ?? d[1], d.z ?? d[2]]), w);
     },
+    /**
+     * The darkest artificial sky above the horizon (cd/m2, current weights) in the twin's table, or 0 before one: a bound
+     * for the stars' draw range (the twin's table is for a lattice point near the camera; callers take a margin).
+     */
+    darkestSky(w = weightsArr) {
+      if (!st.skyTable) return 0;
+      const key = `${st.twinShown || st.shown}|${w.join(',')}`;
+      if (key === st.darkKey) return st.darkVal;
+      const { az, el } = G.SKY_TABLE, t = st.skyTable;
+      let m = Infinity;
+      for (let iv = 0; iv < el; iv++) {
+        if (G.vToElevation((iv + 0.5) / el) < 0) continue;
+        for (let iu = 0; iu < az; iu++) { const o = (iv * az + iu) * 4; m = Math.min(m, t[o] * w[0] + t[o + 1] * w[1] + t[o + 2] * w[2]); }
+      }
+      st.darkKey = key; st.darkVal = Number.isFinite(m) ? m : 0;
+      return st.darkVal;
+    },
     /** The city's light at a point: { E (lux), F [x, y, z] }, current weights. */
     fluence(pos, w = weightsArr) { return st.volume ? G.fluenceAt(st.volume, spec, pos.x ?? pos[0], pos.y ?? pos[1], pos.z ?? pos[2], w) : null; },
     /**

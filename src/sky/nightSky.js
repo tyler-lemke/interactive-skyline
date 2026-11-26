@@ -117,7 +117,9 @@ export function createNightSky(app) {
     st.lastTwinkleS = (t / 1000) % 86400;
     const look = app.look ? app.look.current : null;
     stars.update({ eqjToScene: st.eqj, adaptationCdM2: look ? luminanceFromEv100(look.priorEv) : 0.001, naturalZenithCdM2: NATURAL_ZENITH_CDM2,
-      on: night ? 1 : 0, twinkle: twinkleOk ? 1 : 0, timeS: st.lastTwinkleS });
+      on: night ? 1 : 0, twinkle: twinkleOk ? 1 : 0, timeS: st.lastTwinkleS,
+      // the darkest background any star can have: the natural sky and half the darkest glow in the twin's table
+      darkestCdM2: NATURAL_ZENITH_CDM2 + 0.5 * skyglow.darkestSky() });
     milky.update(st.eqj, s.sun.trueAltDeg < -6);
     if (beam) beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
     // the faint sky loads the first time the zenith is darker than 19 mag/arcsec2 (section 9.3)
