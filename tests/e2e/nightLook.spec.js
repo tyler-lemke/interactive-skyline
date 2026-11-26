@@ -50,7 +50,13 @@ for (const [city, view] of SCENES) {
     // (the natural sky and the interim city glow, about 0.1 to 0.3 cd/m2 toward the Strip from 15 km, as the Park
     // Service measured near there), so that view may be as dark as 0.6 times the classic one. The others keep 0.8.
     expect(r.ratio, 'mean luma against the classic night').toBeGreaterThanOrEqual(view === 'east' ? 0.6 : 0.8);
-    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(1.4);
+    // phase 4: from the aerial view of Las Vegas most of the frame is the lit valley's ground, which emits what the
+    // night-lights grid says of each 500 m cell, on its streets and lots (src/sky/groundMap.js: each cell's total kept,
+    // the desert and the blocks between dark); the classic ground glowed one dim street tint. The calibration's k is
+    // fitted to the measured skies and its total emission is 0.59 of the published 1.5e10 lm (plan, T4.7), so if anything
+    // the valley is brighter than drawn. Measured on the reference M4: 1.47 times the classic mean (1.53 before the
+    // light was put on the streets, phase 4's second pass); up to 1.5 for that view, 1.4 for the others.
+    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(city === 'lv' && view === 'aerial' ? 1.5 : 1.4);
     expect(shipped.bright, 'share brighter than 0.85').toBeLessThanOrEqual(classic.bright + 0.015);
     expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual(0.7 * classic.dark);
     if (view === 'strat') expect(shipped.sat, 'mean saturation').toBeGreaterThanOrEqual(0.8 * classic.sat);

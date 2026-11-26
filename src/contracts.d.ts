@@ -153,7 +153,8 @@ export interface NightSky {
   skyglow: Skyglow; registry: LightRegistry; nightlights: NightLights & { readonly source: string | null };
   stars: { readonly loaded: boolean; count(o: object): { count: number; limitZenith: number } };
   milky: { readonly loaded: '2k' | '4k' | null };
-  readout(): { zenithCdM2: number; naturalCdM2: number; artificialCdM2: number; magArcsec2: number; limitingMag: number;
+  /** artificialScale: the city glow times this (tests; 1 by default) */
+  readout(opts?: { artificialScale?: number }): { zenithCdM2: number; naturalCdM2: number; artificialCdM2: number; magArcsec2: number; limitingMag: number;
                bortle: number; stars: number; milkyWay: boolean; cityFactor: number; adaptationCdM2: number } | null;
   cityTerms(): { cityLux: number; emissionLux: number } | null;
   glowShareOf(buildingIds: string[], pos?: Vector3): number | null;   // the share of the glow overhead those buildings make

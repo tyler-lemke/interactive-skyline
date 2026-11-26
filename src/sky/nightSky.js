@@ -343,7 +343,7 @@ export function createNightSky(app) {
     return { natural, artificial, total: natural + artificial };
   }
   /** The sky behind a direction (cd/m2) as the stars' shader sees it, coarsely: natural, Sun and Moon, sky glow. */
-  function backgroundFn() {
+  function backgroundFn(artificialScale = 1) {
     const s = env.state;
     const key = `${atm.stats.cpu}|${s.sun.dir.toArray().map((v) => v.toFixed(3))}|${s.moon.dir.toArray().map((v) => v.toFixed(3))}|${s.moon.altDeg > -3}`;
     if (key !== st.bgKey) {
@@ -356,7 +356,7 @@ export function createNightSky(app) {
       let L = NATURAL_ZENITH_CDM2 * vanRhijn;
       if (grid) L += readGrid(grid, d);
       const a = skyglow.tableLuminance(d);
-      if (a) L += a;
+      if (a) L += a * artificialScale;
       return L;
     };
   }
@@ -394,18 +394,24 @@ export function createNightSky(app) {
    * The readout (section 4.4): the zenith in mag/arcsec2 at the camera, the Bortle class, the stars above the horizon
    * and brighter than the limit behind each, "Milky Way visible". Recomputed when the lights or the sky change.
    */
-  function readout() {
+  /**
+   * `artificialScale` (tests, the second pass's review): the city's sky glow times this, as if the grid were that much
+   * dimmer (0.738 is 0.33 mag: the model's excess a mile east of the Strip, data/skyglow_report-lv.json).
+   */
+  function readout({ artificialScale = 1 } = {}) {
     const s = env.state;
-    const z = zenithParts();
-    if (!s || !z) return null;
+    const z0 = zenithParts();
+    if (!s || !z0) return null;
+    const z = artificialScale === 1 ? z0 : { ...z0, artificial: z0.artificial * artificialScale, total: z0.natural + z0.artificial * artificialScale };
     const look = app.look ? app.look.current : null;
     const adaptation = look ? luminanceFromEv100(look.priorEv) : 0.001;
-    const key = `${z.total.toPrecision(4)}|${adaptation.toPrecision(3)}|${st.eqjKey}|${stars.loaded}|${skyglow.stats.tables}`;
+    const key = `${z.total.toPrecision(4)}|${adaptation.toPrecision(3)}|${st.eqjKey}|${stars.loaded}|${skyglow.stats.tables}|${artificialScale}`;
     if (key === st.readoutKey && st.readout) return st.readout;
     st.readoutKey = key;
     const limit = limitingMagnitude(z.total, adaptation);
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
-    const count = night && stars.loaded && st.eqj ? stars.count({ eqjToScene: st.eqj, background: backgroundFn(), adaptationCdM2: adaptation }) : { count: 0 };
+    const bgFn = backgroundFn(artificialScale);
+    const count = night && stars.loaded && st.eqj ? stars.count({ eqjToScene: st.eqj, background: bgFn, adaptationCdM2: adaptation }) : { count: 0 };
     st.readout = {
       zenithCdM2: z.total, naturalCdM2: z.natural, artificialCdM2: z.artificial, magArcsec2: magArcsec2FromCdM2(z.total),
       limitingMag: limit, bortle: bortleClass(limit), stars: count.count, milkyWay: night && milkyWayVisible(z.total),

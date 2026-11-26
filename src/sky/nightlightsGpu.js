@@ -60,11 +60,12 @@ function groundEmissionLit(mapNode, { street = vec3(1.3, 0.95, 0.62), rest = vec
   void mapNode; // (the photo now shapes the baked map, not the shader)
   const uv = toUV();
   const inside = uv.x.greaterThanEqual(0).and(uv.x.lessThanEqual(1)).and(uv.y.greaterThanEqual(0)).and(uv.y.lessThanEqual(1));
-  const e = vec2(0).toVar();
   const mu = vec2(positionWorld.x.sub(ground.mapRect.x).div(ground.mapRect.z), positionWorld.z.negate().sub(ground.mapRect.y).div(ground.mapRect.z));
   const inMap = ground.mapOn.greaterThan(0).and(mu.x.greaterThan(0)).and(mu.x.lessThan(1)).and(mu.y.greaterThan(0)).and(mu.y.lessThan(1));
-  // the fine map with its mipmaps (each texel's level the GPU picks: a cell's mean is kept at every level), else the grid
-  If(inMap, () => { e.assign(ground.map.sample(mu).rg); }).Else(() => { e.assign(ground.emission.sample(clamp(uv, 0, 1)).level(0).rg); });
+  // the fine map with its mipmaps (the level from the fragment's own derivatives: a cell's mean is kept at every level),
+  // else the grid; both read, then chosen (a sample with implicit derivatives may not sit inside a per-fragment branch)
+  const fine = ground.map.sample(clamp(mu, 0, 1)).rg, coarse = ground.emission.sample(clamp(uv, 0, 1)).level(0).rg;
+  const e = select(inMap, fine, coarse);
   const mask = float(1).toVar();
   If(ground.maskOn.greaterThan(0), () => { mask.assign(ground.mask.sample(clamp(uv, 0, 1)).level(0).r); });
   const L = street.mul(e.x.mul(ground.weights.x)).add(rest.mul(e.y.mul(ground.weights.y)));
