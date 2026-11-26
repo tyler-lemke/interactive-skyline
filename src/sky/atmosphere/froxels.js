@@ -19,6 +19,14 @@ import { integrateNode } from './nodes.js';
 
 const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 export const MAX_DISTANCE_M = 400000;
+/**
+ * The largest resolution (Ultra's): the atlas is made once at this size, N_MAX^2 x N_MAX texels (2 MB at half float),
+ * and a lower resolution n draws into and reads from its n^2 x n corner. A new atlas per resolution, put in the texture
+ * node at a quality change, left the materials built before it holding the destroyed one on WebGPU ("Destroyed texture
+ * used in a submit" on every frame after; part 2 of the Fly merge, item 8), as the Sun's shadow map once did
+ * (src/render/setupQuality.js resizeShadowMap): what a built material samples is never replaced or disposed.
+ */
+export const N_MAX = 64;
 export const FROXEL_SAMPLES = 12;
 
 /**
@@ -28,8 +36,15 @@ export const FROXEL_SAMPLES = 12;
  */
 export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   const { U, A, luts } = atm;
-  let n = n0;
-  let target = lutTarget(n * n, n);
+  let n = Math.min(n0, N_MAX);
+  const target = lutTarget(N_MAX * N_MAX, N_MAX);
+  /** The corner the volume uses at resolution n: drawn with the target's viewport and scissor, read through `fill`. */
+  const fill = uniform(new Vector3(1, 1, 0)).setGroup(renderGroup).setName('apFill');
+  function useCorner() {
+    target.viewport.set(0, 0, n * n, n); target.scissor.set(0, 0, n * n, n); target.scissorTest = true;
+    fill.value.set((n * n) / (N_MAX * N_MAX), n / N_MAX, 0);
+  }
+  useCorner();
   // one texture node for the atlas, sampled with .sample(): a new resolution swaps its value, no new shader
   const atlas = texture(target.texture);
   const U2 = {
@@ -96,7 +111,7 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     const zf = sqrt(min(d.div(U2.maxDistance), 1)).mul(N).sub(1);
     const k0 = clamp(floor(zf), 0, N.sub(1)), k1 = min(k0.add(1), N.sub(1));
     const f = clamp(zf.sub(k0), 0, 1);
-    const at = (k) => atlas.sample(vec2(k.add(sxy.x).div(N), sxy.y)).level(0);
+    const at = (k) => atlas.sample(vec2(k.add(sxy.x).div(N), sxy.y).mul(fill.xy)).level(0);
     const a = at(k0), b = at(k1);
     const v = mix(a, b, f);
     // nearer than the first slice's end: from nothing at the camera to the first slice
@@ -121,12 +136,12 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     get n() { return n; },
     /** A new resolution (the quality profile's `froxels`: Low 16, High 32, Ultra 64); the next build redraws. */
     setResolution(n2) {
+      n2 = Math.min(n2 || 0, N_MAX);
       if (!n2 || n2 === n) return;
       n = n2;
-      target.dispose(); quad.material.dispose();
-      target = lutTarget(n * n, n);
+      quad.material.dispose(); // the pass's own material, which nothing else holds
       quad = makePass(n);
-      atlas.value = target.texture;
+      useCorner();
       U2.n.value = n;
       last.key = '';
     },
