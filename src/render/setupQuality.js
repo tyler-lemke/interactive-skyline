@@ -71,6 +71,18 @@ export function createShadowSizer(renderer, light) {
   return (size) => { if (sized) return false; sized = true; return resizeShadowMap(renderer, light, size); };
 }
 
+/**
+ * [atmosphere-2] The bloom's resolution and levels for a profile on a backend (decision 38). On the WebGL2 backend at
+ * High, a quarter of the frame and four levels: the halo shows within 0.24 levels of 255 on average of the half-frame,
+ * five-level one (0.15 % of pixels by more than 8) and costs 0.3 to 0.6 ms less a frame at night (Salt Lake City's
+ * Ensign 1.25 ms -> 0.96, Las Vegas from the east 0.94 -> 0.30; tests/e2e/bloom.bench.spec.js and the second
+ * atmosphere pass's variants). Ultra (WebGPU only) and WebGPU at High keep the profile's own. Pure.
+ */
+export function bloomFor(profile, backend) {
+  if (backend === 'webgl2' && profile.level === 'high') return { bloomScale: 0.25, bloomMips: 4 };
+  return { bloomScale: profile.bloomScale, bloomMips: 5 };
+}
+
 export function initQuality(app) {
   const { renderer, pipeline, sky, settings, backend, invalidate } = app;
   const classic = !app.look || app.look.display === 'classic';
@@ -89,7 +101,7 @@ export function initQuality(app) {
     const ratio = Math.min(devicePixelRatio || 1, profile.maxPixelRatio, Math.sqrt(profile.maxPixels / Math.max(pixels, 1)));
     renderer.setPixelRatio(Math.max(0.25, ratio * scale));
     renderer._samples = profile.msaa; // WebGPURenderer has no setter; the pipeline rebuilds its graph when the count changes
-    pipeline.configure({ bloomScale: profile.bloomScale });
+    pipeline.configure(bloomFor(profile, backend));
     sizeShadow(profile.shadowMapSize);
     if (app.views) app.views.resize();
     invalidate();

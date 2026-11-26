@@ -50,3 +50,15 @@ describe('createShadowSizer', () => {
     expect(renderer.shadowMap.needsUpdate).toBe(false);
   });
 });
+
+// decision 38: the bloom at a quarter of the frame and four levels on WebGL2 at High; the profile's own elsewhere
+import { bloomFor } from '../../../src/render/setupQuality.js';
+import { describe as d38, it as i38, expect as e38 } from 'vitest';
+d38('bloomFor', () => {
+  i38('WebGL2 at High: a quarter and four levels; WebGPU and the other levels: the profile\'s, five levels', () => {
+    e38(bloomFor({ level: 'high', bloomScale: 0.5 }, 'webgl2')).toEqual({ bloomScale: 0.25, bloomMips: 4 });
+    e38(bloomFor({ level: 'high', bloomScale: 0.5 }, 'webgpu')).toEqual({ bloomScale: 0.5, bloomMips: 5 });
+    e38(bloomFor({ level: 'ultra', bloomScale: 0.5 }, 'webgpu')).toEqual({ bloomScale: 0.5, bloomMips: 5 });
+    e38(bloomFor({ level: 'low', bloomScale: 0.25 }, 'webgl2')).toEqual({ bloomScale: 0.25, bloomMips: 5 });
+  });
+});
