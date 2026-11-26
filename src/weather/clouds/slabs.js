@@ -1,22 +1,20 @@
-// The High cloud renderer, slabs (plan 01, section 7.9; task T6.3): each layer is the slab between its two shells,
-// marched in at most eight steps through the 2D field with its vertical profile, so cumulus have lit tops, dark bases
-// and parallax, and a deck seen from above shows relief and its own shadow, with no 3D texture.
+// The High cloud renderer, slabs (plan 01, section 7.9; task T6.3): each layer is the slab between its two shells, a
+// height field over the 2D cloud field (each column cloud between its bottom and top for the coverage there), so
+// cumulus have lit tops, dark bases and parallax, and a deck seen from above shows relief and its own shadow, with no
+// 3D texture.
 //
 // Drawn like the shells (shells.js): a mesh on the near shell (the base seen from below, the top from above) in the
 // scene pass, transparent, after the opaque world; the depth test against the entry point lets the city and the
 // mountains hide it. Full resolution, not the half resolution with depth-aware upsampling that section 7.9 planned
-// (the orchestrator's decision C7): drawn this way the edges against towers are the scene pass's own, MSAA included,
-// and there is nothing to upsample, so nothing crawls; it fits High's budget on the reference M4 (measured, see the
-// plan's phase 6 outcome).
+// (the orchestrator's decision C4): drawn this way the edges against towers are the scene pass's own, MSAA included,
+// and there is nothing to upsample, so nothing crawls.
 //
-// The light at each step: the Sun (and Moon) through the atmosphere at the layer and through the layers above (the
-// cloud shadow map, at the entry point), and through this layer above the step: its optical depth toward the light,
-// from the local top of the column found at a point half-way toward the light (one more coverage sample: the
-// "2D sun-optical-depth" of section 7.9, without a map of its own), scattered once with the two-lobe phase
-// function and many times as the two-stream diffuse field at that depth;
-// the sky's light from above and the ground's and the city's from below, mixed by height in the layer. Each step
-// integrates its segment's overlap with the column's occupied height range (no terraces between the slices); the
-// density in the core is the profile's mean (0.85 of its peak).
+// Per pixel (decisions C16, C22, C23, C25): the first crossing of the view ray with the height field, found in 6 to
+// 12 steps (one per 200 m of the ray's horizontal run through the slab, dense near the base) and four bisections; the
+// opacity from four samples of the density along the ray from there; the light once, at the crossing, from the column
+// there (shells.js shadeLayer from outside; the Sun through the layer above the point, the sky and the ground from
+// inside). Beyond 2.5 km of path through the slab the column model at the middle surface (Low's shells) takes over,
+// fully past 6 km.
 import { BufferGeometry, Mesh, DoubleSide, BackSide, SphereGeometry } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -32,13 +30,14 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
 export const SLAB_STEPS = 6;
 /** Seen from outside: the first-hit search's equal steps through the slab (then four bisections). */
-export const SLAB_HIT_STEPS = 20;
+export const SLAB_HIT_STEPS = 12;
 /** Seen from outside: samples of the density along the ray from the first hit, for its opacity. */
-export const HIT_SAMPLES = 8;
-/** Grazing rays take more steps, about one per this many metres (up to SLAB_MAX_STEPS), so cells stay resolved. */
-export const SLAB_STEP_M = 900, SLAB_MAX_STEPS = 8; // (SLAB_STEP_M unused since the step count is fixed)
-/** Measurement override: ?slabsteps=min,max,metres (tools/clouds/cost.mjs). */
-const STEP_OVERRIDE = (() => { try { const v = new URLSearchParams(location.search).get('slabsteps'); return v ? v.split(',').map(Number) : null; } catch { return null; } })();
+export const HIT_SAMPLES = 4;
+/** The search's steps: one per this many metres of the ray's horizontal run through the slab, at least HIT_MIN_STEPS
+ * (and at most SLAB_HIT_STEPS): the third pass's speed (20 steps for every ray cost 4 ms in a monsoon's altocumulus). */
+export const HIT_STEP_M = 200, HIT_MIN_STEPS = 6;
+/** Measurement override: ?slabhit=steps,samples (the search's steps, the integral's samples; tools/clouds/cost.mjs). */
+const HIT_OVERRIDE = (() => { try { const v = new URLSearchParams(location.search).get('slabhit'); return v ? v.split(',').map(Number) : null; } catch { return null; } })();
 /** The march stops this far past the entry (grazing rays through a deck are opaque well before). */
 export const SLAB_MAX_PATH_M = 60000;
 /** The sphere about the camera that carries the march from inside a layer (nearer than this, nothing is covered). */
@@ -64,8 +63,7 @@ export const ULTRA = { minSteps: 24, maxSteps: 24, stepM: 200, detailM: 2400 };
 
 export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail = null }) {
   const ultra = !!detail;
-  let minS = ultra ? ULTRA.minSteps : steps, maxS = ultra ? ULTRA.maxSteps : SLAB_MAX_STEPS, stepLen = ultra ? ULTRA.stepM : SLAB_STEP_M;
-  if (STEP_OVERRIDE && !ultra) [minS, maxS, stepLen] = STEP_OVERRIDE;
+  const [nHitSteps, nHitSamples] = HIT_OVERRIDE || [SLAB_HIT_STEPS, HIT_SAMPLES];
   const { U } = cn;
   const L = U.active;
   const { A, luts } = atm;
@@ -145,20 +143,26 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
           return { c, ok: c.greaterThan(0).and(f.greaterThanEqual(lo)).and(f.lessThanEqual(hi)) };
         };
         const hitT = float(-1).toVar();
-        const nHit = SLAB_HIT_STEPS;
+        // as many steps as the ray's horizontal run through the slab needs, one per HIT_STEP_M (between HIT_MIN_STEPS and
+        // the most): a steep ray through a thin layer needs few, a grazing one many. The count is continuous (the steps
+        // keep their places as it changes, the last one at the exit), so no seam shows where it changes.
+        const muRay = abs(dot(dir, normalize(dir.mul(tIn).sub(U.centreRel))));
+        const run = len.mul(sqrt(max(float(1).sub(muRay.mul(muRay)), 0)));
+        const nHit = clamp(run.div(HIT_STEP_M), HIT_MIN_STEPS, nHitSteps);
         const dh = len.div(nHit);
         const sheet = float(0.06);
         // the steps are dense near the base, where a cumulus' thin margins are (its columns' tops rise from the base),
         // and long where only thick columns reach: from below the first steps are short, from above the last ones; equal
         // steps skipped margins narrower than a step and left them stippled (the review of phase 6)
         // (from inside, dense near the camera, where the near cloud is resolved)
-        const sAt = (k) => { const x = float(k).div(nHit); return inside ? x.mul(x) : select(below, x.mul(x), float(1).sub(float(1).sub(x).mul(float(1).sub(x)))); };
+        const sAt = (k) => { const x = min(float(k).div(nHit), 1); return inside ? x.mul(x) : select(below, x.mul(x), float(1).sub(float(1).sub(x).mul(float(1).sub(x)))); };
         const prevT = float(0).toVar();
         prevT.assign(tIn);
-        Loop({ start: int(0), end: int(nHit + 1) }, ({ i }) => {
+        Loop({ start: int(0), end: int(nHitSteps + 1) }, ({ i }) => {
           const tt = tIn.add(sAt(i).mul(len));
           If(inCloud(tt).ok, () => { hitT.assign(tt); Break(); });
           prevT.assign(tt);
+          If(float(i).greaterThanEqual(nHit), () => { Break(); });
         });
         If(hitT.greaterThanEqual(0), () => {
           const a = prevT.toVar(), b = hitT.toVar();
@@ -169,16 +173,16 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
             }
           });
           const th = b;
-          // the opacity: the optical depth along the ray from the crossing, over a third of the slab's path (eight
+          // the opacity: the optical depth along the ray from the crossing, over a third of the slab's path (four
           // samples of the profile's density), so a ray that first meets a thin margin goes on into the cloud behind it
           // (without that, sky showed between a cumulus' base margin and its side). An integral along the ray, not the
           // thickest of a few columns: a maximum of point samples copied each lump along the ray, streaks converging on
           // the zenith from below (the review of phase 6). The column's coverage for the light is the samples' mean,
           // weighted by what each adds to the opacity.
           const span = max(min(tOut.sub(th), len.mul(0.35)), 1);
-          const ds = span.div(HIT_SAMPLES);
+          const ds = span.div(nHitSamples);
           const tauR = float(0).toVar(), cW = float(0).toVar(), wW = float(0).toVar();
-          for (let k = 0; k < HIT_SAMPLES; k++) {
+          for (let k = 0; k < nHitSamples; k++) {
             const tk = th.add(ds.mul(k + 0.5));
             const fk = fAt(tk);
             const ck = covAt(tk);
