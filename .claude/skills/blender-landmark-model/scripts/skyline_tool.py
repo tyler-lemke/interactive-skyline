@@ -787,9 +787,12 @@ else {
   // draw once now, so every material compiles here and a shader that fails is caught in this report
   try { if (s.pipeline) s.pipeline.render(); else s.renderer.render(s.scene, s.camera); } catch (e) { report.errors.push(`render failed: ${e.message}`); }
   report.ok = report.errors.length === 0;
-  // frames after the last change (the panels and the cover hidden, the framed scene drawn), each finished before the
-  // next (--run-all-compositor-stages-before-draw): the report is written only once the page shows that state, so a
-  // picture taken with a report is of it, not of the frame the compositor finished last (the cover, on a busy machine)
+  // the finished page's mark: one magenta pixel in the bottom-right corner, which the tool looks for in each picture
+  // (a picture is of whatever frame the compositor finished last: on a busy machine the cover or the default view)
+  const mark = document.createElement('div');
+  mark.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;background:#f0f;z-index:2147483647;pointer-events:none';
+  document.body.append(mark);
+  // frames after the last change, each finished before the next (--run-all-compositor-stages-before-draw)
   for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(() => r()));
 }
 out.textContent = JSON.stringify(report);
@@ -1107,6 +1110,24 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
         except json.JSONDecodeError:
             return False
 
+    def shows_page(shot: dict) -> bool:
+        # The DOM is dumped after the picture is taken and does not vouch for it: a picture with the probe's report
+        # in its DOM was still the default view with its panels, or the loading cover (measured 26 Nov 2026). The
+        # finished page carries the probe's mark (one magenta pixel, bottom right); without PIL only the DOM counts
+        png = os.path.abspath(os.path.join(out, f"{shot['label']}.png"))
+        if not os.path.exists(png):
+            return False
+        try:
+            from PIL import Image
+        except ImportError:
+            return True
+        with Image.open(png) as im:
+            r, g, b = im.convert("RGB").getpixel((im.width - 1, im.height - 1))
+        return r > 200 and g < 60 and b > 200
+
+    def done(i: int) -> bool:
+        return finished(results[i][0]) and shows_page(specs[i - 1])
+
     try:
         jobs = [(0, None)] + [(k + 1, shot) for k, shot in enumerate(specs)]
         with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
@@ -1118,9 +1139,9 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
         # the same for each shot taken before its probe had finished, one at a time
         retried = []
         for i, shot in enumerate(specs, start=1):
-            if not finished(results[i][0]):
+            if not done(i):
                 results[i] = take(jobs[i], 90000)
-                retried.append(shot["label"] + ("" if finished(results[i][0]) else " (unfinished again)"))
+                retried.append(shot["label"] + ("" if done(i) else " (unfinished again)"))
         if retried:
             report["retried_shots"] = retried
         dom, console = results[0]
@@ -1131,11 +1152,10 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
             report["probe"] = {"ok": False, "errors": [
                 "the app did not finish loading (no probe result); the console lines below usually say why"]}
         lines = set(console)
-        for shot, (shot_dom, shot_console) in zip(specs, results[1:]):
+        for i, (shot, (_, shot_console)) in enumerate(zip(specs, results[1:]), start=1):
             png = os.path.abspath(os.path.join(out, f"{shot['label']}.png"))
             report["shots"].append({"label": shot["label"], "file": png if os.path.exists(png) else None,
-                                    "night": shot["night"], "highlight": shot["highlight"],
-                                    "finished": finished(shot_dom)})
+                                    "night": shot["night"], "highlight": shot["highlight"], "finished": done(i)})
             lines.update(shot_console)
         report["console"] = sorted(lines)
     finally:
