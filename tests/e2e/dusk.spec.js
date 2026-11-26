@@ -53,7 +53,7 @@ test('the lit windows grow from -2 to -5 to -9 degrees', async ({ page }) => {
   expect(counts[2].n).toBeGreaterThan(counts[1].n);
 });
 
-test('at sunset a west-facing mirror reflects at least three times the light of an east-facing one', async ({ page }) => {
+test('at sunset a west-facing mirror reflects the sunset sky, brighter than an east-facing one reflects', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 200 });
   await boot(page, 'lv');
   await atSun(page, 1);
@@ -80,11 +80,26 @@ test('at sunset a west-facing mirror reflects at least three times the light of 
       const [v] = await s.pipeline.probeMany([[0, 0]]);
       out[facing] = v.luminanceCdM2;
       s.scene.remove(q);
+      // the sky itself toward the reflected ray: due west or east, as far up as the camera looks up at the mirror
+      const up = Math.atan2(30, 400), dx = facing === 'west' ? -1 : 1;
+      c.position.set(0, g + 2000, 0); c.lookAt(dx * Math.cos(up) * 1e5, g + 2000 + Math.sin(up) * 1e5, 0); c.updateMatrixWorld(true);
+      s.invalidate();
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      const [w] = await s.pipeline.probeMany([[0, 0]]);
+      out[`${facing}Sky`] = w.luminanceCdM2;
     }
     return out;
   });
   test.info().annotations.push({ type: 'mirrors at sunset (cd/m2)', description: JSON.stringify(r) });
-  expect(r.west).toBeGreaterThan(3 * r.east);
+  // the glass reflects the sky cube; each mirror reads the sky toward its reflected ray (measured: west 3,497 against
+  // the sky's 3,684, east 1,356 against 1,820). The sky due west, 4 degrees up, is 2.0 times the sky due east at this
+  // sunset; "three times" held only while the cube's pixel angle spread the Sun's disc over a radian (the west mirror
+  // read 1,150,978 cd/m2, 26 Nov 2026)
+  expect(r.west / r.westSky, 'the west mirror against the sky it reflects').toBeGreaterThan(0.7);
+  expect(r.west / r.westSky, 'the west mirror against the sky it reflects').toBeLessThan(1.3);
+  expect(r.east / r.eastSky, 'the east mirror against the sky it reflects').toBeGreaterThan(0.6);
+  expect(r.east / r.eastSky, 'the east mirror against the sky it reflects').toBeLessThan(1.3);
+  expect(r.west).toBeGreaterThan(1.5 * r.east);
 });
 
 // The phase 3 review: with the Sun low the level-card prior under-read the scene by about two stops, so Eye mode
