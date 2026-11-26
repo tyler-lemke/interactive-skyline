@@ -73,7 +73,11 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   // ...written by the environment itself each time it builds a state (src/env/environment.js setSkyProvider), so an
   // update between frames (Drive's seeks and weather changes make them) never shows its own table to a draw that
   // follows (the review of phase 3: Drive's lamps and wet road read these in their beforeRender)
-  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })));
+  // phase 4: with the state's own medium (main.js feeds the atmosphere at step 41, after the state is built at 40, so a
+  // weather change lit the first state after it with the old air: the same moment's light differed by 1.4 % with the
+  // frames drawn, and Drive's street lamps switched on it, the rain-on-glass check)
+  const ownMedium = (s) => { if (atm.setMedium) atm.setMedium(env.mode === 'clock' ? s.medium || null : null); };
+  if (physicalSky && env.setSkyProvider) env.setSkyProvider((s) => { ownMedium(s); writeSky(s, skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) })); });
   current.sh = new Array(27).fill(0);
   current.keyRgb = [1, 1, 1];
 
