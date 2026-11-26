@@ -4,6 +4,7 @@
 // (scripts/lib/heights.py drawn_at) agrees with it to the millimetre (tests/fixtures/drawn-lv.json).
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { describe, expect, it } from 'vitest';
 import { curveDrop } from '../../../src/world/frame.js';
 import { createTerrain } from '../../../src/world/terrain/index.js';
@@ -47,6 +48,9 @@ describe('the drawn ground', () => {
       terrainMesh(near, null, null, BASE),
     ];
     for (const m of meshes) m.updateMatrixWorld(true);
+    // a bounds tree on each mesh, as the app gives the meshes it picks on: a ray then tests the few triangles under
+    // it and not every one of the terrain's (the plain cast took 20 s alone and over 100 s on a busy machine)
+    for (const m of meshes) { m.geometry.boundsTree = new MeshBVH(m.geometry); m.raycast = acceleratedRaycast; }
     const span = (g, inset = 0) => [g.x0 + inset, g.x0 + (g.nx - 1) * g.step - inset, g.y0 + inset, g.y0 + (g.ny - 1) * g.step - inset];
     // the mountains of the wide grid, the dam's canyon, far and near, and the seams between them
     const pts = [

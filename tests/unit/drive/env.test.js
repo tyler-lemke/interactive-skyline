@@ -35,11 +35,19 @@ describe('ephemeris (ephemerisOn over plan 01\'s)', () => {
     expect(Math.abs(sun.azimuth - az)).toBeLessThan(0.3);
   });
 
-  /** The first second at which sun() is at or below `el` (evening) or above it (morning), scanning. */
+  /**
+   * The first second at which sun() is at or below `el` (evening) or above it (morning), scanning: by the minute to
+   * the minute that holds the crossing, then by the second inside it (the Sun's elevation is monotonic over a minute
+   * at these latitudes, so this is the second a scan of every second finds, with 1,500 samples instead of 40,000:
+   * the long scan ran out of the test's time on a busy machine).
+   */
   const scan = (from, el, evening) => {
-    for (let t = from; t < from + 86400000; t += 1000) {
-      const e = env.ephemeris.sun(t).elevation;
-      if (evening ? e <= el : e >= el) return t;
+    const there = (t) => { const e = env.ephemeris.sun(t).elevation; return evening ? e <= el : e >= el; };
+    if (there(from)) return from;
+    for (let m = from + 60000; m <= from + 86400000; m += 60000) {
+      if (!there(m)) continue;
+      for (let t = m - 59000; t < m; t += 1000) if (there(t)) return t;
+      return m;
     }
     return NaN;
   };

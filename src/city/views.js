@@ -11,7 +11,7 @@ const THUMB = { w: 176, h: 116 };
 export function createViews(app, { near, groundY }) {
   const { city, camera, controls, renderer, scene, canvas, invalidate, base: BASE } = app;
   const VIEWS = {};
-  const views = { VIEWS, stale: true, active: null, snap: snapViews, set: setView, resize };
+  const views = { VIEWS, stale: true, active: null, snap: snapViews, set: setView, resize, refreshSoon };
   const viewBar = document.querySelector('.views');
   for (const v of city.views) {
     const e = v.eye.summit ? summit(near, v.eye, v.eye.summit) : v.eye;
@@ -27,12 +27,32 @@ export function createViews(app, { near, groundY }) {
     btn.append(VIEWS[v.id].thumb, Object.assign(document.createElement('span'), { textContent: v.label }));
     viewBar.append(btn);
   }
+  /**
+   * The tiles drawn again 400 ms after the last call, with one frame: after an edit, as after a seek (src/app/sim.js).
+   * A redraw of the tiles fits and draws the shadow cascades for every viewpoint and for the main view again, so it
+   * stays out of the frame that answers a click, and a run of edits (undo, undo, undo) draws the tiles once.
+   */
+  let soon = null;
+  function refreshSoon() {
+    clearTimeout(soon);
+    soon = setTimeout(() => { soon = null; views.stale = true; invalidate(); }, 400);
+  }
+  // loop.settle() waits for that redraw (src/render/frameLoop.js pending)
+  if (app.loop && app.loop.pending) app.loop.pending(() => soon !== null);
   /** Draw each viewpoint's tile from the live scene, so the tiles follow night, the photo and hidden buildings. */
   function snapViews() {
-    const pos = camera.position.clone();
+    // the main camera given back exactly as it was, not re-aimed at the orbit target: a camera posed elsewhere with the
+    // controls off (the specs' probes, tools) came back from the tiles' frame looking at controls.target, and a probe of
+    // the next frame read the wrong view (aerialPerspective.spec.js's Koschmieder target, contrast -1.18, after the
+    // tiles began to be drawn 400 ms after more kinds of change: the Fly merge, 25 November)
+    const pos = camera.position.clone(), quat = camera.quaternion.clone();
+    // the shadow cascades follow the camera: fitted to each viewpoint for its tile, and to the main view again after,
+    // so a tile is a picture of its view at this moment and not of where the main camera happened to be
+    const fitShadows = app.shadows && app.shadows.fitNow ? app.shadows.fitNow : null;
     for (const v of Object.values(VIEWS)) {
       camera.position.copy(v.pos);
       camera.lookAt(v.target);
+      if (fitShadows) fitShadows();
       // through the pipeline on the new renderer, so the tiles have the frame's look (no exposure metering)
       if (app.draw) app.draw(); else renderer.render(scene, camera);
       // crop the middle of the frame to the tile's shape
@@ -40,7 +60,9 @@ export function createViews(app, { near, groundY }) {
       v.thumb.getContext('2d').drawImage(canvas, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h, 0, 0, THUMB.w, THUMB.h);
     }
     camera.position.copy(pos);
-    camera.lookAt(controls.target);
+    camera.quaternion.copy(quat);
+    camera.updateMatrixWorld(true);
+    if (fitShadows) fitShadows();
   }
   function setView(name) {
     views.active = name;
