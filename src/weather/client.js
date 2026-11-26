@@ -4,6 +4,12 @@ import { createWeatherService } from './service.js';
 import { presetSample } from './presets.js';
 import { atmosphereMedium } from './derive.js';
 import { initWeatherRows } from '../ui/weatherRows.js';
+import { createStorms } from './storms.js';
+import { DEFAULT_CLOUD_SEED } from './cloudField.js';
+
+const seedFromSearch = () => {
+  try { const v = new URLSearchParams(location.search).get('seed'); return v !== null && Number.isFinite(Number(v)) ? Number(v) : null; } catch { return null; }
+};
 
 export function startWeather(app) {
   const { city, cityId, env } = app;
@@ -14,10 +20,27 @@ export function startWeather(app) {
     medium: (s) => atmosphereMedium(s, { elevationM: city.base }), // the scene's ground, where the atmosphere starts
   });
   service.on('change', () => env.weatherChanged());
+  // the Sun's altitude for the wet surfaces' drying, on a half-hour grid (linear between: under half a degree off), so
+  // a day of drying history costs a hundred ephemeris calls, not six hundred (137 ms measured for 576)
+  const SUN_GRID_MS = 1800000, sunGrid = new Map();
+  const sunAtGrid = (k) => {
+    let v = sunGrid.get(k);
+    if (v === undefined) { if (sunGrid.size > 512) sunGrid.clear(); v = env.ephemeris.at(k * SUN_GRID_MS).sun.altDeg; sunGrid.set(k, v); }
+    return v;
+  };
+  const sunAltAt = (t) => { const x = t / SUN_GRID_MS, k = Math.floor(x); return sunAtGrid(k) + (sunAtGrid(k + 1) - sunAtGrid(k)) * (x - k); };
+  // phase 7: rain, wet surfaces and lightning over the same weather and the clouds' storm cells (src/weather/storms.js)
+  const storms = createStorms({
+    weatherAt: (t) => env.weatherAt(t), sunAltAt, groundM: city.base, zone: city.tz,
+    seed: () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED,
+  });
+  env.on('weather', () => storms.reset());
+  env.setStorms(storms, { viewer: () => app.camera.position });
+  app.storms = storms;
   initWeatherRows(app, service);
   app.weather = service;
-  // window.__skyline gains `weather` (members are only ever added); it exists once the app has booted
-  const expose = () => { if (window.__skyline) window.__skyline.weather = service; else setTimeout(expose, 50); };
+  // window.__skyline gains `weather` and `storms` (members are only ever added); it exists once the app has booted
+  const expose = () => { if (window.__skyline) Object.assign(window.__skyline, { weather: service, storms }); else setTimeout(expose, 50); };
   expose();
   return service;
 }

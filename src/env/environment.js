@@ -107,6 +107,7 @@ const dateSeed = (ms) => { const d = new Date(ms); return d.getUTCFullYear() * 1
 export function createEnvironment({ city, clock, ephemeris, settings, seed = null }) {
   let mode = 'pinned', frozen = {}, derivedNight = null, skyProvider = null;
   let cloudQuery = null; // phase 6: (pos) => { cloudDensity, inCloud } from the cloud field, once it has loaded
+  let storms = null, viewer = null, lastStrikeT = null; // phase 7: rain, wetness and lightning (src/weather/storms.js), once weather has loaded
   const wx = { provider: null, request: null };
   const listeners = new Map();
   const emit = (type, payload) => { for (const fn of [...(listeners.get(type) || [])]) fn(payload); };
@@ -200,6 +201,15 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       }
       const t = frozenTime() ?? clock.timeMs;
       env.state = build(t, { sunAzAlt: frozen.sunAzAlt || null });
+      // phase 7: the rain, the wet surfaces and the lightning at the viewer (the drawing camera; the city's origin
+      // until a mode gives one)
+      if (storms) {
+        Object.assign(env.state, storms.stateAt(t, viewer ? viewer() : undefined));
+        // the strikes since the last state, as events (a mode schedules thunder from them); none for a jump of more
+        // than two seconds (a scrub or a seek is not a burst of past strikes)
+        if (lastStrikeT !== null && t > lastStrikeT && t - lastStrikeT <= 2000) for (const k of storms.lightning.strikesBetween(lastStrikeT, t)) emit('lightning:strike', k);
+        lastStrikeT = t;
+      }
       if (skyProvider) skyProvider(env.state);
       const night = env.state.sun.trueAltDeg < NIGHT_BELOW_DEG;
       if (night !== derivedNight) {
@@ -254,11 +264,13 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
 
     /** Pin anything for tests and screenshots (enters the clock state). time: ISO string or ms. */
     freeze(o = {}) {
+      // a frozen weather (or seed) is a new weather series: the storms' caches of the old one go (phase 7)
+      if (storms && ('weather' in o || 'seed' in o)) storms.reset();
       frozen = { ...frozen, ...o };
       if (mode !== 'clock') env.enterClock();
       else env.update();
     },
-    unfreeze() { frozen = {}; if (mode === 'clock') env.update(); },
+    unfreeze() { frozen = {}; if (storms) storms.reset(); if (mode === 'clock') env.update(); },
 
     /** Phase 5: the weather provider ({ sample(t), preset(id, t), medium(sample) }, src/weather/client.js) and how to ask for it. */
     setWeather(provider) { wx.provider = provider; env.weatherChanged(); },
@@ -281,8 +293,11 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     at(pos) {
       const s = env.state;
       const cloud = cloudQuery && mode === 'clock' ? cloudQuery(pos) : null; // phase 6
-      return { rainRateMmH: 0, wetness: { film: 0, puddles: 0 }, cloudDensity: cloud ? cloud.cloudDensity : 0, inCloud: cloud ? cloud.inCloud : false, dustExtinctionPerM: 0,
-        visibilityM: cloud && cloud.visibilityM !== undefined ? Math.min(s.visibilityM, cloud.visibilityM) : s.visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
+      const st = storms && mode === 'clock' ? storms.query(pos, s.timeMs) : null; // phase 7
+      let visibilityM = cloud && cloud.visibilityM !== undefined ? Math.min(s.visibilityM, cloud.visibilityM) : s.visibilityM;
+      if (st && st.rainVisibilityM < visibilityM) visibilityM = st.rainVisibilityM;
+      return { rainRateMmH: st ? st.rainRateMmH : 0, wetness: st ? st.wetness : { film: 0, puddles: 0 }, cloudDensity: cloud ? cloud.cloudDensity : 0, inCloud: cloud ? cloud.inCloud : false, dustExtinctionPerM: 0,
+        visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
     },
     /** Phase 6: the weather at any instant, as a state built then would hold it (src/weather/clouds/ integrates its wind). */
     weatherAt: (t) => weatherAt(t),
@@ -293,7 +308,15 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       return { sunLux: s.sun.illuminanceLux, sunColor: s.sun.color.clone(), moonLux: s.moon.illuminanceLux, moonColor: s.moon.color.clone(),
         ambientLux: s.sky.ambientLux };
     },
-    lightning: { strikesBetween: () => [], on: () => () => {} },
+    lightning: {
+      strikesBetween: (t0, t1) => (storms && mode === 'clock' ? storms.lightning.strikesBetween(t0, t1) : []),
+      on: (type, fn) => env.on(`lightning:${type}`, fn),
+    },
+    /**
+     * Phase 7: rain, wet surfaces and lightning (src/weather/storms.js), and the viewer whose rain env.state reports
+     * (() => { x, y, z }, metres from the city's origin, y above the ground). Rebuilds the state.
+     */
+    setStorms(s, { viewer: v = null } = {}) { storms = s || null; viewer = v; if (mode === 'clock') env.update(); },
     precipitation: { setShelter() {}, setIlluminators() {} },
     on(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
