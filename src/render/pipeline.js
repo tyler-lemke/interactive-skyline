@@ -15,6 +15,7 @@ import { RenderPipeline, RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatTyp
   NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, Vector3 } from 'three/webgpu';
 import { pass, uniform, vec2, vec4, float, texture, mix, renderOutput, saturation, luminance } from 'three/tsl';
 import { createBloom } from './bloom.js';
+import { darkEndNode } from './darkEnd.js'; // phase 4
 
 export const TONE_MAPPINGS = { aces: ACESFilmicToneMapping, agx: AgXToneMapping, neutral: NeutralToneMapping };
 const ORDER = ['afterScene', 'afterWorld', 'beforeBloom', 'afterAA', 'afterBloom', 'overlay'];
@@ -138,6 +139,8 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     } else if (bloom) { bloom.dispose(); bloom = null; }
     nodeStages('afterBloom');
     color = vec4(color.rgb.mul(whiteBalance), color.a);
+    // phase 4: the night's dark end (src/render/darkEnd.js): what lies far under middle grey is lifted at night
+    color = vec4(darkEndNode(color.rgb, { aces: settings.toneMapping === 'aces' }), color.a);
     // a mild contrast and saturation lift after tone mapping keeps daylight from looking flat under AgX (7.3)
     let display = renderOutput(color, TONE_MAPPINGS[settings.toneMapping], SRGBColorSpace);
     if (settings.contrast || settings.saturation) {
