@@ -151,7 +151,9 @@ for (const city of CITIES) {
     });
 
     test('T1.6: the Moon\'s lit fraction on screen matches phaseFraction within 0.05 at four phases', async ({ page }) => {
-      await page.evaluate(() => window.__skyline.setView('aerial'));
+      // the disc measured without the bloom's glare round it (plan 01, section 7.3: the halo of an over-exposed Moon,
+      // drawn since the bloom's level changes were fixed in Fly's merge; it counted as lit sky)
+      await page.evaluate(() => { const s = window.__skyline; s.setView('aerial'); if (s.pipeline && !s.pipeline.legacy) s.pipeline.configure({ bloom: 0 }); });
       const results = [];
       for (const date of [[2026, 7, 18], [2026, 7, 21], [2026, 7, 25], [2026, 7, 29]]) {
         await page.evaluate(([y, m, d]) => {

@@ -73,6 +73,10 @@ test('Camera mode: a seek lands within 0.3 EV of the settled exposure; settled, 
   const rows = [];
   // first visits to 15, 19.5 and 21 h, then a second round at the same hours
   for (const hour of [15, 19.5, 21, 10, 15, 19.5, 21]) {
+    // seeks, not a scrub: Camera mode takes a seek within 500 ms of the last for a scrub and follows the light with the
+    // old offset (src/render/exposure.js update(): scrubbing = nowMs - state.lastSnapMs < 500). A revisit settles on
+    // its first frame, so without this pause the next seek came 0.4 s later and was a scrub (19.5 h: 0.8 to 1.2 EV off)
+    await page.waitForTimeout(600);
     const first = await page.evaluate((hour) => new Promise((done) => {
       const s = window.__skyline, f0 = s.perf.frames();
       s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: Math.floor(hour), minute: (hour % 1) * 60 });
@@ -84,7 +88,12 @@ test('Camera mode: a seek lands within 0.3 EV of the settled exposure; settled, 
     const settled = await page.evaluate(() => window.__skyline.look.exposure.state.ev);
     rows.push({ hour, first, settled, diff: Math.abs(first - settled), revisit: rows.some((r) => r.hour === hour) || hour === 10 });
   }
-  // held still once settled: no frame for three seconds
+  // held still once settled: no frame for three seconds. The far terrain shadow for the last seek's light (the Moon's)
+  // is marched in bands between frames and draws one frame when it is done (src/render/shadows.js startTerrain: "the
+  // frame that shows it"), which came inside the three seconds (2 or 3 frames): wait for it first
+  await page.evaluate(() => window.__skyline.shadows.debug.terrainSettled());
+  await frames(page, 3);
+  await page.evaluate(() => window.__skyline.loop.settle());
   const f0 = await page.evaluate(() => window.__skyline.perf.frames());
   await page.waitForTimeout(3000);
   const idle = (await page.evaluate(() => window.__skyline.perf.frames())) - f0;
