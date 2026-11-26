@@ -119,8 +119,9 @@ test('a shaft against the sky: darker through a cell\'s rain than beside it; a v
     // 15 km from the cell, looking at it a little above the horizon
     rn.look([c.x - (c.x / d) * 15000, 150, c.z - (c.z / d) * 15000], [c.x, 1500, c.z]);
     await rn.settle();
-    // (a read-back after a change of scene can return 0: probed again until it does not)
-    const probe = async (x, y) => { for (let k = 0; k < 5; k++) { const v = (await s.probe(x, y)).luminanceCdM2; if (v > 0) return v; } return 0; };
+    // (the probe's own copy pass is compiled on its first use and reads 0 until it is ready: under load it has taken
+    // longer than five quick tries; probed again until a value comes back, for up to 5 s)
+    const probe = async (x, y) => { const t0 = performance.now(); for (;;) { const v = (await s.probe(x, y)).luminanceCdM2; if (v > 0 || performance.now() - t0 > 5000) return v; await rn.sleep(50); } };
     const row = async () => { const v = []; for (let x = -0.5; x <= 0.51; x += 0.05) v.push(await probe(x, 0.05)); return v; };
     const withRain = await row();
     const drawn = s.clouds.stats.rain ? s.clouds.stats.rain.drawn.shafts : 0;
@@ -320,6 +321,11 @@ test('still: paused, the rain is a function of its instant (the same picture twi
       rn.look([-300, 60, 1500], [-300, 60, 1300]);
       await rn.settle();
       rn.backdrop(30);
+      // the key light's shadow map is drawn on demand only (helpers/app.js stage()): drawn during loading it differs
+      // between two loads (a building's face lit in one, shadowed in the other); redrawn now, with the clocks held
+      s.renderer.shadowMap.needsUpdate = true;
+      await rn.settle();
+      for (let k = 0; k < 100 && s.renderer.shadowMap.needsUpdate; k++) { s.invalidate(); await rn.sleep(50); }
       await rn.settle();
       // the canvas alone: the page's own overlays (a hint fading in, its state kept across the reload) are not the rain
       const canvas = s.renderer.domElement;
