@@ -162,6 +162,32 @@ describe('frame loop tiers', () => {
     expect(settled).toBe(true);
   });
 
+  it('settle() waits for work that is on a timer and has not asked for its frame yet', async () => {
+    const t = setup();
+    let waiting = true, settled = false;
+    const remove = t.loop.pending(() => waiting);
+    const p = t.loop.settle().then(() => { settled = true; });
+    t.s.run(1); // idle, nothing asked for: but the timer has not fired
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(t.renders()).toBe(0); // and waiting draws nothing
+    // the timer fires: it asks for its frame; settled once that frame is drawn
+    waiting = false;
+    t.loop.invalidate();
+    t.s.run(0.1);
+    await p;
+    expect(settled).toBe(true);
+    expect(t.renders()).toBe(1);
+    // removed, it no longer holds settle() back
+    waiting = true;
+    remove();
+    let again = false;
+    const q = t.loop.settle().then(() => { again = true; });
+    t.s.run(0.1);
+    await q;
+    expect(again).toBe(true);
+  });
+
   it('counts the frames it renders', () => {
     const t = setup();
     const f0 = t.loop.frames;

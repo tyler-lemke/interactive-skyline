@@ -25,6 +25,9 @@ async function stageClock(page, { view, timeMs }) {
   await frames(page, 3);
   // phase 2: the automatic exposure has metered the scene and stopped adapting
   await page.waitForFunction(() => { const l = window.__skyline.look; return !l || l.exposure.state.settled; }, null, { timeout: 600_000 });
+  // and the view tiles have been drawn again for this moment: 400 ms after the seek (src/app/sim.js). A page
+  // screenshot taken before that had the tiles of the moment before (3 % of the picture against a 1 % limit, once)
+  await page.evaluate(() => window.__skyline.loop.settle());
   await frames(page, 2);
 }
 

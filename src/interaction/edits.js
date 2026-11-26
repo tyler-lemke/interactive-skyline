@@ -40,7 +40,7 @@ export function initEdits(app) {
     changes.hidden = !hidden && !moved;
     changes.querySelector('span').textContent = [hidden && `${hidden} hidden`, moved && `${moved} moved`].filter(Boolean).join(' · ');
     renderer.shadowMap.needsUpdate = true;
-    app.views.stale = true;
+    app.views.refreshSoon();
     app.invalidate();
   }
 

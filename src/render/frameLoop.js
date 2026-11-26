@@ -36,6 +36,7 @@ export function createFrameLoop({
   const subsystems = []; // { sub, order, seq }
   let seq = 0;
   const settlers = [];
+  const pendings = []; // () => boolean: work that waits on a timer before it asks for its frame
 
   function vote() {
     let best = 0;
@@ -67,9 +68,18 @@ export function createFrameLoop({
         if (i >= 0) subsystems.splice(i, 1);
       };
     },
-    /** Resolves when nothing is pending: no frame asked for and the tier back at idle. */
+    /** Resolves when nothing is pending: no frame asked for, no work waiting on a timer, and the tier back at idle. */
     settle() {
       return new Promise((resolve) => settlers.push(resolve));
+    },
+    /**
+     * Work that waits on a timer before it asks for its frame (the view tiles, drawn again 400 ms after a seek or an
+     * edit): `fn()` is true while it waits. settle() waits with it, so "settled" means that frame has been drawn too;
+     * the tiers do not, so nothing is drawn while it waits. Returns a function that removes it.
+     */
+    pending(fn) {
+      pendings.push(fn);
+      return () => { const i = pendings.indexOf(fn); if (i >= 0) pendings.splice(i, 1); };
     },
     /**
      * Start drawing. `before(now)` runs every animation frame; `render(now)` only on frames the tiers or an
@@ -89,7 +99,7 @@ export function createFrameLoop({
         if (tier !== previous) nextDue = lastRender + interval;
         const due = interval === 0 || (Number.isFinite(interval) && nowMs >= nextDue - SLACK_MS);
         if (!dirty && !due) {
-          if (tier === 'idle' && settlers.length) settlers.splice(0).forEach((fn) => fn());
+          if (tier === 'idle' && settlers.length && !pendings.some((fn) => fn())) settlers.splice(0).forEach((fn) => fn());
           return;
         }
         dirty = false;

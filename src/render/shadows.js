@@ -628,6 +628,23 @@ export function createShadows(app) {
     shadows.update({ nowMs: performance.now() });
   };
 
+  /**
+   * Fit every cascade to the camera as it stands now, to be drawn with the next picture: for a picture taken from
+   * another viewpoint between frames (the view tiles, src/city/views.js), and once more when the camera is put back.
+   * The cascades follow the camera, so without this such a picture is drawn with the maps of wherever the main view
+   * was: the tiles then showed no shadows, or a band of the main view's, depending on what the visitor had done.
+   */
+  shadows.fitNow = () => {
+    forceAll = true;
+    shadows.update({ nowMs: performance.now() });
+    // three draws a shadow map once per camera per animation frame (ShadowNode.updateBefore, its _cameraFrameId) and
+    // the tiles and the main view are drawn in one frame with one camera: without this the first tile's maps would
+    // serve every picture after it, the main view's included, and stay until something asked for another frame.
+    // A private field of three 0.187; tests/e2e/shadows.spec.js "the view tiles" fails if an upgrade moves it.
+    const cam = shadows.debug.camera();
+    for (const s of node.slots) { const seen = s.node && s.node._cameraFrameId; if (seen && typeof seen.delete === 'function') seen.delete(cam); }
+  };
+
   shadows.addLocalCascade = (target, { radiusM, mapSize } = {}) => {
     const s = node.locals.find((l) => !l.target);
     if (!s) { console.warn(`shadows.addLocalCascade: all ${node.locals.length} local cascades are in use (quality ${quality.level})`); return NOOP; }
