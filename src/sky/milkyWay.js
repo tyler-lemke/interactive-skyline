@@ -53,7 +53,8 @@ export function createMilkyWay({ sky }) {
       const dec = asin(clamp(e.z, -1, 1));
       const uvx = fract(float(0.5).sub(ra.div(2 * Math.PI)).add(1));
       const uvy = dec.div(Math.PI).add(0.5); // three flips images: v = 0 is the bottom row (south)
-      const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+      // phase 4: |P[1][1]|: the sky cube's CubeCamera has fov -90 (src/sky/atmosphere/skyNode.js)
+      const pixel = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
       const lod = max(log2(pixel.mul(U.width).div(2 * Math.PI)), 0);
       const t = map.sample(vec2(uvx, uvy)).level(lod).rgb;
       const lin = t.mul(t).mul(U.scale);
