@@ -337,7 +337,7 @@ test('still: paused, the rain is a function of its instant (the same picture twi
     // what the picture was made from (logged: a difference is then read, not guessed)
     const state = await p.evaluate(() => {
       const s = window.__skyline, k = s.clouds.rain && s.clouds.rain.streaks, S = k && k.r.uniforms;
-      return { t: S && S.t.value, vel: S && S.camVel.value.toArray(), cam: s.camera.position.toArray(), ev: s.look.exposure.lastReadingEv, frames: s.loop.frames, drawn: s.clouds.stats.rain && s.clouds.stats.rain.drawn };
+      return { t: S && S.t.value, vel: S && S.camVel.value.toArray(), cam: s.camera.position.toArray(), ev: s.look.exposure.lastReadingEv, frames: s.loop.frames, drawn: s.clouds.stats.rain && s.clouds.stats.rain.drawn, shadowSkips: s.clouds.shadow.skips, shadowDraws: s.clouds.stats.shadowDraws };
     });
     console.log('still state', JSON.stringify(state));
     return [a, b];

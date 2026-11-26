@@ -83,7 +83,12 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
   const transmittanceAt = lookup.node;
 
   const last = { light: new Vector3(), centre: new Vector2(NaN, NaN), disp: [], key: '' };
+  let pending = false, skips = 0;
   return {
+    /** Its last draw was skipped (its pass still being created): drawn again on the next update. */
+    get pending() { return pending; },
+    /** How many draws were skipped so far (tests). */
+    get skips() { return skips; },
     uniforms: S, get target() { return target; }, map, depthsAt, transmittanceAt,
     /** 0..1 transmittance at a world position, with only the layers whose channel is set in `mask` (vec4 node). */
     transmittanceMasked: lookup.masked,
@@ -119,8 +124,15 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
       S.groundR.value = groundR;
       const previous = renderer.getRenderTarget();
       renderer.setRenderTarget(target);
+      // (a pass whose pipeline three is still creating is skipped: the map would then stay empty, every lookup full
+      // sun, and a paused scene never draws it again. Drawn only if a draw call was made: the count goes up, or was
+      // reset by this render and is above zero)
+      const before = renderer.info.render.drawCalls;
       quad.render(renderer);
+      const after = renderer.info.render.drawCalls;
       renderer.setRenderTarget(previous);
+      if (!(after > before || (after < before && after > 0))) { last.key = ''; pending = true; skips++; return false; }
+      pending = false;
       S.drawn.value = 1;
       return true;
     },

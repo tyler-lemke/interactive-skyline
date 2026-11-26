@@ -561,6 +561,7 @@ export function createCloudSystem(app) {
       // phase 7: falling rain at the camera needs its frames while the clock plays; rain not yet drawn needs frames too
       if (rain && rain.streaksOn && app.clock && app.clock.playing) return 'animated';
       if (rainPending()) return 'animated';
+      if (shadow && shadow.pending) return 'animated'; // the cloud shadow's draw was skipped: drawn on the next frame
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
       if (cloudy && !stats.compiled) return 'animated'; // loading, making the maps, compiling: not settled yet
       if (!field || (fade <= 0 && !want)) return 'idle';
@@ -582,6 +583,7 @@ export function createCloudSystem(app) {
     settled() {
       const cloudy = env.mode === 'clock' && env.state && env.state.weather.clouds.length > 0;
       if (rainPending()) return false; // phase 7: and the rain that should show has been drawn
+      if (shadow && shadow.pending) return false; // and the cloud shadow has really been drawn
       return cloudy ? stats.compiled && fade >= 1 : fade <= 0;
     },
     /** phase 7: resolves once the rain that should show has been drawn (cloudsSettled waits for it too). */
