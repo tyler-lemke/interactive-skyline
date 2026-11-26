@@ -1,0 +1,34 @@
+{
+  "note": "Published circumstances for T8.1 (plan 01, decision 64), read at their sources on 26 November 2026. Local times converted to UT (PDT = UT-7, MDT = UT-6). The tables give no city coordinates; the tests use each city's origin (data/cities.json).",
+  "solar": [
+    { "city": "lv", "event": "2023-10-14 annular (partial at Las Vegas)", "maxUt": "2023-10-14T16:27:00Z", "timeResolutionS": 60,
+      "magnitude": 0.875, "obscuration": 0.821, "sunAltDeg": 29, "sunAzDeg": 127,
+      "source": "F. Espenak, EclipseWise, Table 4B (partial eclipse from USA): https://www.eclipsewise.com/oh/oh-tables/ec2023-Tab04B.pdf",
+      "crossCheck": "timeanddate.com https://www.timeanddate.com/eclipse/in/usa/las-vegas?iso=20231014: maximum 09:26 PDT, magnitude 0.874 (no obscuration listed)" },
+    { "city": "slc", "event": "2023-10-14 annular (partial at Salt Lake City)", "maxUt": "2023-10-14T16:28:00Z", "timeResolutionS": 60,
+      "magnitude": 0.915, "obscuration": 0.867, "sunAltDeg": 28, "sunAzDeg": 132,
+      "source": "F. Espenak, EclipseWise, Table 4B: https://www.eclipsewise.com/oh/oh-tables/ec2023-Tab04B.pdf",
+      "crossCheck": "timeanddate.com https://www.timeanddate.com/eclipse/in/usa/salt-lake-city?iso=20231014: maximum 10:28 MDT, magnitude 0.915" },
+    { "city": "lv", "event": "2017-08-21 total (partial at Las Vegas)", "maxUt": "2017-08-21T17:27:23Z", "timeResolutionS": 1,
+      "magnitude": 0.771, "obscuration": 0.717, "sunAltDeg": 51,
+      "source": "F. Espenak, EclipseWise, Table 5 (cities outside the path of totality, USA): https://www.eclipsewise.com/oh/oh-tables/ec2017-Tab05.pdf",
+      "crossCheck": "timeanddate.com https://www.timeanddate.com/eclipse/in/usa/las-vegas?iso=20170821: maximum 10:27 PDT, magnitude 0.770" },
+    { "city": "slc", "event": "2017-08-21 total (partial at Salt Lake City)", "maxUt": "2017-08-21T17:33:50Z", "timeResolutionS": 1,
+      "magnitude": 0.925, "obscuration": 0.912, "sunAltDeg": 51,
+      "source": "F. Espenak, EclipseWise, Table 5: https://www.eclipsewise.com/oh/oh-tables/ec2017-Tab05.pdf",
+      "crossCheck": "timeanddate.com https://www.timeanddate.com/eclipse/in/usa/salt-lake-city?iso=20170821: maximum 11:33 MDT, magnitude 0.925" }
+  ],
+  "lunar": [
+    { "event": "2025-03-14 total lunar eclipse", "greatestUt1": "2025-03-14T06:58:44.5Z", "u2Ut1": "2025-03-14T06:25:57.5Z", "u3Ut1": "2025-03-14T07:32:01.5Z",
+      "p1Ut1": "2025-03-14T03:57:09.4Z", "u1Ut1": "2025-03-14T05:09:22.6Z", "u4Ut1": "2025-03-14T08:48:18.5Z", "p4Ut1": "2025-03-14T10:00:31.9Z",
+      "umbralMagnitude": 1.18038, "penumbralMagnitude": 2.26146, "gamma": 0.34846, "totalityS": 3963.9,
+      "source": "F. Espenak, EclipseWise: https://www.eclipsewise.com/lunar/LEprime/2001-2100/LE2025Mar14Tprime.html",
+      "crossCheck": "timeanddate.com https://www.timeanddate.com/eclipse/lunar/2025-march-14: greatest 06:58:43 UTC, magnitude 1.178, penumbral 2.260",
+      "danjon": "no published value found (EclipseWise and timeanddate give none)" }
+  ],
+  "unreachable": [
+    "https://eclipse.gsfc.nasa.gov/SEcirc/SEcircNA/SE2017Aug21Tcirc3.html (HTTP 404)",
+    "https://eclipse.gsfc.nasa.gov/LEplot/LEplot2001/LE2025Mar14T.pdf (fetched; its text could not be extracted)",
+    "https://www.eclipsewise.com/solar/SEcirc/2001-2100/SE2023Oct14Acirc.html (an interactive calculator, no city rows in the page)"
+  ]
+}

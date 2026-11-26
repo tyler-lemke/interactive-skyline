@@ -18,6 +18,32 @@ export const SIZE_GROWTH = 1.03;
  * together, the geometric mean of their medians over the baseline's, where that noise averages out.
  */
 export const GATES = { median: 1.15, p95: 1.25, overall: 1.1, software: 2 };
+/**
+ * The new renderer against the classic one (perf.ab.spec.js), per backend and level: the geometric mean of the
+ * scenes' ratios (`overall`) and every scene's own ratio (`scene`). Decision 63 (27 November 2026): WebGPU, the backend
+ * every current major browser gives, may not be slower than classic anywhere; the WebGL2 fallback at High pays for the
+ * physically based light on every lit pixel (1.19 overall and up to 1.34 measured where the frame is mostly lit
+ * ground); what protects a slow machine on the fallback is Low, cheaper than classic, which the detection and the
+ * governor fall to on their own. Each limit sits about 0.05 above the quiet readings: the run-to-run spread.
+ */
+export const AB_GATES = Object.freeze({
+  'webgpu-high': Object.freeze({ overall: 1.0, scene: 1.0 }),
+  'webgl2-high': Object.freeze({ overall: 1.25, scene: 1.4 }),
+  'webgl2-low': Object.freeze({ overall: 1.0, scene: 1.05 }),
+});
+/** The configuration perf:ab measures for each gate: the query string of the new renderer's page. */
+export const AB_CONFIGS = Object.freeze({
+  'webgl2-high': 'backend=webgl&nobench=1&q=high',
+  'webgpu-high': 'backend=webgpu&nobench=1&q=high',
+  'webgl2-low': 'backend=webgl&nobench=1&q=low',
+});
+/** The gate a query string falls under ('webgl2-high' and the like), or null. */
+export function abGateKey(query) {
+  const backend = /backend=webgpu/.test(query) ? 'webgpu' : /backend=webgl/.test(query) ? 'webgl2' : null;
+  const level = (query.match(/(?:^|&)q=(low|high|ultra)/) || [])[1] || null;
+  return backend && level && AB_GATES[`${backend}-${level}`] ? `${backend}-${level}` : null;
+}
+
 /** Single-sample timings (time to ready, an edit's frame) also get this much absolute slack: one 60 Hz frame. */
 export const FRAME_SLACK_MS = 17;
 
