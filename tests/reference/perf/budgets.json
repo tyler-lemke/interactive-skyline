@@ -23,11 +23,11 @@
       "groundMap.worker.js": 1679,
       "headlights.js": 7122,
       "index.css": 7327,
-      "index.js": 109151,
+      "index.js": 109713,
       "lamps.js": 1188,
-      "legacySky.js": 2715,
+      "legacySky.js": 2717,
       "light.js": 860,
-      "lighting.js": 20050,
+      "lighting.js": 20052,
       "lights.js": 7190,
       "material.js": 165,
       "medium.js": 916,
@@ -73,18 +73,18 @@
       "wetMirror.js": 379
     },
     "cssGzip": 7327,
-    "jsGzip": 880664
+    "jsGzip": 881230
   },
   "bytes": {
     "lv": {
-      "beforeReady": 29624665,
-      "requests": 190,
-      "total": 34387940
+      "beforeReady": 29625235,
+      "requests": 177,
+      "total": 31621626
     },
     "slc": {
-      "beforeReady": 22309340,
+      "beforeReady": 22309910,
       "requests": 117,
-      "total": 22362308
+      "total": 22362878
     }
   },
   "scenes": {
@@ -230,7 +230,7 @@
           "lines": 99517,
           "points": 0,
           "programs": 17,
-          "textures": 39,
+          "textures": 35,
           "triangles": 3837507
         }
       },
@@ -239,11 +239,11 @@
         "idleFrozen": 0,
         "info": {
           "calls": 305,
-          "geometries": 343,
+          "geometries": 344,
           "lines": 99517,
           "points": 0,
-          "programs": 24,
-          "textures": 52,
+          "programs": 25,
+          "textures": 51,
           "triangles": 3840114
         }
       },
@@ -256,7 +256,7 @@
           "lines": 139134,
           "points": 0,
           "programs": 17,
-          "textures": 39,
+          "textures": 35,
           "triangles": 3891086
         }
       },
@@ -265,11 +265,11 @@
         "idleFrozen": 0,
         "info": {
           "calls": 349,
-          "geometries": 343,
+          "geometries": 344,
           "lines": 139134,
           "points": 0,
-          "programs": 24,
-          "textures": 52,
+          "programs": 25,
+          "textures": 51,
           "triangles": 3893631
         }
       },
@@ -282,7 +282,7 @@
           "lines": 124656,
           "points": 0,
           "programs": 17,
-          "textures": 39,
+          "textures": 35,
           "triangles": 3869876
         }
       },
@@ -291,11 +291,11 @@
         "idleFrozen": 0,
         "info": {
           "calls": 287,
-          "geometries": 343,
+          "geometries": 344,
           "lines": 124656,
           "points": 0,
-          "programs": 24,
-          "textures": 52,
+          "programs": 25,
+          "textures": 51,
           "triangles": 3870773
         }
       },
@@ -308,7 +308,7 @@
           "lines": 47428,
           "points": 0,
           "programs": 15,
-          "textures": 39,
+          "textures": 35,
           "triangles": 3336287
         }
       },
@@ -321,7 +321,7 @@
           "lines": 47428,
           "points": 0,
           "programs": 21,
-          "textures": 52,
+          "textures": 51,
           "triangles": 3341622
         }
       },
@@ -334,7 +334,7 @@
           "lines": 51227,
           "points": 0,
           "programs": 15,
-          "textures": 39,
+          "textures": 35,
           "triangles": 3341669
         }
       },
@@ -347,7 +347,7 @@
           "lines": 51227,
           "points": 0,
           "programs": 21,
-          "textures": 52,
+          "textures": 51,
           "triangles": 3347518
         }
       }
