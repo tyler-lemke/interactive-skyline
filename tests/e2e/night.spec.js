@@ -321,6 +321,31 @@ test.describe('the faint sky and the beam (T4.3, T4.9)', () => {
   });
 });
 
+test.describe('the sky that glass reflects (the follow-up of phase 4)', () => {
+  test('at night the sky cube holds no Sun: its brightest texel is the city\'s glow, not a disc 37 degrees under the horizon', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
+    await night(page, 'east');
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, rt = s.uniforms.skyCubeTarget;
+      s.atmosphere.refreshSkyCube();
+      s.invalidate();
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      const half = (u) => { const e = (u >> 10) & 31, m = u & 1023; return e === 0 ? (m / 1024) * 2 ** -14 : e === 31 ? 65504 : (1 + m / 1024) * 2 ** (e - 15); };
+      let max = 0;
+      for (let f = 0; f < 6; f++) {
+        const b = await s.renderer.readRenderTargetPixelsAsync(rt, 0, 0, rt.width, rt.height, 0, f);
+        for (let i = 0; i < b.length; i += 4) max = Math.max(max, b instanceof Uint16Array ? half(b[i]) : b[i]);
+      }
+      return { max, exposure: s.uniforms.exposure.value, sunAlt: s.env.state.sun.trueAltDeg };
+    });
+    expect(r.sunAlt).toBeLessThan(-18);
+    // pre-exposed; divided by the exposure, cd/m2. The city's glow at the horizon is under 1 cd/m2 (0.64 measured);
+    // three's CubeCamera draws with fov -90, and a pixel angle from P[1][1] unsigned spread the Sun's disc over the
+    // western cube: 29,890 pre-exposed, which the landmark glass reflected as a red line (26 Nov 2026)
+    expect(r.max / r.exposure, 'the brightest texel of the sky cube, cd/m2').toBeLessThan(5);
+  });
+});
+
 test.describe('the twinkle switch (T4.10, the second pass)', () => {
   test('in #sky, saved with the settings, and off with its switch disabled when the device asks for reduced motion', async ({ page }) => {
     await boot(page, 'lv', 'backend=webgl&nobench=1');

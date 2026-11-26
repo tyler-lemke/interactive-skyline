@@ -105,7 +105,9 @@ function skyBody(atm, S, dir, { moonMap }) {
   const trueDir = hn.mul(trueAlt.cos()).add(S.up.mul(trueAlt.sin()));
 
   // the bodies' discs and the planets only near them (a branch per body, the same pixels): the joined phase 3's speed
-  const pixelR = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+  // phase 4: a pixel's angle from |P[1][1]|: three's CubeCamera draws with fov -90 (P[1][1] = -1), and the sky cube's
+  // pixel came out at 2 rad, which spread the Sun's disc, 37 degrees under the horizon, over the western sky glass reflects
+  const pixelR = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
   const near = (d, radius) => dot(trueDir, d).greaterThan(radius.add(pixelR.mul(4)).min(1.5).cos());
   // the Sun: a limb-darkened disc of mean radiance sunRadiance
   If(near(S.sunTrue, S.sunRadius), () => {
@@ -118,7 +120,7 @@ function skyBody(atm, S, dir, { moonMap }) {
       pow(max(mu, 1e-4), LIMB_ALPHA[1]).mul((LIMB_ALPHA[1] + 2) / 2),
       pow(max(mu, 1e-4), LIMB_ALPHA[2]).mul((LIMB_ALPHA[2] + 2) / 2)));
     // a pixel-wide soft edge so the disc does not alias
-    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(S.sunRadius.sub(pixel.mul(0.5)), S.sunRadius.add(pixel.mul(0.5)), theta));
     L.addAssign(vec3(S.sunRadiance).mul(limb).mul(edge).mul(T));
   });
@@ -144,7 +146,7 @@ function skyBody(atm, S, dir, { moonMap }) {
       albedo = dot(moonMap.sample(uvm).level(0).rgb, vec3(0.2126, 0.7152, 0.0722)).div(S.moonMapMean);
     }
     const lit = vec3(S.moonRadiance).mul(albedo).mul(lommel.add(S.earthshine.mul(muV)));
-    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(float(1).sub(pixel.div(max(S.moonRadius, 1e-6))), float(1), x));
     L.addAssign(select(inside, lit.mul(edge).mul(T), vec3(0)));
   });
@@ -173,7 +175,7 @@ function skyBody(atm, S, dir, { moonMap }) {
 
   // planets: point sources, a Gaussian about a pixel wide that delivers their flux (section 11.5's pointSource)
   {
-    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+    const pixel = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
     const sigma = pixel.mul(0.6);
     const norm = float(1).div(sigma.mul(sigma).mul(2 * Math.PI));
     for (let k = 0; k < PLANETS.length; k++) {

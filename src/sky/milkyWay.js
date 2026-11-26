@@ -12,7 +12,8 @@
 // The texture: equirectangular J2000, u = 0.5 - RA/360 (RA increases to the left), v = (90 - Dec)/180 from the top row;
 // sRGB-free square-root encoding, linear = texel^2. The level of detail is chosen from the pixel's angle, not from
 // screen derivatives, so the seam at RA 0 h draws no line and the texture never shimmers as the view turns.
-import { DataTexture, RGBAFormat, Matrix3, TextureLoader, NoColorSpace, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping } from 'three';
+import { MIP_REPEAT } from './nightPlaceholders.js';
+import { Matrix3, TextureLoader, NoColorSpace, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping } from 'three';
 import { uniform, renderGroup, texture, vec2, vec3, float, atan, asin, clamp, fract, dot, max, log2, cameraProjectionMatrix, screenSize, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { S10_CDM2, STARLIGHT_S10, STARLIGHT_RGB } from './naturalSky.js';
@@ -22,8 +23,7 @@ const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 export const LOAD_BELOW_MAG = 19;
 
 export function createMilkyWay({ sky }) {
-  const black = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat);
-  black.needsUpdate = true;
+  const black = MIP_REPEAT; // the loaded map's sampler (mipmapped, repeating in u); shared (src/sky/nightPlaceholders.js)
   const map = texture(black);
   const U = {
     eqjFromScene: u(new Matrix3(), 'mwEqjFromScene'),
@@ -53,7 +53,8 @@ export function createMilkyWay({ sky }) {
       const dec = asin(clamp(e.z, -1, 1));
       const uvx = fract(float(0.5).sub(ra.div(2 * Math.PI)).add(1));
       const uvy = dec.div(Math.PI).add(0.5); // three flips images: v = 0 is the bottom row (south)
-      const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
+      // phase 4: |P[1][1]|: the sky cube's CubeCamera has fov -90 (src/sky/atmosphere/skyNode.js)
+      const pixel = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
       const lod = max(log2(pixel.mul(U.width).div(2 * Math.PI)), 0);
       const t = map.sample(vec2(uvx, uvy)).level(lod).rgb;
       const lin = t.mul(t).mul(U.scale);
