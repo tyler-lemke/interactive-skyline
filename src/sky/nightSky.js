@@ -18,7 +18,9 @@ import { createMilkyWay, LOAD_BELOW_MAG } from './milkyWay.js';
 import { createBeam } from './beam.js';
 import { createLightRegistry, registerBuildings, restHourCurve } from './lightRegistry.js';
 import { decodeNightLightsGrid, decodeLampCells, createNightLights } from './nightlights.js';
-import { ground, setGroundEmission, patternMeans, setDrawnMask, toUV } from './nightlightsGpu.js';
+import { ground, setGroundEmission, setGroundMap, setDrawnMask, toUV } from './nightlightsGpu.js';
+import { mapBox } from './groundMap.js';
+import { decodeLampPack } from '../drive/lights/pack.js';
 import { limitingMagnitude, bortleClass, milkyWayVisible } from './visibility.js';
 import { zonedParts } from '../core/time.js';
 import { luminanceFromEv100, magArcsec2FromCdM2, cdM2FromMagArcsec2, luxFromMagnitude } from '../core/units.js';
@@ -173,9 +175,6 @@ export function createNightSky(app) {
     registerTall();
     city.loaded = true;
     rebuildEmission();
-    // the per-cell pattern means from the photos, once the browser is idle (the ground's emission keeps each cell's mean)
-    const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 200));
-    idle(() => { city.pattern = measurePattern(); if (city.pattern && city.emission) { setGroundEmission(city.emission, city.pattern); askFrame(); } });
     app.events.on('buildings:changed', (e) => onEdit(e));
     app.events.on('buildings:rebuilt', () => { registerTall(); rebuildEmission(); });
     return true;
@@ -206,7 +205,8 @@ export function createNightSky(app) {
     const em = G.buildEmission({ grid: { x0: g.x0, y0: g.y0, step: g.step, nx: g.nx, ny: g.ny }, radiance: base, ratio: g.ratio, lamps, k: city.k, ledFactor: city.ledFactor });
     city.emission = em;
     city.share = share;
-    setGroundEmission(em, city.pattern || null);
+    setGroundEmission(em);
+    city.bake = bakeGround(); // the fine map, in a worker
     const streetLumens = cells ? sums(cells) : null;
     skyglow.setSources({ emission: em, emitters: glowEmitters(), medium: G.glowMedium(atm.params), gamma: city.gamma, streetLumens });
     city.terms = cityTermsFrom(em);
@@ -230,15 +230,59 @@ export function createNightSky(app) {
     city.terms = city.emission ? cityTermsFrom(city.emission) : null;
   }
 
-  /** The photo's pattern mean per grid cell, from the terrain's two photos (finest first). */
-  function measurePattern() {
-    if (!city.emission || !app.terrain) return null;
-    const td = app.terrainMeta || null;
-    const photos = [];
-    const grids = td ? td.grids : null;
-    const add = (t, g) => { if (t && t.map && t.map.image && g) photos.push({ image: t.map.image, rect: [g.x0, g.y0, (g.nx - 1) * g.step, (g.ny - 1) * g.step] }); };
-    if (grids) { add(app.terrain[1], grids.near); add(app.terrain[0], grids.far); }
-    return photos.length ? patternMeans(city.emission, photos) : null;
+  // ---------------------------------------------------------------- the ground's fine map (groundMap.js)
+  /** The map's side (m) and texels: 40 km about the city's light at 20 m (40 m on Low), whole 500 m cells. */
+  const MAP_SIZE_M = 40000;
+  let groundWorker = null, bakeId = 0, lampsP = null;
+  /** The city's street lamps (Drive's lamp product, where the city has one): positions and lumens, enclosed ones left out. */
+  function lampsOnce() {
+    if (!lampsP) {
+      const base = `/data/${app.cityId}/`;
+      lampsP = fetch(base + 'lamps-drive.json').then((r) => (r.ok ? r.json() : null)).then(async (meta) => {
+        if (!meta) return null;
+        const buf = await fetch(base + (meta.file || 'lamps-drive.bin')).then((r) => r.arrayBuffer());
+        const p = decodeLampPack(meta, buf);
+        let n = 0; for (let i = 0; i < p.count; i++) if (!p.enclosed[i]) n++;
+        const x = new Float32Array(n), y = new Float32Array(n), lumens = new Float32Array(n);
+        for (let i = 0, k = 0; i < p.count; i++) if (!p.enclosed[i]) { x[k] = p.x[i]; y[k] = p.y[i]; lumens[k] = p.lumens[i]; k++; }
+        return { x, y, lumens };
+      }).catch(() => null);
+    }
+    return lampsP;
+  }
+  /** Bake the fine map in a worker and set it; resolves when it is shown (or could not be made). */
+  async function bakeGround() {
+    const em = city.emission;
+    if (!em || typeof Worker === 'undefined') return false;
+    const id = ++bakeId;
+    const n = levelNow() === 'low' ? MAP_SIZE_M / 40 : MAP_SIZE_M / 20;
+    const box = mapBox(em, MAP_SIZE_M);
+    const img = app.terrain && app.terrain[0] && app.terrain[0].map ? app.terrain[0].map.image : null;
+    const g = app.terrainMeta && app.terrainMeta.grids ? app.terrainMeta.grids.far : null;
+    let photo = null;
+    try {
+      if (img && g && typeof createImageBitmap === 'function') {
+        // the box cut out of the photo at the map's size by the browser (its top row is north)
+        const pw = (g.nx - 1) * g.step, ph = (g.ny - 1) * g.step, W = img.width, H = img.height;
+        const sx = ((box[0] - g.x0) / pw) * W, sy = ((g.y0 + ph - (box[1] + box[2])) / ph) * H, sw = (box[2] / pw) * W, sh = (box[2] / ph) * H;
+        photo = { bitmap: await createImageBitmap(img, sx, sy, sw, sh, { resizeWidth: n, resizeHeight: n, resizeQuality: 'high' }), rect: [box[0], box[1], box[2], box[2]] };
+      }
+    } catch { photo = null; }
+    const lamps = await lampsOnce();
+    if (id !== bakeId) { if (photo) photo.bitmap.close(); return false; }
+    try { groundWorker ||= new Worker(new URL('./groundMap.worker.js', import.meta.url), { type: 'module' }); } catch { return false; }
+    const res = await new Promise((resolve) => {
+      groundWorker.onmessage = (ev) => resolve(ev.data);
+      groundWorker.onerror = (e) => { console.warn('ground map bake failed', e.message); resolve(null); };
+      const msg = { id, n, box, photo, em: { x0: em.x0, y0: em.y0, step: em.step, nx: em.nx, ny: em.ny, street: { a: Float32Array.from(em.street.a) }, rest: { a: Float32Array.from(em.rest.a) } },
+        lamps: lamps ? { x: lamps.x.slice(), y: lamps.y.slice(), lumens: lamps.lumens.slice() } : null };
+      groundWorker.postMessage(msg, photo ? [photo.bitmap] : []);
+    });
+    if (!res || res.id !== bakeId) return false;
+    setGroundMap(res);
+    city.mapMs = res.ms;
+    askFrame();
+    return true;
   }
 
   // ---------------------------------------------------------------- the exposure prior's city terms
@@ -422,6 +466,7 @@ export function createNightSky(app) {
           const nightNear = () => { const s = env.state; return !!s && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG; };
           if (nightNear() && city.requested) await attachCityNowOnce();
           if (nightNear()) await benchWait();
+          if (nightNear() && city.bake) await city.bake; // the ground's fine map
           // the atmosphere keeps its sky-view tables while the camera stays within a tolerance and stores them in half
           // floats, so a pose reached two ways could draw the sky a quantum apart, which the night's glow and stars carry
           // across 8-bit steps: a settled pose rebuilds them there (about 3.5 ms, only when Drive settles after a seek)
@@ -450,6 +495,7 @@ export function createNightSky(app) {
      */
     async ready() {
       if (city.requested || cityPromise) await attachCityNowOnce();
+      if (city.bake) await city.bake;
       // a frame first, so the switch-on states of the scene just staged reach the weights
       invalidate();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
