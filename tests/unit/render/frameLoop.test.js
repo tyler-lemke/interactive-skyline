@@ -169,4 +169,23 @@ describe('frame loop tiers', () => {
     t.s.run(0.1);
     expect(t.loop.frames).toBe(f0 + 1);
   });
+
+  it('records who invalidates and why each frame rendered, only while asked', () => {
+    const t = setup();
+    t.loop.invalidate(); // not recorded
+    t.s.run(0.1);
+    t.loop.record(true);
+    function someSubsystem() { t.loop.invalidate(); }
+    someSubsystem();
+    t.s.run(0.1);
+    t.clock.play();
+    t.s.run(0.6);
+    const r = t.loop.record(false);
+    expect(r.invalidations).toHaveLength(1);
+    expect(r.invalidations[0].stack.join('\n')).toMatch(/someSubsystem/);
+    expect(r.frames[0]).toMatchObject({ dirty: true, tier: 'idle', votes: [] });
+    expect(r.frames.some((f) => f.tier === 'ambient' && f.votes.includes('0:ambient'))).toBe(true);
+    t.loop.invalidate();
+    expect(t.loop.record(false)).toBe(null);
+  });
 });

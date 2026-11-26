@@ -207,10 +207,17 @@ export function createCloudSystem(app) {
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
-      Promise.all(insideCompile.promises).then(() => { insideCompile.done = true; if ('insideReady' in shells) shells.insideReady = true; app.invalidate(); });
+      // a frame only if it shows something new: the inside meshes draw only with the camera in a layer. Unconditional,
+      // it drew one frame after the loop had settled whenever the compile finished late (the "still" spec's paused
+      // frame, one run in eight: the default view of Las Vegas is within 3 km of a cumulus base)
+      Promise.all(insideCompile.promises).then(() => {
+        insideCompile.done = true;
+        if ('insideReady' in shells) shells.insideReady = true;
+        if (insideCompile.camInside) app.invalidate();
+      });
     }
   });
-  const insideCompile = { done: false, promises: null, priming: false, restore: null };
+  const insideCompile = { done: false, promises: null, priming: false, restore: null, camInside: false };
 
   /** The weather's clouds as a key (layers, seed). */
   const keyOf = (w) => `${seed}|${(w.clouds || []).map((c) => `${c.genus}:${c.baseM.toFixed(0)}:${c.topM.toFixed(0)}:${c.cover.toFixed(3)}`).join(',')}`;
@@ -334,6 +341,7 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
+      insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
       if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {
         const near = layers.some((Lr) => camAlt > Lr.baseM - 3000 && camAlt < Lr.topM + 3000);
