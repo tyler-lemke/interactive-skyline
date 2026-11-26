@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import cities from '../../../data/cities.json' with { type: 'json' };
 import lvClimatology from '../../../public/data/lv/aerosol.json' with { type: 'json' };
 import slcClimatology from '../../../public/data/slc/aerosol.json' with { type: 'json' };
-import { KOSCHMIEDER, rayleighExtinction, aerosolExtinction, visibilityFromAerosol, atmosphereMedium, setAtmosphereFromWeather,
+import { KOSCHMIEDER, rayleighExtinction, aerosolExtinction, visibilityFromAerosol, atmosphereMedium, setAtmosphereFromWeather, aerosolFadeM, aerosolFade,
   ATMOSPHERE_UNIFORMS, fuse, modelAt, stationPressure, COVER, TS_BASE_AGL } from '../../../src/weather/derive.js';
 import { normalizeOpenMeteo, normalizeAirQuality, mergeModel, parseIemCsv, parseMetar, MILE_M, FT_M } from '../../../src/weather/normalize.js';
 import { validateSample } from '../../../src/weather/schema.js';
@@ -77,8 +77,10 @@ describe('the medium', () => {
     expect(m.visibilityM / 8000).toBeGreaterThan(0.75);
     expect(m.visibilityM / 8000).toBeLessThan(1.25);
     expect(m.visibilityM).toBeCloseTo(5 * MILE_M, 0);
-    // the layer thinned so the optical depth is kept
-    expect(m.aerosolExtinctionPerM * m.aerosolScaleHeightM).toBeCloseTo(s.aerosol.aod550 - 0.02, 6);
+    // the optical depth is kept below the layer's top (decision 34): beta H (1 - exp(-top / H)), its fade included
+    const H = m.aerosolScaleHeightM, top = m.aerosolTopM, w = aerosolFadeM(top);
+    let col = 0; for (let h = 0.5; h < top; h += 1) col += Math.exp(-h / H) * aerosolFade(h, top, w);
+    expect(m.aerosolExtinctionPerM * col).toBeCloseTo(s.aerosol.aod550 - 0.02, 3);
   });
 
   it('section 8.2: derived visibility against every report below 10 miles in the fixtures, within 25 %', () => {
