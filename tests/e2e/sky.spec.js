@@ -108,7 +108,10 @@ test.describe('T3.3: the sky', () => {
     });
     expect(Math.abs(m.lon - m.lib.lonDeg)).toBeLessThan(1.2);
     expect(Math.abs(m.lat - m.lib.latDeg)).toBeLessThan(1.2);
-    // look at it closely and find its bright side
+    // look at it closely and find its bright side, without the bloom's glare round it (plan 01, section 7.3: the halo of
+    // an over-exposed Moon, drawn since the bloom's level changes were fixed in Fly's merge, moved the lit centroid 6
+    // degrees)
+    await page.evaluate(() => window.__skyline.pipeline.configure({ bloom: 0 }));
     await aim(page, { pos: [0, 400, 0], dir: m.dir, fov: 1.6 });
     await frames(page, 3);
     const limb = await page.evaluate(async () => {

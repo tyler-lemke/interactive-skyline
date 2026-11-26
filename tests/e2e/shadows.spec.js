@@ -104,6 +104,41 @@ test.describe('shadows', () => {
     }
   });
 
+  test('the view tiles are pictures of their own views wherever the main camera stands, and the main view keeps its shadows', async ({ page }) => {
+    await boot(page, 'lv');
+    await page.evaluate((show) => window.__skyline.attractions.freeze(show), SHOW_TIME);
+    const pixels = () => page.evaluate(async () => {
+      const s = window.__skyline;
+      const bmp = await createImageBitmap(await s.capture());
+      const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+      const g = c.getContext('2d');
+      g.drawImage(bmp, 0, 0);
+      return { main: Array.from(g.getImageData(0, 0, c.width, c.height).data),
+        tiles: [...document.querySelectorAll('.views canvas')].map((t) => Array.from(t.getContext('2d').getImageData(0, 0, t.width, t.height).data)) };
+    });
+    /** The main view and the tiles with the main camera at `view`, before and after the tiles are drawn again. */
+    const at = async (view) => {
+      await page.evaluate((v) => window.__skyline.setView(v), view);
+      await settle(page);
+      const before = await pixels();
+      // a seek to the same time: the tiles are drawn again 400 ms later (src/app/sim.js) and nothing else changes
+      await page.evaluate(() => { const s = window.__skyline; s.clock.set(s.clock.timeMs); });
+      await settle(page);
+      return { before, after: await pixels() };
+    };
+    /** Share of pixels whose largest channel difference is over 8 of 255. */
+    const share = (x, y) => { let off = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])) > 8) off++; return off / (x.length / 4); };
+    const aerial = await at('aerial'), east = await at('east'), strat = await at('strat');
+    const tiles = aerial.after.tiles.map((t, i) => [share(t, east.after.tiles[i]), share(t, strat.after.tiles[i])]);
+    const main = [aerial, east, strat].map((v) => share(v.before.main, v.after.main));
+    console.log('tiles, drawn with the main camera elsewhere:', JSON.stringify(tiles.map((p) => p.map((v) => +v.toFixed(4)))), 'main view across a redraw of the tiles:', JSON.stringify(main.map((v) => +v.toFixed(5))));
+    // the cascades follow the camera: drawn with the main view's maps, each tile differed by 5.5 to 7.4 % with the
+    // main camera elsewhere (25 Nov 2026, both backends); fitted to its own viewpoint, by under 0.5 %
+    for (const pair of tiles) for (const v of pair) expect(v).toBeLessThan(0.02);
+    // and the main view has its own cascades back in the same frame: left with a tile's, 4.7 % of it lost its shadows
+    for (const v of main) expect(v).toBeLessThan(0.001);
+  });
+
   test('an edit redraws only the cascades that hold the building', async ({ page }) => {
     await boot(page, 'lv');
     await page.evaluate((show) => { const s = window.__skyline; s.attractions.freeze(show); s.setView('strat'); }, SHOW_TIME);
@@ -121,19 +156,29 @@ test.describe('shadows', () => {
     const all = (await renders(page)).map((_, i) => i).join(',');
     const cases = Object.entries(pick).filter(([held]) => held !== all).slice(0, 3);
     expect(cases.length).toBeGreaterThan(0);
+    // the counts three frames after an edit, read in the page: the edit's own redraw. The view tiles are drawn again
+    // 400 ms after it (src/city/views.js refreshSoon), and that redraw fits every cascade to each tile's viewpoint
+    const afterEdit = (edit, arg) => page.evaluate(async ({ edit, arg }) => {
+      const s = window.__skyline;
+      if (edit === 'hide') { s.select(arg); document.querySelector('#card [data-act="hide"]').click(); }
+      else dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true }));
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(d))));
+      return s.shadows.debug.cascades().map((c) => c.renders);
+    }, { edit, arg });
     for (const [held, id] of cases) {
       const r0 = await renders(page);
       // hide by the card, as a click does (an edit: buildings:changed, then renderer.shadowMap.needsUpdate)
-      await page.evaluate((id) => { const s = window.__skyline; s.select(id); document.querySelector('#card [data-act="hide"]').click(); }, id);
-      await settle(page);
-      const r1 = await renders(page);
+      const r1 = await afterEdit('hide', id);
       const want = held ? held.split(',').map(Number) : [];
       expect(r1.map((v, i) => v - r0[i]), `${id} held by [${held}]`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
-      // undo: the same cascades again
-      await page.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true })));
       await settle(page);
-      const r2 = await renders(page);
-      expect(r2.map((v, i) => v - r1[i]), `undo ${id}`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
+      // the tiles' redraw that followed drew the cascades for the viewpoints, the main view's last
+      const t1 = await renders(page);
+      expect(t1.reduce((a, v, i) => a + v - r1[i], 0), `the tiles after hiding ${id}`).toBeGreaterThan(0);
+      // undo: the same cascades again
+      const r2 = await afterEdit('undo');
+      expect(r2.map((v, i) => v - t1[i]), `undo ${id}`).toEqual(r0.map((_, i) => (want.includes(i) ? 1 : 0)));
+      await settle(page);
     }
     // and renderer.shadowMap.needsUpdate alone still means every cascade
     const r3 = await renders(page);
@@ -238,6 +283,98 @@ test.describe('shadows', () => {
       expect(Math.abs(m.dAzDeg)).toBeLessThan(0.5);
     });
   }
+
+  for (const backend of ['webgpu', 'webgl2']) test(`${backend}: a material built before a height field is registered receives that field's shadow (the drive corridor's case)`, async ({ page }) => {
+    // The ground's and the city's materials are built at the first frames; Drive registers its corridor's heights later.
+    // A late field once swapped its slot's texture, which those materials never rebound (the Fly merge, part 2): its
+    // shadow reached only materials built after it. Here a synthetic field (a flat floor 40 m under the ground with a
+    // pillar 900 m over it) is registered after everything is drawn, under a Sun 20 degrees up in the west, and the
+    // ground east of the pillar, drawn by its own materials from the first frame, must darken while beside it nothing
+    // changes.
+    await boot(page, 'lv', `backend=${backend === 'webgl2' ? 'webgl' : 'webgpu'}`);
+    test.skip(await page.evaluate(() => window.__skyline.shadows.debug.software), 'a software rasterizer marches the coarse field alone (TERRAIN.softwareMinStepM)');
+    await page.evaluate(() => { const s = window.__skyline; s.setView('aerial'); s.env.freeze({ sunAzAlt: [270, 20] }); });
+    await settle(page);
+    const where = await page.evaluate(() => {
+      const s = window.__skyline, { Raycaster, Vector3 } = s.three, ray = new Raycaster();
+      // the ground a little below the middle of the view
+      ray.setFromCamera({ x: 0, y: -0.35 }, s.camera);
+      const hit = ray.intersectObjects(s.scene.children, true).find((h) => h.object.isMesh && h.object.visible);
+      return hit ? [hit.point.x, hit.point.y, hit.point.z] : null;
+    });
+    expect(where).not.toBeNull();
+    const [px, py, pz] = where;
+    const shot = async () => page.screenshot();
+    const boxes = (o) => page.evaluate(({ px, py, pz }) => {
+      const s = window.__skyline, { Vector3 } = s.three;
+      const at = (dx, dz) => { const v = new Vector3(px + dx, py, pz + dz).project(s.camera); return [v.x, v.y]; };
+      return { strip: at(300, 0), north: at(300, -300), south: at(300, 300) };
+    }, o);
+    const b = await boxes({ px, py, pz });
+    const lumaOf = (png) => page.evaluate(async ({ b64, b }) => {
+      const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+      const out = {};
+      for (const [k, [u, v]] of Object.entries(b)) {
+        const cx = Math.round(((u + 1) / 2) * img.width), cy = Math.round(((1 - v) / 2) * img.height), h = 4;
+        const d = x.getImageData(cx - h, cy - h, 2 * h + 1, 2 * h + 1).data;
+        let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        out[k] = sum / (d.length / 4);
+      }
+      return out;
+    }, { b64: png.toString('base64'), b });
+    const before = await lumaOf(await shot());
+    const fields = await page.evaluate(({ px, py, pz }) => {
+      const s = window.__skyline, sh = s.shadows;
+      const step = 4, n = 201, x0 = px - 400, y0 = -pz - 400, floor = py - 40, top = py + 900;
+      const h = new Float32Array(n * n).fill(floor);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.abs(i * step - 400) <= 60 && Math.abs(j * step - 400) <= 60) h[j * n + i] = top;
+      window.__lateField = sh.registerHeightField({ nx: n, ny: n, x0, y0, step, scale: 1, worldHeights: h, at: (i, j) => h[j * n + i] });
+      s.invalidate();
+      return sh.debug.fields().length;
+    }, { px, py, pz });
+    await settle(page);
+    const after = await lumaOf(await shot());
+    const probe = await page.evaluate(async ({ px, pz }) => {
+      const sh = window.__skyline.shadows;
+      const r = { strip: await sh.debug.terrainAt(px + 300, pz), north: await sh.debug.terrainAt(px + 300, pz - 300), fields: sh.debug.fields() };
+      window.__lateField();
+      return r;
+    }, { px, pz });
+    test.info().annotations.push({ type: 'late field', description: JSON.stringify({ where, b, before, after, probe, fields }) });
+    // the march put the strip in shadow (read through a probe built now) ...
+    expect(probe.strip).toBeLessThan(0.2);
+    expect(probe.north).toBeGreaterThan(0.8);
+    // ... and the ground's own materials, built before the field, show it: darker by 15 % at least (the sky still lights it), beside it the same
+    expect(after.strip).toBeLessThan(0.85 * before.strip);
+    expect(Math.abs(after.north - before.north)).toBeLessThan(0.05 * before.north + 2);
+    expect(Math.abs(after.south - before.south)).toBeLessThan(0.05 * before.south + 2);
+
+    // registered while a march is under way (the Sun just moved, its bands still running between frames): the field is
+    // marched too, not marked done with buffers never drawn (which read as full shadow over the whole field)
+    await page.evaluate(async ({ px, py, pz }) => {
+      const s = window.__skyline, sh = s.shadows;
+      s.env.freeze({ sunAzAlt: [280, 20] });
+      s.invalidate();
+      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+      const step = 4, n = 201, x0 = px - 400, y0 = -pz - 400, floor = py - 40, top = py + 900;
+      const h = new Float32Array(n * n).fill(floor);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.abs(i * step - 400) <= 60 && Math.abs(j * step - 400) <= 60) h[j * n + i] = top;
+      window.__lateField = sh.registerHeightField({ nx: n, ny: n, x0, y0, step, scale: 1, worldHeights: h, at: (i, j) => h[j * n + i] });
+      s.invalidate();
+    }, { px, py, pz });
+    await settle(page);
+    const probe2 = await page.evaluate(async ({ px, pz }) => {
+      const sh = window.__skyline.shadows;
+      const r = { strip: await sh.debug.terrainAt(px + 300, pz), north: await sh.debug.terrainAt(px + 300, pz - 300), south: await sh.debug.terrainAt(px + 300, pz + 300) };
+      window.__lateField();
+      return r;
+    }, { px, pz });
+    test.info().annotations.push({ type: 'registered during a march', description: JSON.stringify(probe2) });
+    expect(probe2.strip).toBeLessThan(0.2);
+    expect(probe2.north).toBeGreaterThan(0.8);
+    expect(probe2.south).toBeGreaterThan(0.8);
+  });
 
   test('the far terrain shadow: at sunset on 21 June the valley west of the Strip is in shadow before the Strip', async ({ page }) => {
     await boot(page, 'lv');
