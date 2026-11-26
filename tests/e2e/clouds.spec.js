@@ -159,6 +159,42 @@ test('broken cumulus: the cloud shadow covers the cover within 0.1, the GPU map 
   expect(r.moved).toBeGreaterThan(5000);
 });
 
+test('the key light carries the cloud shadow per pixel: ground in a cumulus shadow is darker than ground in sun (C20)', async ({ page }) => {
+  await boot(page, 'lv', 'backend=webgl');
+  await helpers(page);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, cl = window.__cl;
+    s.env.freeze({ time: '2026-06-21T12:45:00-07:00', weather: 'cumulus' });
+    await cl.settle();
+    const f = s.clouds.field, L = s.atmosphere.keyLight.dir.value, light = { x: L.x, y: L.y, z: L.z };
+    // a 3 km square of ground under a camera 1.5 km up looking straight down: points in deep cloud shadow and in sun
+    let cx = 0, cz = 0;
+    // centred on the edge of a cloud's shadow: the first deeply shaded point of a scan that has sun 600 m east of it
+    scan: for (let z = -6000; z <= 6000; z += 150) for (let x = -6000; x <= 6000; x += 150) {
+      if (f.sunTransmittance({ x, y: 0, z }, light, { steps: 24 }) < 0.05 && f.sunTransmittance({ x: x + 600, y: 0, z }, light, { steps: 24 }) > 0.97) { cx = x + 300; cz = z; break scan; }
+    }
+    const shaded = [], sunlit = [];
+    for (let j = 0; j < 40; j++) for (let i = 0; i < 40; i++) {
+      const p = { x: cx + (i / 39 - 0.5) * 2400, y: 0, z: cz + (j / 39 - 0.5) * 1500 };
+      const t = f.sunTransmittance(p, light, { steps: 24 });
+      if (t < 0.1) shaded.push(p); else if (t > 0.97) sunlit.push(p);
+    }
+    cl.look([cx, 1500, cz], [cx, 0, cz], [0, 0, -1]);
+    await cl.settle();
+    const ndc = (p) => { const v = new s.camera.position.constructor(p.x, p.y, p.z).project(s.camera); return [v.x, v.y]; };
+    const inView = (q) => Math.abs(q[0]) < 0.95 && Math.abs(q[1]) < 0.95;
+    const A = shaded.map(ndc).filter(inView), B = sunlit.map(ndc).filter(inView);
+    const mean = async (pts) => { const v = await s.pipeline.probeMany(pts); const l = v.map((x) => x.luminanceCdM2).sort((a, b) => a - b); return l[Math.floor(l.length / 2)]; };
+    return { nShaded: A.length, nSunlit: B.length, shaded: A.length ? await mean(A) : 0, sunlit: B.length ? await mean(B) : 0 };
+  });
+  console.log('cloud shadow per pixel', JSON.stringify(r));
+  expect(r.nShaded, 'ground in deep cloud shadow in view').toBeGreaterThan(20);
+  expect(r.nSunlit, 'ground in sun in view').toBeGreaterThan(20);
+  // the shaded ground keeps the sky's light (about a fifth of the total at noon): a median well under the sunlit one;
+  // with the key light scaled evenly by the clouds' mean (C13) the two were alike
+  expect(r.shaded / r.sunlit).toBeLessThan(0.6);
+});
+
 test('night: overcast over the Strip is 5 to 20 times the clear zenith, falls off outward, and is dark at lights-out (T6.5)', async ({ page }) => {
   await boot(page, 'lv', 'backend=webgl');
   await helpers(page);
