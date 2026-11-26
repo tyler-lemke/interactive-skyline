@@ -98,7 +98,7 @@ export function createSkyLight(atm) {
           }
         }
         cached = {
-          sh, skyLux: luminanceOf(sky), zenithCdM2: zenith, skyHorizonCdM2: horizon,
+          sh, skyLux: luminanceOf(sky), skyRgb: sky, zenithCdM2: zenith, skyHorizonCdM2: horizon,
           directLux: sunDirect.lux * Math.max(Math.sin(sun.altDeg * DEG), 0) + moonDirect.lux * Math.max(Math.sin(moon.altDeg * DEG), 0),
           sunDirect, moonDirect,
           // above the atmosphere, for the key light's node (src/sky/atmosphere/lightNode.js multiplies by the

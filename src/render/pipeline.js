@@ -12,7 +12,7 @@
 // Stage `beforeScene` render callbacks run before the scene pass. The classic renderer (?renderer=legacy) has no
 // pipeline: createPipeline() returns a stand-in whose render() is renderer.render(scene, camera).
 import { RenderPipeline, RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatType, RGBAFormat, NearestFilter, NodeUpdateType,
-  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace } from 'three/webgpu';
+  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, Vector3 } from 'three/webgpu';
 import { pass, uniform, vec2, vec4, float, texture, mix, renderOutput, saturation, luminance } from 'three/tsl';
 import { createBloom } from './bloom.js';
 
@@ -77,6 +77,8 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
   const stages = [];
   const settings = { toneMapping: 'aces', bloom: 0, contrast: 0, saturation: 0, bloomScale: 0.5 };
   const bloomStrength = uniform(0), contrast = uniform(0), sat = uniform(0);
+  // [atmosphere-2, shared edit] the eye's adaptation to the colour of the light (setWhiteBalance; 1 leaves it)
+  const whiteBalance = uniform(new Vector3(1, 1, 1));
   const output = new RenderPipeline(renderer);
   output.outputColorTransform = false; // tone mapping and sRGB happen in the graph, so `overlay` can follow them
   let bloom = null;
@@ -135,6 +137,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       color = vec4(mix(color.rgb, bloom.node.rgb, bloomStrength), color.a);
     } else if (bloom) { bloom.dispose(); bloom = null; }
     nodeStages('afterBloom');
+    color = vec4(color.rgb.mul(whiteBalance), color.a);
     // a mild contrast and saturation lift after tone mapping keeps daylight from looking flat under AgX (7.3)
     let display = renderOutput(color, TONE_MAPPINGS[settings.toneMapping], SRGBColorSpace);
     if (settings.contrast || settings.saturation) {
@@ -213,6 +216,12 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       bloomStrength.value = on ? settings.bloom : 0;
     },
     get bloomActive() { return bloomOn; },
+    /**
+     * [atmosphere-2] Per-channel gains before tone mapping: the eye's (and a camera's) adaptation to the colour of the
+     * light, as Eye mode's exposure is to its level (src/render/look.js adaptation, decision 36). [1, 1, 1] leaves it.
+     */
+    setWhiteBalance(rgb) { whiteBalance.value.set(rgb[0], rgb[1], rgb[2]); },
+    get whiteBalance() { return whiteBalance.value.toArray(); },
     sceneColor, sceneDepth,
     get bloom() { return bloom ? bloom.node : null; },
     /** The scene pass node, for stages that need its targets. */
