@@ -350,7 +350,17 @@ def build_standin(city, write=True, cities_path=None):
                                     {"name": "offNadirRatio", "type": "uint8", "offset": 2 * g["nx"] * g["ny"], "decode": f"ratio = v / {RATIO_SCALE}"}],
                          "maxRadiance": float(rad.max()), "sumRadiance": float(rad.sum())}
         if write:
-            with open(pub / f"nightlights-{k}.bin", "wb") as f:
+            # the stand-in's region grid is only the metro's light on the 1 km grid (zeros past it) and nothing reads it
+            # yet: it is kept under data/derived/, out of public/ (2.1 MB a city against the flight's size guard,
+            # tests/unit/flight/sizes.test.js); the real product's run writes it to public/ (plan 01, 11.7)
+            dest = (ROOT / "data" / "derived" / city) if k == "region" else pub
+            dest.mkdir(parents=True, exist_ok=True)
+            if k == "region":
+                meta_grids[k]["file"] = f"../../../data/derived/{city}/nightlights-region.bin"
+                meta_grids[k]["served"] = False
+                meta_grids[k]["servedNote"] = ("the stand-in's region grid holds only the metro's light; kept in data/derived/, not served, "
+                                               "until a reader needs it (the real product's run serves it from public/)")
+            with open(dest / f"nightlights-{k}.bin", "wb") as f:
                 f.write(v.tobytes())
                 f.write(q.tobytes())
     meta = S.standin_meta(city, proj, meta_grids, details)
