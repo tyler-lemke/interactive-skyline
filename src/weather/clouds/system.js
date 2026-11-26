@@ -69,7 +69,9 @@ export function createCloudSystem(app) {
   const stats = { shadowDraws: 0, frames: 0, compiled: false, mapsMs: 0, compileMs: 0, firstShownAt: null, renderer: null };
   let field = null, seed = null, mapsPromise = null, ready = null, fade = 0, want = false, summaryKey = '', weatherKey = '', summary = [];
   let lastWall = null, shadow = null, shells = null, cirrus = null, attached = false;
-  const advection = createAdvection({ sampleAt: (t) => env.weatherAt(t), groundM, zone: city.tz });
+  // (what is loaded only: the integration from local midnight asks for hours in another month at a month's start, and a
+  // fetch for them is a request the page did not make before, a 404 where no archive is served)
+  const advection = createAdvection({ sampleAt: (t) => env.weatherAt(t, { load: false }), groundM, zone: city.tz });
   env.on('weather', () => { advection.reset(); weatherKey = ''; });
 
   const seedNow = () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED;
