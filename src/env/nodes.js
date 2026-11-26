@@ -9,6 +9,7 @@ import {
   float, vec2, vec3, vec4, length, max, cameraPosition, positionWorld, cameraProjectionMatrix, screenSize, cubeTexture,
 } from 'three/tsl';
 import { exposure, cityFactor, switchOn, skyCubeTarget } from '../render/materials/shared.js';
+import { terrainShadowNode } from '../render/terrainShadowNode.js';
 
 /**
  * Point source: a lamp of `candela` at `distanceM` lights the eye with E = I / d^2 lux. Drawn as a square sprite of
@@ -59,7 +60,7 @@ export function createEnvNodes(env) {
     transmittance: () => vec3(1),
     cloudShadow: () => float(1),
     /** float 0..1: 1 where the key light reaches that point over the terrain (the far terrain shadow, T3.6) */
-    terrainShadow: () => float(1),
+    terrainShadow: (posWorld) => terrainShadowNode(posWorld),
     wetness: () => vec2(0),
     wetLayer: (surface) => surface,
     applyWetSurface: () => {},
