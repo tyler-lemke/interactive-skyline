@@ -82,10 +82,6 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     const tOut = inside ? select(meetsBase, base.near, top.far) : select(below, top.far, select(meetsBase, base.near, top.far));
     const valid = tIn.greaterThan(0).and(tOut.greaterThan(tIn));
     const len = min(tOut.sub(tIn), SLAB_MAX_PATH_M);
-    // a fixed number of steps for every pixel: a count that changed with the view angle re-laid the steps' boundaries
-    // along lines of the screen, and those lines showed as stripes across every cloud
-    const n = float(maxS);
-    const dt = len.div(n);
     const H = L.top.sub(L.base);
     // the map's level of detail for this distance: a pixel's footprint over a texel
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
@@ -124,58 +120,18 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       return mix(detail.sample(w).level(0).r, float(0.6), smoothstep(20000, 60000, tt));
     };
     const erode = (h, c, nz) => (ultra ? max(h.sub(float(1).sub(nz).mul(0.35).mul(float(1).sub(smoothstep(0.2, 1, c)))), 0) : h);
-    const c0v = cn.coverage(L, xzAt(tIn), lod).toVar();
-    const f0v = fAt(tIn).toVar();
-    const n0v = nAt(tIn).toVar();
-    // the interval of s in [0, 1] where a + (b - a) s <= 0
-    const below0 = (a, b) => {
-      const r = a.div(a.sub(b).add(select(abs(a.sub(b)).lessThan(1e-6), float(1e-6), float(0))));
-      const lo = select(a.lessThanEqual(0), float(0), select(b.lessThanEqual(0), clamp(r, 0, 1), float(1)));
-      const hi = select(a.lessThanEqual(0), select(b.lessThanEqual(0), float(1), clamp(r, 0, 1)), float(1));
-      return { lo, hi };
-    };
     // the far shell (section 7.9): along a long path through the slab the march's steps are farther apart than a
     // cumulus is wide and alias into stripes, so beyond 2.5 km of path the column model at the middle surface (Low's
     // shells) takes over, fully past 6 km; the march is skipped where it alone is used
     const wShell = inside ? float(0) : smoothstep(2500, 6000, len);
     If(wShell.lessThan(0.999), () => {
-      if (inside) {
-        Loop({ start: int(0), end: int(n) }, ({ i }) => {
-          const t1 = tIn.add(float(i).add(1).mul(dt));
-          const c1 = cn.coverage(L, xzAt(t1), lod);
-          const f1 = fAt(t1);
-          const n1 = nAt(t1);
-          const c0 = c0v, f0 = f0v, n0 = n0v;
-          const hi0 = select(c0.greaterThan(0), erode(topOf(c0), c0, n0), float(0)), hi1 = select(c1.greaterThan(0), erode(topOf(c1), c1, n1), float(0));
-          const lo0 = select(c0.greaterThan(0), bottomOf(c0), float(1)), lo1 = select(c1.greaterThan(0), bottomOf(c1), float(1));
-          // inside: f - hi <= 0 and lo - f <= 0
-          const A = below0(f0.sub(hi0), f1.sub(hi1)), B = below0(lo0.sub(f0), lo1.sub(f1));
-          const sIn = max(A.lo, B.lo), sOut = min(A.hi, B.hi);
-          const share = max(sOut.sub(sIn), 0);
-          const sMid = sIn.add(sOut).mul(0.5);
-          const c = mix(c0, c1, sMid);
-          const core = select(L.kind.lessThan(0.5), smoothstepC(c, 0, 0.35).mul(1 - CU_EDGE).add(CU_EDGE), select(L.kind.lessThan(1.5), c.mul(0.5).add(0.5), c));
-          const sigma = core.mul(share).mul(L.sigma).mul(0.85).mul(ultra ? mix(n0, n1, sMid).mul(0.5).add(0.6) : float(1));
-          // where the ray enters cloud within the step, weighted by what the camera sees of it (lit once after the march)
-          If(share.greaterThan(1e-4), () => {
-            const a = float(1).sub(exp(sigma.mul(dt).negate()));
-            const w = T.mul(a);
-            wSum.addAssign(w);
-            fAcc.addAssign(w.mul(clamp(mix(f0, f1, sIn), 0, 1)));
-            cAcc.addAssign(w.mul(mix(c0, c1, sIn)));
-            tAcc.addAssign(w.mul(tIn.add(float(i).add(sIn).mul(dt))));
-            T.mulAssign(float(1).sub(a));
-          });
-          // opaque: nothing behind counts
-          If(T.lessThan(0.01), () => { Break(); });
-          c0v.assign(c1); f0v.assign(f1); n0v.assign(n1);
-        });
-      } else {
-        // seen from outside, the first crossing of the ray with the layer's height field (relief mapping; the review of
-        // phase 6): the column at (x, z) is cloud between its bottom and its top for the coverage there. Sixteen equal
-        // steps find the first sample inside, four bisections the crossing between it and the step before, so the
-        // silhouette and the point that is lit move continuously with the view (no step edges); opacity and light come
-        // from the column at that point
+      {
+        // the first crossing of the ray with the layer's height field (relief mapping; the review of phase 6): the column
+        // at (x, z) is cloud between its bottom and its top for the coverage there. Twenty steps find the first sample
+        // inside, four bisections the crossing between it and the step before, so the silhouette and the point that is
+        // lit move continuously with the view (no step edges); opacity and light come from the density along the ray
+        // from there. From inside a layer too, from the camera (the stepped march there banded across kilometres of
+        // grazing path, the second review)
         // the fine lumps move with height (cumulus only: a stratiform sheet has no sides to show), so a side is not the
         // outline drawn straight up
         const shiftAt = (f) => select(L.kind.lessThan(0.5), clamp(f, 0, 1), float(0));
@@ -195,7 +151,8 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         // the steps are dense near the base, where a cumulus' thin margins are (its columns' tops rise from the base),
         // and long where only thick columns reach: from below the first steps are short, from above the last ones; equal
         // steps skipped margins narrower than a step and left them stippled (the review of phase 6)
-        const sAt = (k) => { const x = float(k).div(nHit); return select(below, x.mul(x), float(1).sub(float(1).sub(x).mul(float(1).sub(x)))); };
+        // (from inside, dense near the camera, where the near cloud is resolved)
+        const sAt = (k) => { const x = float(k).div(nHit); return inside ? x.mul(x) : select(below, x.mul(x), float(1).sub(float(1).sub(x).mul(float(1).sub(x)))); };
         const prevT = float(0).toVar();
         prevT.assign(tIn);
         Loop({ start: int(0), end: int(nHit + 1) }, ({ i }) => {
