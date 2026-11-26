@@ -107,7 +107,8 @@ export function createSkyLight(atm) {
         }
         cached = {
           sh, skyLux: luminanceOf(sky), zenithCdM2: zenith, skyHorizonCdM2: horizon,
-          // phase 6: what the cloud terms need (the clear sky's horizontal light, rgb; the ground's albedo)
+          // phase 6: what the cloud terms need (the clear sky's horizontal light, rgb; the ground's albedo); skyRgb also the
+          // sky branch's own (a copy: the cloud terms must not change the cached sky)
           skyRgb: sky.slice(), albedo: A.params.groundAlbedo.slice(),
           directLux: sunDirect.lux * Math.max(Math.sin(sun.altDeg * DEG), 0) + moonDirect.lux * Math.max(Math.sin(moon.altDeg * DEG), 0),
           sunDirect, moonDirect,
