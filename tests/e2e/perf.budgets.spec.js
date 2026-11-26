@@ -75,13 +75,21 @@ for (const scene of SCENES) {
     // the counts of one plain frame of the settled scene. Read straight after staging they were those of whichever
     // frame came last: one that redrew a cascade, or the view tiles' (1,542 calls for 286), or one from the middle of
     // the terrain shadow's march (26 programs and 35 textures for 20 and 39): 8 of 30 runs differed (26 Nov 2026)
+    // The commonest of five such frames: about one plain frame in thirty carries one more one-triangle pass (143
+    // calls for 142 on slc-aerial-day, in 3 pages of 4; not a cascade, not the terrain shadow, no new texture), which
+    // made one read in thirty differ. Which pass that is, is with the atmosphere's open items.
     const info = await page.evaluate(async () => {
       const s = window.__skyline;
       const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      s.invalidate();
-      await frame();
-      await s.loop.settle();
-      return s.perf.info();
+      const seen = new Map();
+      for (let i = 0; i < 5; i++) {
+        s.invalidate();
+        await frame();
+        await s.loop.settle();
+        const key = JSON.stringify(s.perf.info());
+        seen.set(key, (seen.get(key) || 0) + 1);
+      }
+      return JSON.parse([...seen].sort((a, b) => b[1] - a[1])[0][0]);
     });
     // held still, nothing may render
     const f0 = await page.evaluate(() => window.__skyline.perf.frames());

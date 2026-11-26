@@ -221,6 +221,7 @@ one (`--backend webgl`).
 
 | Spec | What |
 |---|---|
+| `tests/unit/sky/groundMap.test.js` | the ground's fine night-emission map (`src/sky/groundMap.js`): each 500 m cell keeps the grid's total with and without lamps and a photo, the street lamps' light on the lamps, paving lit over roofs, the map's box on the city's light |
 | `tests/unit/sky/atmosphere.test.js` | the medium and the CPU reference (`src/sky/atmosphere/cpu.js`): Rayleigh optical depth, the analytic integral, air mass at the horizon, the Sun above the atmosphere, Green's zenith extinction, transmittance's symmetry, each city's clear air, the CPU sky against Bruneton's tables, light at the ground (T3.1, T3.5) |
 | `tests/unit/sky/twilight.test.js` | horizontal illuminance from +5 to -18 degrees against `tests/reference/twilight.json`; section 7.4.1's twilight correction fails it and was deleted (T3.8) |
 | `tests/unit/sky/naturalSky.test.js` | the moonless zenith (21.6 to 22.0 mag/arcsec2) and the full Moon's against Krisciunas and Schaefer (T3.7) |
@@ -255,3 +256,27 @@ WebGPU backend in this harness). Tools in `tools/clouds/`: `cost.mjs` (GPU time 
 the lower envelope of 200 frames a weather, for each backend and level), `firstframe.mjs` (every frame's interval while
 the first cloud loads, compiles and fades in), `ab-base.mjs` (two builds, interleaved, on the ten clear scenes: frame
 time, or with `--boot` the first frame).
+
+## Phase 4 (plan 01): the honest night
+
+| Spec / tool | What |
+|---|---|
+| `tests/unit/sky/visibility.test.js` | the limiting magnitude at 16.7, 18, 20 and 22 mag/arcsec² (Schaefer's fit within 0.02, Crumey within 0.3), the glare term, the 0.8-magnitude fade, Bortle's table, the Milky Way criterion (T4.2) |
+| `tests/unit/sky/stars.test.js` | `stars.bin` (10-byte octahedral records) against SIMBAD; Sirius, Vega and Betelgeuse within 0.02° of astronomy-engine's `DefineStar` at three dates; a sprite's pixels deliver its flux within 2 %; twinkle's variance near the horizon over five times the zenith's (T4.1, T4.10) |
+| `tests/unit/sky/skyglow.test.js` | the sky-glow model (`src/sky/skyglow.cpu.js`): emission conserved, linearity (0.1 %), the Barnes-Hut gather against a brute-force sum (3 %), curvature, emitters added and removed without residue, the tables against the march, the volume against the direct sums at five places (T4.6) |
+| `tests/unit/sky/glowToast.test.js` | the toast's wording at 2.4 %, 0.6 % and 0.04 % (decision 8, T4.8) |
+| `tests/python/test_calibrate_skyglow.py` | `scripts/calibrate_skyglow.py`'s medium, emission, direct sums and tower sums against the app's (`tests/fixtures/skyglow-twin.json`, written by `node tools/skyglow-twin.mjs`); the committed report's residuals (T4.7) |
+| `tests/python/test_nightlights.py` | also the labelled stand-in grid: its layout, its street-lamp share, the region grid keeping the metro grid's light |
+| `tests/e2e/night.spec.js` | in the app (GPU project): stars and the limit on the Strip (under its measured sky: the stand-in's 0.33 mag excess there taken out, the raw count annotated) and with the lights out, the slider by real input (no volume rebuilt, no shader compiled), reload back to Real; Salt Lake City's own night; the dome's GPU luminance against the CPU twin at five places; hiding every tower against the CPU's prediction; the dome from 30 km and from 10,668 m; the ground's emission per cell from the aerial view; the registry's conservation, hide and move; the Milky Way's contrast on the Strip and in the dark and the galactic centre's place in July; the Luxor beam seen, hidden and moved; the toast's wording; the twinkle switch in `#sky` and its reduced-motion rule |
+| `tools/night-probe.mjs <baseUrl> <query> "<js>"` | boots a city on the GPU, runs code against `window.__skyline` and prints what it returns (`__nightMean(s)` gives a capture's mean luma on the night-look crop) |
+| `tools/skyglow-bench.mjs <city> [n] [levels]` | times the sky-glow model in Node (emission, volume, tables) and prints the artificial zenith at the Strip and 1.6 to 40 km out |
+| `tools/stability/threesheet.py <base dir> <after dir> <out.png>` | classic, before and after side by side from two `night.mjs` runs, with each scene's mean luma against the classic one |
+
+`window.__skyline.night.ready()` resolves once the city's lights, the sky glow's tables (they come from a worker) and the
+stars are in; `tests/helpers/app.js`'s `stage()` waits for it, and so do `tools/stability/night.mjs` and
+`tools/atmosphere/meter-offsets.mjs` (`ALTS=night` runs that tool for the night alone).
+
+The sky-glow calibration is rerun with `uv run scripts/calibrate_skyglow.py lv` and `uv run scripts/calibrate_skyglow.py slc --from lv`;
+the towers' light it includes is exported from the app to `data/derived/<city>/emitters.json` (see the phase 4 outcome in
+plan 01). On the labelled stand-in grid (`public/data/<city>/nightlights.json` `source: "stand-in"`) every fitted constant is
+provisional.

@@ -7,8 +7,8 @@
 The naked-eye star field from the Yale Bright Star Catalogue, 5th revised edition
 (Hoffleit and Warren 1991, CDS catalogue V/50).
 
-Output: public/data/sky/stars.bin   12 bytes per star, brightest first:
-            int16 x3  J2000 unit vector (equatorial, x to 0h, z to the north pole) x 32767
+Output: public/data/sky/stars.bin   10 bytes per star, brightest first:
+            uint16 x2 J2000 unit vector (equatorial, x to 0h, z to the north pole), octahedral, u = (o + 1) / 2 x 65535
             int16     V magnitude in millimagnitudes
             uint8 x3  colour, linear sRGB scaled so the largest channel is 255
             uint8     flags (FLAGS below)
@@ -32,7 +32,10 @@ UA = {"User-Agent": "interactive-skyline-data/1.0"}
 MIRRORS = ["https://cdsarc.cds.unistra.fr/ftp/V/50/", "https://vizier.cfa.harvard.edu/ftp/cats/V/50/"]
 
 FLAGS = {"variable": 1, "multiple": 2, "colourFromSpectralType": 4, "colourDefault": 8}
-RECORD = 12
+RECORD = 10
+# plan 01, phase 4: octahedral directions (two uint16 in place of three int16) bring the file from 88.6 kB gzipped to
+# about 69 kB, under section 9.3's 80 kB; the largest position error is 0.0035 degree (T4.1 allows 0.02)
+OCT_SCALE = 65535
 
 # Harvard Revised number -> proper name, for the stars a test or a label may want to find.
 NAMES = {
@@ -132,9 +135,31 @@ def unit_vector(ra_deg, dec_deg):
     return (math.cos(d) * math.cos(a), math.cos(d) * math.sin(a), math.sin(d))
 
 
+def oct_encode(v):
+    """A unit vector to two numbers in -1..1 (the octahedral map: Cigolle et al. 2014, JCGT 3(2))."""
+    x, y, z = v
+    n = abs(x) + abs(y) + abs(z)
+    ox, oy = x / n, y / n
+    if z < 0:
+        ox, oy = (1 - abs(oy)) * (1 if ox >= 0 else -1), (1 - abs(ox)) * (1 if oy >= 0 else -1)
+    return ox, oy
+
+
+def oct_decode(ox, oy):
+    z = 1 - abs(ox) - abs(oy)
+    t = max(-z, 0.0)
+    x = ox - t if ox >= 0 else ox + t
+    y = oy - t if oy >= 0 else oy + t
+    n = math.sqrt(x * x + y * y + z * z)
+    return (x / n, y / n, z / n)
+
+
+DTYPE = [("oct", "<u2", 2), ("mag", "<i2"), ("rgb", "u1", 3), ("flags", "u1")]
+
+
 def encode(stars):
-    """Pack stars (already sorted) into the 12-byte records. Returns (bytes, colour source counts)."""
-    rec = np.zeros(len(stars), dtype=[("v", "<i2", 3), ("mag", "<i2"), ("rgb", "u1", 3), ("flags", "u1")])
+    """Pack stars (already sorted) into the 10-byte records."""
+    rec = np.zeros(len(stars), dtype=DTYPE)
     for i, s in enumerate(stars):
         flags = (FLAGS["variable"] if s["var"] else 0) | (FLAGS["multiple"] if s["mult"] else 0)
         bv = s["bv"]
@@ -142,7 +167,7 @@ def encode(stars):
             bv = SPECTRAL_BV.get(s["sp"][:1])
             flags |= FLAGS["colourFromSpectralType"] if bv is not None else FLAGS["colourDefault"]
             bv = 0.6 if bv is None else bv
-        rec["v"][i] = np.round(np.array(unit_vector(s["ra"], s["dec"])) * 32767)
+        rec["oct"][i] = np.round((np.array(oct_encode(unit_vector(s["ra"], s["dec"]))) * 0.5 + 0.5) * OCT_SCALE)
         rec["mag"][i] = round(s["v"] * 1000)
         rec["rgb"][i] = np.round(kelvin_rgb(ballesteros_kelvin(bv)) * 255)
         rec["flags"][i] = flags
@@ -166,8 +191,9 @@ def main():
     meta = {
         "file": "stars.bin", "count": len(stars), "recordBytes": RECORD, "order": "V magnitude, brightest first",
         "layout": [
-            {"name": "direction", "type": "int16", "count": 3, "scale": 1 / 32767,
-             "note": "J2000 equatorial unit vector at epoch 2000.0: x toward RA 0h, y toward RA 6h, z toward the north celestial pole"},
+            {"name": "direction", "type": "uint16", "count": 2, "encoding": "octahedral",
+             "decode": "o = v / 65535 * 2 - 1; z = 1 - |ox| - |oy|; t = max(-z, 0); x = ox - sign(ox) t; y = oy - sign(oy) t; normalise",
+             "note": "J2000 equatorial unit vector at epoch 2000.0: x toward RA 0h, y toward RA 6h, z toward the north celestial pole; largest error 0.0035 degree"},
             {"name": "vmag", "type": "int16", "count": 1, "scale": 0.001, "note": "Johnson V"},
             {"name": "color", "type": "uint8", "count": 3, "scale": 1 / 255,
              "note": "linear sRGB, largest channel 255: black body at Ballesteros' temperature for B-V (EPL 97, 34008, eq. 14), CIE xy from Kim et al. 2002"},

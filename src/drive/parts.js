@@ -53,6 +53,7 @@ export const PARTS = [
   { id: 'screens', load: (ctx) => import('./screens/index.js').then((m) => m.createScreensPart(ctx)) }, // screens on simulation time, their registry, the Sphere's light (D7.3, D7.5)
   { id: 'billboards', load: (ctx) => import('./roadside/billboards.js').then((m) => m.createBillboardsPart(ctx)) }, // billboards: structures, abstract faces, digital glow (D7.4, D7.5)
   { id: 'weather', load: (ctx) => import('./weather/index.js').then((m) => m.createWeatherPart(ctx)) }, // rain: wet road, reflected lamps, rain, spray (D8.1, D8.3), on plan 01's weather
+  { id: 'skyglow', load: () => (window.__skyline && window.__skyline.night ? window.__skyline.night.drivePart() : null) }, // plan 01 phase 4: settled once the sky glow's tables for the pose are in
 ];
 
 /**
