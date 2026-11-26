@@ -123,6 +123,8 @@ export function createCloudNodes() {
     moonOn: rg(0, 'clMoonOn'),
     /** the two maps' means (A, B): the fine samples' value where they are skipped */
     mapMean: rg(new Vector2(0.5, 0.5), 'clMapMean'),
+    /** High's search steps per slab at most (the stacked slabs share one budget: system.js) */
+    hitCap: rg(8, 'clHitCap'),
     /** the fade in and out (0..1), so a newly compiled renderer never pops in */
     fade: rg(0, 'clFade'),
   };

@@ -18,7 +18,7 @@ import { createCloudField, createAdvection, weatherMaps, MAP_SIZE, DEFAULT_CLOUD
 import { createCloudNodes, layerState, fillLayerState, mapTexture } from './nodes.js';
 import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
-import { createSlabs } from './slabs.js';
+import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
 import { cityLightNode, cityBaseLux, cityLuxCpu } from './cityLight.js';
 
 /** Fade in and out over this long (wall time). */
@@ -325,6 +325,9 @@ export function createCloudSystem(app) {
       if (shells.kind !== 'shells') {
         cirrus ||= rendererFor('shells');
         shells.update(states.map((st, i) => (show(i) && !thin(i) ? st : null)), camAlt);
+        // the slabs drawn share one search budget (a monsoon's cumulonimbus and altocumulus: 4 steps each, not 8)
+        const slabs = states.filter((st, i) => show(i) && !thin(i) && st && st.on).length;
+        U.hitCap.value = slabs > 1 ? Math.max(3, Math.floor(SLAB_HIT_STEPS / slabs)) : SLAB_HIT_STEPS;
         cirrus.update(states.map((st, i) => (show(i) && thin(i) ? st : null)), camAlt);
         cirrus.setFog(0, [0, 0, 0]);
       } else shells.update(states.map((st, i) => (show(i) ? st : null)), camAlt);

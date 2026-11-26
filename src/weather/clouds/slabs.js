@@ -148,7 +148,9 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         // keep their places as it changes, the last one at the exit), so no seam shows where it changes.
         const muRay = abs(dot(dir, normalize(dir.mul(tIn).sub(U.centreRel))));
         const run = len.mul(sqrt(max(float(1).sub(muRay.mul(muRay)), 0)));
-        const nHit = clamp(run.div(HIT_STEP_M), HIT_MIN_STEPS, nHitSteps);
+        // (stacked slabs share one budget of SLAB_HIT_STEPS: U.hitCap, set by system.js, the third pass's monsoon)
+        const cap = min(U.hitCap, nHitSteps);
+        const nHit = clamp(run.div(HIT_STEP_M), min(float(HIT_MIN_STEPS), cap), cap);
         const dh = len.div(nHit);
         const sheet = float(0.06);
         // the steps are dense near the base, where a cumulus' thin margins are (its columns' tops rise from the base),
