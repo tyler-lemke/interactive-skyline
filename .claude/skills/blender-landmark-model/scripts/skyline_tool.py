@@ -30,7 +30,7 @@ upgrade  does install's integration part alone (pristine repo, or v3/v4/v5 -> v6
 check    serves the repo itself (no Node, no Vite, nothing written into the repo) on a local port, opens it
          in headless Edge or Chrome with a throwaway profile, frames the building (or with --extra the extra
          or fountain of that name), and saves screenshots by day and by night plus a report of what the app
-         built and any console errors (a probe that times out on a busy machine is retried once; at most
+         built and any console errors (a probe or a shot that times out on a busy machine is retried once; at most
          SKYLINE_CHECK_BROWSERS browsers run at once machine-wide, default a third of the CPUs). three.js
          comes from the repo's node_modules when present (for a clone without one: its origin checkout's, or
          SKYLINE_NODE_MODULES), otherwise from the jsDelivr CDN. Fountain shows and LED skins are held at
@@ -787,6 +787,10 @@ else {
   // draw once now, so every material compiles here and a shader that fails is caught in this report
   try { if (s.pipeline) s.pipeline.render(); else s.renderer.render(s.scene, s.camera); } catch (e) { report.errors.push(`render failed: ${e.message}`); }
   report.ok = report.errors.length === 0;
+  // frames after the last change (the panels and the cover hidden, the framed scene drawn), each finished before the
+  // next (--run-all-compositor-stages-before-draw): the report is written only once the page shows that state, so a
+  // picture taken with a report is of it, not of the frame the compositor finished last (the cover, on a busy machine)
+  for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(() => r()));
 }
 out.textContent = JSON.stringify(report);
 </script>
@@ -1003,6 +1007,7 @@ def run_browser(browser: str, profile: str, url: str, size: str, extra: list[str
     cmd = [browser, "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
            f"--user-data-dir={profile}", f"--window-size={size}", "--hide-scrollbars", "--enable-unsafe-swiftshader",
            "--ignore-gpu-blocklist", "--enable-logging=stderr", "--v=0", f"--virtual-time-budget={budget_ms}",
+           "--run-all-compositor-stages-before-draw",
            *extra, url]
     try:
         with browser_slot():
@@ -1088,8 +1093,19 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
         profile = os.path.join(scratch, f"profile-{k}-{budget_ms}")
         if shot is None:  # the DOM dump that carries the probe's report
             return run_browser(exe, profile, url_for(specs[0]), size, ["--dump-dom"], budget_ms)
+        # a shot carries its own DOM: whether the probe had finished framing the scene when the picture was
+        # taken (on a busy machine the virtual-time budget can run out before, and the picture is the loading cover
+        # or the default view). Twice the probe's budget: once the probe is done the page idles (it renders on
+        # demand), and the rest of the budget passes at once
         png = os.path.abspath(os.path.join(out, f"{shot['label']}.png"))
-        return run_browser(exe, profile, url_for(shot), size, [f"--screenshot={png}"], budget_ms)
+        return run_browser(exe, profile, url_for(shot), size, ["--dump-dom", f"--screenshot={png}"], 2 * budget_ms)
+
+    def finished(dom: str) -> bool:
+        match = re.search(r'<pre id="probe"[^>]*>(.*?)</pre>', dom, re.S)
+        try:
+            return bool(match) and "ok" in json.loads(html.unescape(match.group(1)))
+        except json.JSONDecodeError:
+            return False
 
     try:
         jobs = [(0, None)] + [(k + 1, shot) for k, shot in enumerate(specs)]
@@ -1099,6 +1115,14 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
             # A busy machine (several checks at once, software rendering) can use up the virtual-time budget
             # before the app finishes loading. Retry the probe once, alone, with twice the budget.
             results[0] = take(jobs[0], 90000)
+        # the same for each shot taken before its probe had finished, one at a time
+        retried = []
+        for i, shot in enumerate(specs, start=1):
+            if not finished(results[i][0]):
+                results[i] = take(jobs[i], 90000)
+                retried.append(shot["label"] + ("" if finished(results[i][0]) else " (unfinished again)"))
+        if retried:
+            report["retried_shots"] = retried
         dom, console = results[0]
         match = re.search(r'<pre id="probe"[^>]*>(.*?)</pre>', dom, re.S)
         try:
@@ -1107,10 +1131,11 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
             report["probe"] = {"ok": False, "errors": [
                 "the app did not finish loading (no probe result); the console lines below usually say why"]}
         lines = set(console)
-        for shot, (_, shot_console) in zip(specs, results[1:]):
+        for shot, (shot_dom, shot_console) in zip(specs, results[1:]):
             png = os.path.abspath(os.path.join(out, f"{shot['label']}.png"))
             report["shots"].append({"label": shot["label"], "file": png if os.path.exists(png) else None,
-                                    "night": shot["night"], "highlight": shot["highlight"]})
+                                    "night": shot["night"], "highlight": shot["highlight"],
+                                    "finished": finished(shot_dom)})
             lines.update(shot_console)
         report["console"] = sorted(lines)
     finally:
@@ -1153,13 +1178,16 @@ def check(repo: str, city: str, bid: str | None, out: str, shots: list[str], bro
                 f"the app drew {built} vertices, but {expected['url']} has {expected['verts']}: the model did not "
                 "load" + ("" if extra else " and the footprint was drawn instead") + " (see console lines)")
             probe["ok"] = False
-    report["ok"] = bool(probe.get("ok") and all(s["file"] for s in report["shots"]))
+    report["ok"] = bool(probe.get("ok") and all(s["file"] and s["finished"] for s in report["shots"]))
     with open(os.path.join(out, "check.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
     # the verdict comes first, so it survives anyone reading only the head of the output
     if report.get("model"):
         print(f"model: {report['model']['url']} loaded = {report['model']['loaded']}")
     print("OK" if report["ok"] else "PROBLEMS: see below and check.json")
+    for s in report["shots"]:
+        if not s["finished"]:
+            print(f"shot {s['label']}: taken before the app had finished, twice (a busy machine); run the check again")
     if extra:
         print(f"extra: {json.dumps(probe.get('extra'))}")
     else:
