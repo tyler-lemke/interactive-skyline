@@ -55,8 +55,11 @@ for (const [city, view] of SCENES) {
     // the desert and the blocks between dark); the classic ground glowed one dim street tint. The calibration's k is
     // fitted to the measured skies and its total emission is 0.59 of the published 1.5e10 lm (plan, T4.7), so if anything
     // the valley is brighter than drawn. Measured on the reference M4: 1.47 times the classic mean (1.53 before the
-    // light was put on the streets, phase 4's second pass); up to 1.5 for that view, 1.4 for the others.
-    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(city === 'lv' && view === 'aerial' ? 1.5 : 1.4);
+    // light was put on the streets, phase 4's second pass). The sky branch's merge brought the bloom back to life (a
+    // quality change at start-up had disposed it): mixed in at a fixed strength it keeps the linear mean but moves
+    // light into the dark, which the tone curve lifts, 7 to 15 % on every night scene (Las Vegas' aerial 1.47 -> 1.58).
+    // Up to 1.6 for that view, 1.4 for the others.
+    expect(r.ratio, 'mean luma against the classic night').toBeLessThanOrEqual(city === 'lv' && view === 'aerial' ? 1.6 : 1.4);
     expect(shipped.bright, 'share brighter than 0.85').toBeLessThanOrEqual(classic.bright + 0.015);
     expect(shipped.dark, 'share darker than 0.08').toBeGreaterThanOrEqual(0.7 * classic.dark);
     if (view === 'strat') expect(shipped.sat, 'mean saturation').toBeGreaterThanOrEqual(0.8 * classic.sat);
