@@ -15,7 +15,7 @@
       "crosssection.js": 1713,
       "earth.js": 229,
       "env.js": 4998,
-      "ephemeris.js": 28085,
+      "ephemeris.js": 28939,
       "faces.js": 2986,
       "flow.js": 1602,
       "frame.js": 1150,
@@ -23,11 +23,11 @@
       "groundMap.worker.js": 1679,
       "headlights.js": 7122,
       "index.css": 7327,
-      "index.js": 109713,
+      "index.js": 109732,
       "lamps.js": 1188,
-      "legacySky.js": 2717,
+      "legacySky.js": 2715,
       "light.js": 860,
-      "lighting.js": 20052,
+      "lighting.js": 20572,
       "lights.js": 7190,
       "material.js": 165,
       "medium.js": 916,
@@ -73,18 +73,18 @@
       "wetMirror.js": 379
     },
     "cssGzip": 7327,
-    "jsGzip": 881230
+    "jsGzip": 882621
   },
   "bytes": {
     "lv": {
-      "beforeReady": 29625235,
+      "beforeReady": 29626637,
       "requests": 177,
-      "total": 31621626
+      "total": 31623028
     },
     "slc": {
-      "beforeReady": 22309910,
+      "beforeReady": 22311312,
       "requests": 117,
-      "total": 22362878
+      "total": 22364280
     }
   },
   "scenes": {
