@@ -32,6 +32,7 @@ import { skySH, transmittanceToLight } from './atmosphere/cpu.js';
 import { naturalSkyCdM2, ECLIPTIC_POLE_EQJ, AIRGLOW_RGB } from './naturalSky.js';
 import { MOON_RGB, oppositionSurge } from './atmosphere/index.js';
 import { luxFromMagnitude } from '../core/units.js';
+import { eclipsedFractionOf } from './eclipse.js';
 
 const DEG = Math.PI / 180;
 const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
@@ -58,15 +59,18 @@ export function createSkyLight(atm) {
   return {
     compute(state, celestial) {
       const sun = state.sun, moon = state.moon, cm = celestial && celestial.moon ? celestial.moon : moon;
-      const ecl = celestial && celestial.sun ? 1 - (celestial.sun.eclipsedFraction || 0) : 1;
-      const moonLux = luxFromMagnitude(cm.magnitude ?? -10) * oppositionSurge(cm.phaseAngleDeg ?? 90);
+      const ecl = 1 - eclipsedFractionOf(state, celestial);
+      // a lunar eclipse (T8.1): the disc's mean light in the Earth's shadow, and its colour
+      const lunar = cm.eclipse || null;
+      const moonLux = luxFromMagnitude(cm.magnitude ?? -10) * oppositionSurge(cm.phaseAngleDeg ?? 90) * (lunar ? lunar.light : 1);
+      const moonRgb = lunar ? MOON_RGB.map((x, i) => (x * lunar.rgb[i]) / lunar.light) : MOON_RGB;
       const moonUp = moon.altDeg > -3;
-      const key = `${atm.stats.cpu}|${q(sun.dir)}|${q(moon.dir)}|${moonLux.toPrecision(3)}|${ecl.toFixed(4)}|${atm.twilightFactor}`;
+      const key = `${atm.stats.cpu}|${q(sun.dir)}|${q(moon.dir)}|${moonLux.toPrecision(3)}|${ecl.toFixed(4)}|${atm.twilightFactor}${lunar ? `|${moonRgb.map((x) => x.toPrecision(3))}` : ''}`;
       if (key !== cacheKey) {
         cacheKey = key;
         const A = atm.cpu;
         const sunDirect = A.sunDirectLux(0, sun.altDeg, SUN_LUX_RGB.map((x) => x * ecl));
-        const moonDirect = moonUp ? A.sunDirectLux(0, moon.altDeg, MOON_RGB.map((x) => x * moonLux)) : { lux: 0, rgb: [0, 0, 0] };
+        const moonDirect = moonUp ? A.sunDirectLux(0, moon.altDeg, moonRgb.map((x) => x * moonLux)) : { lux: 0, rgb: [0, 0, 0] };
         const horiz = (d, altDeg) => d.rgb.map((x) => x * Math.max(Math.sin(altDeg * DEG), 0));
         const sa = atmosphereLightDir([sun.dir.x, sun.dir.y, sun.dir.z], atm.twilightFactor);
         // the natural night sky (T3.7) through the atmosphere, as the sky node draws it: a floor under every night
@@ -104,7 +108,7 @@ export function createSkyLight(atm) {
           // above the atmosphere, for the key light's node (src/sky/atmosphere/lightNode.js multiplies by the
           // transmittance at each fragment)
           sunToa: { lux: SUN_TOA_LUX * ecl, rgb: SUN_LUX_RGB.map((x) => x / SUN_TOA_LUX) },
-          moonToa: { lux: moonLux, rgb: MOON_RGB.slice() },
+          moonToa: { lux: moonLux, rgb: moonRgb.slice() },
         };
       }
       // the key light: whichever body env.state.key names, at its weight (the cross-fade of section 7.6)

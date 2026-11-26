@@ -14,6 +14,7 @@ import {
   If,
 } from 'three/tsl';
 import { skyViewUvFromParams } from './luts.js';
+import { UMBRA, UMBRA_TINT_CENTRE, UMBRA_TINT_EDGE } from '../eclipse.js';
 import { exposure } from '../../render/materials/shared.js';
 import { S10_CDM2, AIRGLOW_ZENITH_S10, AIRGLOW_SHELL_KM, STARLIGHT_S10, AIRGLOW_RGB, STARLIGHT_RGB } from '../naturalSky.js';
 
@@ -51,6 +52,15 @@ export function createSkyUniforms() {
     moonLight: u(new Vector3(0, 1, 0), 'skyMoonLight'),
     moonRadiance: u(new Color(0, 0, 0), 'skyMoonRadiance'),
     earthshine: u(0, 'skyEarthshine'),
+    // eclipses (T8.1, src/sky/eclipse.js): 1 while the Moon's disc touches the Sun's (the bite) / while the Moon is in
+    // the Earth's shadow (its umbra and penumbra per pixel); the shadow's centre seen from here, its angular radii and
+    // the Earth's angular radius over the Sun's seen from the Moon
+    sunEclipse: u(0, 'skySunEclipse'),
+    moonEclipse: u(0, 'skyMoonEclipse'),
+    shadowDir: u(new Vector3(0, -1, 0), 'skyShadowDir'),
+    umbraRad: u(0.012, 'skyUmbraRad'),
+    penumbraRad: u(0.021, 'skyPenumbraRad'),
+    earthToSun: u(3.6, 'skyEarthToSun'),
     // planets: true directions and pre-exposed illuminance (lux x exposure) above the atmosphere
     planetDirs: PLANETS.map((p) => u(new Vector3(0, 1, 0), `skyPlanet_${p}`)),
     planetFlux: PLANETS.map((p) => u(0, `skyPlanetFlux_${p}`)),
@@ -120,7 +130,13 @@ function skyBody(atm, S, dir, { moonMap }) {
     // a pixel-wide soft edge so the disc does not alias
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(S.sunRadius.sub(pixel.mul(0.5)), S.sunRadius.add(pixel.mul(0.5)), theta));
-    L.addAssign(vec3(S.sunRadiance).mul(limb).mul(edge).mul(T));
+    // a solar eclipse: the Moon's disc covers the Sun's (T8.1); tested only while the two discs touch
+    const uncovered = float(1).toVar();
+    If(S.sunEclipse.greaterThan(0.5), () => {
+      const dm = length(trueDir.sub(S.moonTrue)); // the chord: the angle, precise at this scale
+      uncovered.assign(smoothstep(S.moonRadius.sub(pixel.mul(0.5)), S.moonRadius.add(pixel.mul(0.5)), dm));
+    });
+    L.addAssign(vec3(S.sunRadiance).mul(limb).mul(edge).mul(uncovered).mul(T));
   });
 
   // the Moon: Lommel-Seeliger reflection of sunlight on its albedo map, earthshine on the dark side
@@ -143,7 +159,10 @@ function skyBody(atm, S, dir, { moonMap }) {
       const uvm = vec2(lon.add(Math.PI).div(2 * Math.PI), lat.add(Math.PI / 2).div(Math.PI));
       albedo = dot(moonMap.sample(uvm).level(0).rgb, vec3(0.2126, 0.7152, 0.0722)).div(S.moonMapMean);
     }
-    const lit = vec3(S.moonRadiance).mul(albedo).mul(lommel.add(S.earthshine.mul(muV)));
+    // a lunar eclipse: the light reaching this point of the Moon in the Earth's shadow (T8.1)
+    const shade = vec3(1).toVar();
+    If(S.moonEclipse.greaterThan(0.5), () => { shade.assign(lunarLightNode(S, trueDir)); });
+    const lit = vec3(S.moonRadiance).mul(albedo).mul(shade).mul(lommel.add(S.earthshine.mul(muV)));
     const pixel = float(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y).max(1));
     const edge = float(1).sub(smoothstep(float(1).sub(pixel.div(max(S.moonRadius, 1e-6))), float(1), x));
     L.addAssign(select(inside, lit.mul(edge).mul(T), vec3(0)));
@@ -186,6 +205,25 @@ function skyBody(atm, S, dir, { moonMap }) {
     }
   }
   return L;
+}
+
+/**
+ * The light on the Moon toward `dir` in the Earth's shadow, relative to the uneclipsed Moon (rgb): src/sky/eclipse.js
+ * lunarLight and sunVisible in TSL, with angles for kilometres (both radii and the distance are over the Moon's
+ * distance). sunVisible's form has no cancelling terms: float32 keeps the umbra dark (t = 0 gives exactly 0).
+ */
+function lunarLightNode(S, dir) {
+  const d = length(dir.sub(S.shadowDir));
+  const t = clamp(d.sub(S.umbraRad).div(S.penumbraRad.sub(S.umbraRad)), 0, 1);
+  const rho = S.earthToSun;
+  const c = sqrt(max(t.mul(float(1).sub(t)).mul(rho.sub(1).add(t)).mul(rho.add(t)), 0)).mul(2);
+  const alpha = atan(c, rho.sub(1).mul(float(1).sub(t.mul(2))).sub(t.mul(t).mul(2)));
+  const beta = atan(c, rho.mul(rho.sub(1)).add(t.mul(2).mul(rho.sub(1))).add(t.mul(t).mul(2)));
+  const direct = clamp(alpha.sub(rho.mul(rho).mul(beta)).add(c).div(Math.PI), 0, 1);
+  const x = min(d.div(S.umbraRad), 1);
+  const fade = float(1).sub(t).mul(float(1).sub(t));
+  const bent = pow(float(10), x.mul(x).mul(UMBRA.log10Edge - UMBRA.log10Centre).add(UMBRA.log10Centre)).mul(fade);
+  return vec3(direct).add(mix(vec3(...UMBRA_TINT_CENTRE), vec3(...UMBRA_TINT_EDGE), x).mul(bent));
 }
 
 /** The interim city sky glow's colour (luminance 1): sodium and warm LED light. */
