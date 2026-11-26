@@ -300,7 +300,10 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     },
     get weights() { return weightsArr.slice(); },
     /** Changes whenever the haze's light does: the tables shown, the weights (the exposure is in the froxels' own key). */
-    key: () => `${st.shown || ''}|${st.volumeVersion}|${weightsArr.map((w) => w.toPrecision(4)).join(',')}`,
+    // [atmosphere-2, shared edit] with every weight 0 (by day) the haze holds no artificial light and nothing about it can
+    // change: the key stays put, so the volume arriving from its worker after the scene settled no longer rebuilt the
+    // aerial-perspective volume once for nothing (the one-triangle pass in one plain frame of a still day scene)
+    key: () => (weightsArr.every((w) => !(w > 0)) ? 'dark' : `${st.shown || ''}|${st.volumeVersion}|${weightsArr.map((w) => w.toPrecision(4)).join(',')}`),
     /** Before a camera draws: the tables of the lattice point it is at (cached, or asked of the worker). */
     prepare(camera) {
       // by day (no weight on any channel) neither the GPU's tables nor the twin's are made: nothing would show them
