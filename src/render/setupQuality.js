@@ -62,7 +62,10 @@ export function initQuality(app) {
     const pixels = innerWidth * innerHeight;
     const ratio = Math.min(devicePixelRatio || 1, profile.maxPixelRatio, Math.sqrt(profile.maxPixels / Math.max(pixels, 1)));
     renderer.setPixelRatio(Math.max(0.25, ratio * scale));
-    renderer._samples = profile.msaa; // WebGPURenderer has no setter; the scene pass reads renderer.samples each frame
+    // WebGPURenderer has no setter; the scene pass reads renderer.samples each frame. WebGPU allows 1 or 4 samples only:
+    // Low's 2 made the scene pass draw nothing at all on the WebGPU backend (a blank page; found in phase 4's second
+    // pass, behind the shadows' journey check failing whenever the boot's benchmark chose Low), so it takes 4 there
+    renderer._samples = backend === 'webgpu' && profile.msaa > 1 ? 4 : profile.msaa;
     pipeline.configure({ bloomScale: profile.bloomScale });
     if (profile.shadowMapSize !== lastShadow) {
       lastShadow = profile.shadowMapSize;
