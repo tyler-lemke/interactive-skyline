@@ -111,7 +111,9 @@ for (const backend of ['webgpu', 'webgl2']) {
     // full setting until the Sun set, then 15 % at once, before)
     expect(th.ground.obstruction?.on).toBe(true);
     console.log(backend, 'dusk threshold: cabin', JSON.stringify(th.cabinLight));
-    expect(th.cabinLight.night).toBeGreaterThan(0.3);
+    // 0.56 under the classic sky (the window 33.5 cd/m^2 with the Sun 1.3 degrees down); plan 01's atmosphere puts more
+    // twilight in the sky there (86.7 cd/m^2), so the crew's setting is a quarter of the way in (plan 01, decision 28)
+    expect(th.cabinLight.night).toBeGreaterThan(0.2);
     expect(th.cabinLight.night).toBeLessThan(0.9);
     expect(cruise.cabinLight.night).toBeLessThan(0.05);
 

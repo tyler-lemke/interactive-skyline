@@ -37,7 +37,9 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     n: u(n, 'apN'),
     camKm: u(new Vector3(0, U.bottomRadius.value, 0), 'apCamKm'),
     camWorld: u(new Vector3(), 'apCamWorld'),
-    invViewProj: u(new Matrix4(), 'apInvViewProj'),
+    /** the inverse projection and the camera's rotation (its world matrix without the translation): the rays */
+    invProj: u(new Matrix4(), 'apInvProj'),
+    camRot: u(new Matrix4(), 'apCamRot'),
     viewProj: u(new Matrix4(), 'apViewProj'),
     maxDistance: u(150000, 'apMaxDistance'),
     sunDir: u(new Vector3(0, 1, 0), 'apSunDir'),
@@ -55,10 +57,13 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     const p = uv().mul(vec2(n * n, n));
     const slice = floor(p.x.div(n));
     const sx = p.x.sub(slice.mul(n)).div(n), sy = p.y.div(n);
-    // the view ray through this texel's centre, from the inverse view-projection (section 5.7: never fov and aspect)
+    // the view ray through this texel's centre, from the inverse projection (section 5.7: never fov and aspect), in the
+    // camera's own frame and then turned by its rotation: no world position enters. Unprojected through the inverse
+    // view-projection and less the camera's position, the point at NDC z = 1 (the near plane under reversed depth, 2 cm
+    // from Fly's eye) was lost in float32 285 km from the origin at cruise (a 3 cm grid): the Fly merge, 25 November
     const ndc = vec4(sx.mul(2).sub(1), sy.mul(2).sub(1), 1, 1);
-    const far = U2.invViewProj.mul(ndc);
-    const dir = normalize(far.xyz.div(far.w).sub(U2.camWorld));
+    const pv = U2.invProj.mul(ndc);
+    const dir = normalize(U2.camRot.mul(vec4(pv.xyz.div(pv.w), 0)).xyz);
     const z = slice.add(1).div(n);
     const dKm = U2.maxDistance.mul(z).mul(z).div(1000);
     const shadow = terrainShadow ? (t, P) => {
@@ -140,7 +145,8 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       U2.radiusShift.value = radiusShiftKm;
       vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       U2.viewProj.value.copy(vp);
-      U2.invViewProj.value.copy(vp).invert();
+      U2.invProj.value.copy(camera.projectionMatrixInverse);
+      U2.camRot.value.copy(camera.matrixWorld).setPosition(0, 0, 0);
       U2.maxDistance.value = Math.min(camera.far, MAX_DISTANCE_M);
       U2.sunDir.value.copy(sun); U2.moonDir.value.copy(moon);
       U2.sunWeight.value.set(...sunWeight); U2.moonWeight.value.set(...moonWeight);

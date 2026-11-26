@@ -20,7 +20,7 @@ import { TERRAIN_BELOW_DEG } from '../sky/atmosphere/lightNode.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
-import { positionWorld, positionLocal, cameraPosition, cameraFar, normalize } from 'three/tsl';
+import { positionWorld, positionLocal, cameraPosition, cameraFar, normalize, modelWorldMatrixInverse, vec4 } from 'three/tsl';
 import { skyNode } from '../sky/atmosphere/skyNode.js';
 import { createSkyLight } from '../sky/lighting.js';
 
@@ -100,7 +100,10 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
         // stays the atmosphere's
         current.priorTerms = priorTerms({ keyLux: current.keyLux, keyAltDeg: current.keyAltDeg, ambientLux: current.ambientLux,
           cityLux: current.cityLux, emissionLux: current.emissionLux, keyBody: s.key.body, street: s.lights.street });
-        current.priorEv = viewPriorEv100({ ...current.priorTerms, skyHorizonCdM2: L.skyHorizonCdM2 });
+        // the view prior's sky term rides with the terms, so what reads them (Fly's cabin, src/flight/cabin/cabin.js
+        // guardEv) computes with the prior that set the exposure (decision 26)
+        current.priorTerms.skyHorizonCdM2 = L.skyHorizonCdM2;
+        current.priorEv = viewPriorEv100(current.priorTerms);
       }
       writeSky(s, L);
       return;
@@ -178,7 +181,11 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     // by moving the mesh: with a depth test the mesh's transform has to match the camera that draws it exactly, and one
     // set in onBeforeRender missed a draw in five in the Venus check (the sky not drawn at all).
     const domeMaterial = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: true, fog: false });
-    domeMaterial.positionNode = cameraPosition.add(positionLocal.mul(cameraFar.mul(0.98)));
+    // The mesh's own transform is taken back out (modelWorldMatrixInverse): the classic dome's users move and scale
+    // sky.dome (Fly scales it to just inside its far plane, src/flight/world.js; Drive saves and restores it), and a
+    // scale of 5 at cruise put this dome beyond the far plane, the clear colour in its place (the night final drew a
+    // pale grey sky, the Fly merge of 25 November).
+    domeMaterial.positionNode = modelWorldMatrixInverse.mul(vec4(cameraPosition.add(positionLocal.mul(cameraFar.mul(0.98))), 1)).xyz;
     domeMaterial.colorNode = skyNode(atm, atm.sky, normalize(positionWorld.sub(cameraPosition)), { moonMap: atm.moonMap });
     const dome = new Mesh(new SphereGeometry(1, 48, 24), domeMaterial);
     dome.name = 'sky';
