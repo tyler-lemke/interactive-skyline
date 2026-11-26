@@ -48,6 +48,23 @@ export function modelAt(hours, t) {
   return out;
 }
 
+/**
+ * [atmosphere-2, shared edit] The aerosol's layer at time t: the deepest the boundary layer has been over the last
+ * RESIDUAL_HOURS (the model's hours, and t's own value). The day's mixing carries the aerosol up; when the layer
+ * collapses at sunset the aerosol stays where it was mixed, in the residual layer, and is not packed into the shallow
+ * night layer. Packed into the instantaneous layer, a clear evening's column (optical depth 0.08) gave 44 km of
+ * visibility at 19:40 on 21 June 2026 instead of 73 and a washed-out first view (decision 35). Metres, or null.
+ */
+export const RESIDUAL_HOURS = 12;
+export function residualLayerM(hours, t, nowM = null) {
+  let best = Number.isFinite(nowM) ? nowM : null;
+  for (const h of hours || []) {
+    if (h.t > t || h.t < t - RESIDUAL_HOURS * H || !Number.isFinite(h.blhM)) continue;
+    best = best === null ? h.blhM : Math.max(best, h.blhM);
+  }
+  return best;
+}
+
 /** Aerosol hours at time t (linear), or null beyond 90 minutes of the data. */
 export function aerosolAt(hours, t) {
   const m = modelAt(hours && hours.map((h) => ({ ...h, aloft: [] })), t);
@@ -221,7 +238,7 @@ export function fuse(series, t, { groundM, climatology = null }) {
   let dust = base.dustUgM3 ?? 0;
   const aerosol = {
     aod550: base.aod550, angstrom: 0, dustUgM3: dust, pm25UgM3: base.pm25UgM3 ?? 5,
-    layerHeightM: clamp(mv('blhM', 1500), LAYER_MIN_M, LAYER_MAX_M),
+    layerHeightM: clamp(residualLayerM(series.model, t, mv('blhM', null)) ?? 1500, LAYER_MIN_M, LAYER_MAX_M),
   };
   let visibilityM;
   if (repVis && (!repVis.visibilityCensored || repVis.visibilityM < TEN_MILES_M - 1)) visibilityM = repVis.visibilityM;

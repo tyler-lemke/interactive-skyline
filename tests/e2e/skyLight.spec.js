@@ -1,11 +1,11 @@
 // T1.3, T1.4 and T1.6: the legacy sky driven by the clock (plan 01, phase 1).
 import { test, expect } from '@playwright/test';
-import { CITIES, boot, frames, views, SHOW_TIME } from '../helpers/app.js';
+import { CITIES, boot, frames, views, stage, SHOW_TIME } from '../helpers/app.js';
 
-/** The instant each city's Sun stands where the pinned day has always put it (azimuth 245, altitude 32). */
+/** The instant each city's Sun stands where its pinned day puts it (data/cities.json pinnedSun, decision 37). */
 const CLASSIC = {
-  lv: Date.UTC(2026, 2, 23, 23, 8), // 245.00, 32.05 (plan 01, section 5.6)
-  slc: Date.UTC(2026, 2, 31, 22, 53, 20), // 245.15, 32.13: the closest that spring
+  lv: Date.UTC(2026, 2, 31, 16, 12, 20), // 110.09, 31.90 (until decision 37 the afternoon at 245, 32)
+  slc: Date.UTC(2026, 3, 26, 15, 28), // 99.83, 32.00
 };
 
 /** Put the app into the clock state at `timeMs` on `view`, with the show clocks held, everything redrawn. */
@@ -230,17 +230,59 @@ for (const city of CITIES) {
       expect(results[3].expected).toBeGreaterThan(0.95);
     });
 
+    // The clock state at the pinned look's own moment draws the pinned look. On the software rasterizer, where the
+    // goldens are recorded, that is a comparison with the golden. On a GPU the golden is another renderer's picture:
+    // SwiftShader draws fewer shadow cascades and a coarser far terrain shadow (src/render/shadows.js), which alone is
+    // 1 to 2 % of the pixels (slc-aerial-day 1.09 % against 1 %, lv-aerial-night 2.06 % against 2 %, 26 Nov 2026). So
+    // there the two states are drawn in the same page and compared with each other, the canvas only.
+    async function matchesPinned(page, { view, look, timeMs, limit }) {
+      if (test.info().project.name === 'webgl2-software') {
+        await stageClock(page, { view, timeMs });
+        await expect(page).toHaveScreenshot(`${city}-${view}-${look}.png`, { maxDiffPixelRatio: limit });
+        return;
+      }
+      await stage(page, { view, look });
+      await page.evaluate(() => { globalThis.__pinned = null; });
+      const keep = () => page.evaluate(async () => {
+        const s = window.__skyline;
+        await s.loop.settle();
+        const bmp = await createImageBitmap(await s.capture());
+        const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+        const g = c.getContext('2d');
+        g.drawImage(bmp, 0, 0);
+        const now = g.getImageData(0, 0, c.width, c.height).data;
+        const was = globalThis.__pinned;
+        globalThis.__pinned = now;
+        if (!was) return null;
+        // share of pixels that differ, by the measure the golden comparison uses (pixelmatch's YIQ distance at its
+        // threshold of 0.2), so the limits mean what they meant against the goldens
+        const LIMIT = 35215 * 0.2 * 0.2;
+        let off = 0;
+        for (let i = 0; i < now.length; i += 4) {
+          const r = now[i] - was[i], g2 = now[i + 1] - was[i + 1], b = now[i + 2] - was[i + 2];
+          const y = r * 0.29889531 + g2 * 0.58662247 + b * 0.11448223;
+          const ii = r * 0.59597799 - g2 * 0.2741761 - b * 0.32180189;
+          const q = r * 0.21147017 - g2 * 0.52261711 + b * 0.31114694;
+          if (0.5053 * y * y + 0.299 * ii * ii + 0.1957 * q * q > LIMIT) off++;
+        }
+        return off / (now.length / 4);
+      });
+      expect(await keep()).toBe(null);
+      await stageClock(page, { view, timeMs });
+      const share = await keep();
+      test.info().annotations.push({ type: 'pinned against clock', description: JSON.stringify({ view, look, share }) });
+      expect(share, `${view} ${look}: the clock state against the pinned look, share of pixels that differ`).toBeLessThan(limit);
+    }
+
     for (const view of views(city)) {
       test(`T1.4: the reference night in the clock state matches the ${view} night golden within 2 %`, async ({ page }) => {
-        await stageClock(page, { view, timeMs: Date.UTC(2026, 2, 19, 5, 0) });
-        await expect(page).toHaveScreenshot(`${city}-${view}-night.png`, { maxDiffPixelRatio: 0.02 });
+        await matchesPinned(page, { view, look: 'night', timeMs: Date.UTC(2026, 2, 19, 5, 0), limit: 0.02 });
       });
     }
 
     for (const view of views(city)) {
       test(`T1.3: the classic afternoon in the clock state matches the ${view} day golden within 1 %`, async ({ page }) => {
-        await stageClock(page, { view, timeMs: CLASSIC[city] });
-        await expect(page).toHaveScreenshot(`${city}-${view}-day.png`, { maxDiffPixelRatio: 0.01 });
+        await matchesPinned(page, { view, look: 'day', timeMs: CLASSIC[city], limit: 0.01 });
       });
     }
   });

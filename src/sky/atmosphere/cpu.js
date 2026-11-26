@@ -32,12 +32,19 @@ const smoothstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1);
 
 // ------------------------------------------------------------------ the medium at a radius
 
+/** The aerosol layer's density at height hG (km) above the ground: exponential, ending at its top (decision 34). */
+export function mieDensity(p, hG) {
+  const top = p.mieTop ?? 1000, fade = p.mieTopFade ?? 1;
+  const s = 1 - smoothstep(top - fade, top, hG); // src/weather/medium.js aerosolFade
+  return Math.exp(-Math.min(hG, top) / p.mieScaleHeight) * s * s;
+}
+
 /** Densities at radius r (km): [rayleigh, mie layer, mie background, ozone]. */
 export function densities(p, r) {
   const hSea = r - p.seaRadius, hGround = r - p.bottomRadius;
   return [
     Math.exp(-hSea / p.rayleighScaleHeight),
-    Math.exp(-Math.max(hGround, 0) / p.mieScaleHeight),
+    mieDensity(p, Math.max(hGround, 0)),
     Math.exp(-Math.max(hGround, 0) / p.bgScaleHeight),
     Math.max(0, 1 - Math.abs(hSea - p.ozoneCenter) / p.ozoneHalfWidth),
   ];
@@ -46,7 +53,7 @@ export function densities(p, r) {
 /** Extinction (per km, rgb) at radius r into `out`. */
 export function extinctionAt(p, r, out = [0, 0, 0]) {
   const hSea = r - p.seaRadius, hG = Math.max(r - p.bottomRadius, 0);
-  const dr = Math.exp(-hSea / p.rayleighScaleHeight), dm = Math.exp(-hG / p.mieScaleHeight), db = Math.exp(-hG / p.bgScaleHeight);
+  const dr = Math.exp(-hSea / p.rayleighScaleHeight), dm = mieDensity(p, hG), db = Math.exp(-hG / p.bgScaleHeight);
   const dz = Math.max(0, 1 - Math.abs(hSea - p.ozoneCenter) / p.ozoneHalfWidth);
   const R = p.rayleighScattering, M = p.mieExtinction, B = p.bgExtinction, Z = p.ozoneAbsorption;
   out[0] = R[0] * dr + M[0] * dm + B[0] * db + Z[0] * dz;
@@ -58,7 +65,7 @@ export function extinctionAt(p, r, out = [0, 0, 0]) {
 /** Rayleigh and Mie scattering (per km, rgb) at radius r, into `ray` and `mie`. */
 export function scatteringAt(p, r, ray = [0, 0, 0], mie = [0, 0, 0]) {
   const hSea = r - p.seaRadius, hG = Math.max(r - p.bottomRadius, 0);
-  const dr = Math.exp(-hSea / p.rayleighScaleHeight), dm = Math.exp(-hG / p.mieScaleHeight), db = Math.exp(-hG / p.bgScaleHeight);
+  const dr = Math.exp(-hSea / p.rayleighScaleHeight), dm = mieDensity(p, hG), db = Math.exp(-hG / p.bgScaleHeight);
   for (let i = 0; i < 3; i++) { ray[i] = p.rayleighScattering[i] * dr; mie[i] = p.mieScattering[i] * dm + p.bgScattering[i] * db; }
   return { ray, mie };
 }
@@ -216,9 +223,16 @@ export function integrate(p, T, pos, dir, lightDir, { ms = null, phase = 'full',
   const phaseM = phase === 'full' ? miePhase(p.miePhaseG, nu) : 1 / (4 * PI);
   const L = [0, 0, 0], thr = [1, 1, 1], f = [0, 0, 0], e = [0, 0, 0], tl = [0, 0, 0], m = [0, 0, 0], ray = [0, 0, 0], mie = [0, 0, 0];
   const quadratic = !hitsGround;
+  // a ray leaving the atmosphere from below the aerosol layer's top: a third of the samples evenly up to that top, the
+  // rest quadratically beyond (decision 34; as nodes.js integrateNode)
+  const rLayer = p.bottomRadius + (p.mieTop ?? 1000);
+  const split = quadratic && r0 < rLayer && rLayer < p.topRadius;
+  const tSplit = split ? Math.min(Math.max(0, -r0 * mu0 + Math.sqrt(Math.max(0, r0 * r0 * (mu0 * mu0 - 1) + rLayer * rLayer))), tMax) : 0;
+  const n1 = split ? Math.floor(samples / 3) : 0, n2 = samples - n1;
   for (let i = 0; i < samples; i++) {
     let t, dt;
-    if (quadratic) { const a = i / samples, b = (i + 1) / samples; t = tMax * (a * a + (b * b - a * a) * 0.5); dt = tMax * (b * b - a * a); }
+    if (i < n1) { dt = tSplit / n1; t = (i + 0.5) * dt; }
+    else if (quadratic) { const a = (i - n1) / n2, b = (i - n1 + 1) / n2, span = tMax - tSplit; t = tSplit + span * (a * a + (b * b - a * a) * 0.5); dt = span * (b * b - a * a); }
     else { dt = tMax / samples; t = (i + 0.5) * dt; }
     const px = pos[0] + dir[0] * t, py = pos[1] + dir[1] * t, pz = pos[2] + dir[2] * t;
     const r = Math.hypot(px, py, pz);

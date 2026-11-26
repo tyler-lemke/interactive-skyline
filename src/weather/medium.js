@@ -36,6 +36,71 @@ export function aerosolExtinction({ aod550, layerHeightM, dustUgM3 = 0 }) {
 export const visibilityFromAerosol = (aerosol, elevationM) =>
   KOSCHMIEDER / (aerosolExtinction(aerosol) + rayleighExtinction(elevationM));
 
+// ------------------------------------------------------------------ the aerosol's top (section 7.5)
+// [atmosphere-2, shared edit] The aerosol lives in the boundary layer: mist, haze and dust are mixed up to the
+// inversion that caps it and no further, and a broken or overcast deck's top caps it too (the humid air under the
+// inversion is where the deck forms). The layer's depth below was free to grow so that a report's visibility and the
+// column's optical depth were both kept: on lv-wx (4 SM in mist, optical depth 0.93) that spread the mist up a 2.5 km
+// scale height, over an overcast whose top is 850 m above the ground, and from FL180 the deck was beige and the sky
+// grey (decision 34). Now the aerosol ends at the top, and its profile below is the one that keeps both: the ground's
+// extinction (the reported visibility) and the column's optical depth, below the top.
+
+/** Cloud genera too thin to cap the boundary layer (cirrus, cirrostratus, cirrocumulus). */
+const ICE_GENERA = new Set(['ci', 'cs', 'cc']);
+/** The layer fades out over this share of its top's height, below the top: nothing is left at the top itself (a sunlit
+ * deck's top sees clean air above it). The atmosphere's density uses the same (src/sky/atmosphere/params.js). */
+export const AEROSOL_TOP_FADE = 0.35;
+/** The fade's depth below a top (metres): AEROSOL_TOP_FADE of it, at least 50 m. */
+export const aerosolFadeM = (topM) => Math.max(50, AEROSOL_TOP_FADE * topM);
+/**
+ * The share of the layer's density left at height h below a top faded over w (any one unit): the square of a
+ * smoothstep's complement, so that little is left just under the top. A level ray grazes the top for tens of
+ * kilometres, and with a plain smoothstep its last few percent of density still hid the horizon, which then cleared
+ * all at once in the last 100 m of a climb.
+ */
+export function aerosolFade(h, top, w) {
+  const t = Math.min(1, Math.max(0, (h - (top - w)) / w)), s = 1 - t * t * (3 - 2 * t);
+  return s * s;
+}
+/** A deck at least this covered (broken) caps the aerosol at its top. */
+export const DECK_COVER = 0.75;
+
+/**
+ * The aerosol's top above the ground, metres: the boundary layer's height (the sample's mixing layer), or a broken or
+ * overcast deck's top when lower. Pure.
+ * @param {{ aerosol: { layerHeightM: number }, clouds?: { genus?: string, baseM: number, topM: number, cover: number }[] }} sample
+ * @param {number} elevationM  the ground's (the clouds' heights are above sea level)
+ */
+export function aerosolTopM(sample, elevationM) {
+  let top = sample.aerosol.layerHeightM;
+  for (const c of sample.clouds || []) {
+    if (!(c.cover >= DECK_COVER) || ICE_GENERA.has(c.genus) || !Number.isFinite(c.topM)) continue;
+    const t = c.topM - elevationM;
+    if (t > 0) top = Math.min(top, t);
+  }
+  return Math.max(LAYER_MIN_M / 6, top);
+}
+
+/**
+ * The aerosol's scale height (metres, signed) for an extinction `beta` at the ground (per metre) whose column below
+ * `topM` is `tau`: beta H (1 - exp(-top / H)) = tau. A positive H falls off with height, an infinite one is uniform (a
+ * well-mixed layer), a negative one grows toward the top (a humid layer thickening toward its deck). Pure.
+ */
+export function scaleHeightFor(beta, tau, topM, fadeM = 0) {
+  if (!(beta > 0) || !(tau > 0) || !(topM > 0)) return 1e10;
+  const L = tau / beta; // the column's length at the ground's extinction
+  // the column of exp(-k h) below the top, faded over fadeM (decreasing in k): analytic without a fade, else summed
+  const g = fadeM > 0
+    ? (k) => { let c = 0; const n = 400, dh = topM / n; for (let i = 0; i < n; i++) { const h = (i + 0.5) * dh; c += Math.exp(-k * h) * aerosolFade(h, topM, fadeM) * dh; } return c; }
+    : (k) => (Math.abs(k * topM) < 1e-9 ? topM : (1 - Math.exp(-k * topM)) / k);
+  let lo = -40 / topM, hi = 40 / topM;
+  if (L >= g(lo)) return -topM / 40;
+  if (L <= g(hi)) return topM / 40;
+  for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (g(mid) > L) lo = mid; else hi = mid; }
+  const k = (lo + hi) / 2;
+  return Math.abs(k) < 1e-10 ? 1e10 : 1 / k;
+}
+
 // ------------------------------------------------------------------ medium (section 7.5)
 
 /** Phase asymmetry: 0.70 for dust, 0.76 for dry haze, 0.82 when the air is humid (above 80 %). */
@@ -58,20 +123,21 @@ export const angstromFor = (dustShare) => ANGSTROM_FINE - (ANGSTROM_FINE - ANGST
  * kept (section 7.5 raises it only; matching both ways keeps an uncensored report honest too).
  */
 export function atmosphereMedium(sample, { elevationM }) {
-  const { aod550, angstrom, layerHeightM } = sample.aerosol;
+  const { aod550, angstrom } = sample.aerosol;
   const rayleigh = rayleighExtinction(elevationM);
-  let beta = aerosolExtinction(sample.aerosol), height = layerHeightM;
+  let beta = aerosolExtinction(sample.aerosol);
   const wanted = Math.max(0, KOSCHMIEDER / sample.visibilityM - rayleigh);
-  if (Math.abs(wanted - beta) > beta * 0.001 + 1e-9) {
-    beta = wanted;
-    height = beta > 0 ? clamp(Math.max(0, aod550 - FREE_TROPOSPHERE_AOD) / beta, 50, 8000) : layerHeightM;
-  }
+  if (Math.abs(wanted - beta) > beta * 0.001 + 1e-9) beta = wanted;
+  // the layer ends at its top (decision 34); below it, the profile that keeps the ground's extinction and the column
+  const top = aerosolTopM(sample, elevationM);
+  const height = scaleHeightFor(beta, Math.max(0, aod550 - FREE_TROPOSPHERE_AOD), top, aerosolFadeM(top));
   const dustShare = dustShareOf(angstrom);
   const dryG = lerp(G_HAZE, G_DUST, dustShare);
   return {
     rayleighExtinctionPerM: rayleigh,
     aerosolExtinctionPerM: beta,
     aerosolScaleHeightM: height,
+    aerosolTopM: top,
     aerosolOpticalDepth: aod550,
     angstrom,
     asymmetryG: lerp(dryG, G_HUMID, clamp((sample.rh - 0.6) / 0.2, 0, 1)),

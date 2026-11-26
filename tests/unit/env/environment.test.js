@@ -101,6 +101,14 @@ describe('pinned and clock states', () => {
     expect(env.state.key.body).toBe('sun');
   });
 
+  it('a city may pin its own Sun (decision 37): Las Vegas and Salt Lake City are lit from behind or the side of their default views', async () => {
+    const { pinnedSunOf, PINNED_SUN } = await import('../../../src/env/environment.js');
+    const { default: cities } = await import('../../../data/cities.json', { with: { type: 'json' } });
+    expect(pinnedSunOf(cities.lv)).toEqual([110, 32]);
+    expect(pinnedSunOf(cities.slc)).toEqual([100, 32]);
+    expect(pinnedSunOf({})).toEqual(PINNED_SUN);
+  });
+
   it('pinned night is the reference night itself (decision 3, from phase 3): new Moon, no key light', () => {
     const { env } = make({ night: true });
     expect(env.state.timeMs).toBe(REFERENCE_NIGHT);

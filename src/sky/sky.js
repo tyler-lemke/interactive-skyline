@@ -14,7 +14,7 @@ import { createKeyLight } from './lighting.js';
 import { haze } from '../render/materials/shared.js';
 import { onDemandShadow } from '../render/shadowCompat.js';
 import { KeyLight } from './atmosphere/lightNode.js';
-import { PINNED_SUN } from '../env/environment.js';
+import { pinnedSunOf } from '../env/environment.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 const smoothstep = (e0, e1, x) => smooth(Math.min(1, Math.max(0, (x - e0) / (e1 - e0))));
@@ -54,6 +54,7 @@ export function createSky() {
       const sun = sky.sun = new KeyLight(0xffffff, CLASSIC.day.sunPower);
       // the shadow map covers a square around the towers, sized per city (until the cascades of T3.6)
       const shade = sky.shade = city.shadow;
+      sky.city = city;
       sun.target.position.set(shade.x, 0, -shade.y);
       sun.castShadow = true;
       sun.shadow.mapSize.set(4096, 4096);
@@ -119,7 +120,7 @@ export function createSky() {
     },
     /** The pinned light: the afternoon Sun, and at the pinned night the classic renderer's stand-in moon direction. */
     aimPinned() {
-      const shade = sky.shade, [az, el] = PINNED_SUN.map((d) => d * DEG);
+      const shade = sky.shade, [az, el] = pinnedSunOf(sky.city).map((d) => d * DEG);
       sky.sun.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(shade.half * 2.5).add(sky.sun.target.position);
       if (sky.renderer) sky.renderer.shadowMap.needsUpdate = true;
     },

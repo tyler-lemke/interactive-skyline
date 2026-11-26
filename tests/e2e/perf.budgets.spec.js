@@ -50,9 +50,18 @@ for (const city of CITIES) {
 for (const scene of SCENES) {
   test(`scene ${sceneName(scene)}: draw counts and render on demand`, async ({ page }) => {
     test.setTimeout(300_000); // a Las Vegas night scene on SwiftShader passed the default two minutes under load
-    await boot(page, scene.city);
+    // the level chosen in the address, not 'auto': on a busy machine the fill-rate benchmark settles on Low half a
+    // second after the page is ready, and Low has other programs and textures than High (28 and 35 for 20 and 39 on
+    // lv-strat-day): 8 to 14 of 30 runs differed from the record by that alone (26 Nov 2026). In the address and not
+    // by quality.set() after the boot: a change of level leaves the programs of the level before (8 more), so a page
+    // that had already gone to Low came back to High with 29 programs for 21
+    await boot(page, scene.city, 'q=high'); // src/render/setupQuality.js: ?q= chooses the level for the visit
+    const renderer = await page.evaluate(() => {
+      const s = window.__skyline;
+      return s.backend + (/swiftshader|llvmpipe|software/i.test(s.quality.gpu || '') ? '-software' : '');
+    });
+    expect(await page.evaluate(() => window.__skyline.quality.level)).toBe('high');
     await stage(page, scene);
-    const info = await page.evaluate(() => window.__skyline.perf.info());
     // anything the staging asked for (shadows, then the view tiles 400 ms later) is drawn first. Wait for the loop
     // itself to say so: on a loaded machine a software frame takes seconds, and a fixed sleep let the staged frame
     // land in the idle count
@@ -60,6 +69,20 @@ for (const scene of SCENES) {
     await page.evaluate(() => window.__skyline.loop.settle());
     await sleep(600);
     await page.evaluate(() => window.__skyline.loop.settle());
+    // the far terrain shadow finishes on its own time, and makes and frees programs and targets as it goes
+    await page.evaluate(() => (window.__skyline.shadows ? window.__skyline.shadows.debug.terrainSettled() : null));
+    await page.evaluate(() => window.__skyline.loop.settle());
+    // the counts of one plain frame of the settled scene. Read straight after staging they were those of whichever
+    // frame came last: one that redrew a cascade, or the view tiles' (1,542 calls for 286), or one from the middle of
+    // the terrain shadow's march (26 programs and 35 textures for 20 and 39): 8 of 30 runs differed (26 Nov 2026)
+    const info = await page.evaluate(async () => {
+      const s = window.__skyline;
+      const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      s.invalidate();
+      await frame();
+      await s.loop.settle();
+      return s.perf.info();
+    });
     // held still, nothing may render
     const f0 = await page.evaluate(() => window.__skyline.perf.frames());
     await sleep(IDLE_MS);
@@ -69,14 +92,21 @@ for (const scene of SCENES) {
     await sleep(500);
     // the frame that un-freezing asks for is drawn before counting (when nothing animates, the loop goes idle again)
     if (!(await page.evaluate(() => window.__skyline.attractions.animating()))) await page.evaluate(() => window.__skyline.loop.settle());
-    const f1 = await page.evaluate(() => window.__skyline.perf.frames());
-    await sleep(IDLE_MS);
-    const { live, animating } = await page.evaluate((start) => ({ live: window.__skyline.perf.frames() - start, animating: window.__skyline.attractions.animating() }), f1);
+    // the five seconds timed in the page, not by a sleep here between two calls into it: on a busy machine those
+    // calls took up to a second, and 30 frames a second over six seconds read as 167 to 182 frames against 152
+    // (3 runs of 30 at a load of 31 to 37; a trace in the page showed 151 frames in 5 s every time, 26 Nov 2026)
+    const { live, animating } = await page.evaluate((ms) => new Promise((done) => {
+      const s = window.__skyline, f0 = s.perf.frames(), t0 = performance.now();
+      const tick = () => (performance.now() - t0 < ms ? requestAnimationFrame(tick) : done({ live: s.perf.frames() - f0, animating: s.attractions.animating() }));
+      requestAnimationFrame(tick);
+    }), IDLE_MS);
     const measured = { info, idleFrozen, animatingInView: animating };
     test.info().annotations.push({ type: 'scene', description: JSON.stringify({ ...measured, live }) });
-    if (UPDATING) return writeJsonAt(BUDGETS, ['scenes', sceneName(scene)], measured);
-    const budget = budgets.scenes?.[sceneName(scene)];
-    expect(budget, 'no budget yet; run pnpm test:perf:budgets:update').toBeDefined();
+    // by renderer: a software rasterizer draws fewer shadow cascades and a coarser far terrain shadow than a GPU
+    // (src/render/shadows.js), so its counts are its own. 'webgl2-software' is what CI runs
+    if (UPDATING) return writeJsonAt(BUDGETS, ['scenes', renderer, sceneName(scene)], measured);
+    const budget = budgets.scenes?.[renderer]?.[sceneName(scene)];
+    expect(budget, `no budget yet for ${renderer}; run pnpm test:perf:budgets:update (software) or test:perf:budgets:update:gpu`).toBeDefined();
     expect(info).toEqual(budget.info);
     expect(idleFrozen).toBe(0);
     expect(animating).toBe(budget.animatingInView);

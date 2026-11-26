@@ -6,6 +6,7 @@
       "lon": -111.8919
     },
     "originNote": "Temple Square",
+    "pinnedSun": [100, 32],
     "tz": "America/Denver",
     "icao": "KSLC",
     "iemStation": "SLC",
@@ -104,6 +105,7 @@
       "lon": -115.1728
     },
     "originNote": "Las Vegas Boulevard at Flamingo Road",
+    "pinnedSun": [110, 32],
     "tz": "America/Los_Angeles",
     "icao": "KLAS",
     "iemStation": "LAS",
