@@ -9,11 +9,7 @@ test.describe.configure({ timeout: FLIGHT_TIMEOUT });
 for (const backend of ['webgpu', 'webgl2']) {
   test(`${backend}: enter, play, scrub both ways, pause, leave, and the map is as it was`, async ({ page }) => {
     const problems = watchConsole(page);
-    // the level chosen (q=high), not 'auto': the governor (src/render/quality.js frame(), the automatic choice only)
-    // lowers the render scale and then the level when Fly's frames are slow on a busy machine, and the map after Fly is
-    // then drawn on Low or at 0.9 of its pixels (10 to 20 % of pixels changed, both before and after the merge of Fly
-    // into plan 01's join, 3 of 4 runs at two workers); this spec is about what Fly gives back, not about the governor
-    await openFlight(page, `city=lv&q=high&backend=${backend === 'webgl2' ? 'webgl' : backend}`); // the address says webgl
+    await openFlight(page, `city=lv&backend=${backend === 'webgl2' ? 'webgl' : backend}`); // the address says webgl
     expect(await page.evaluate(() => window.__skyline.perf.gpu().backend)).toBe(backend);
     // the level chosen, not 'auto', as in orbit.spec.js: on a busy machine the governor lowers the render scale to 0.9
     // during the flight and the idle map never draws the ten fast frames that raise it, so the map came back with

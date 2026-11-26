@@ -713,6 +713,9 @@ export function createShadows(app) {
    * was: the tiles then showed no shadows, or a band of the main view's, depending on what the visitor had done.
    */
   shadows.fitNow = () => {
+    // with no key light the cascades are closed (update()): nothing to fit or draw
+    const key = env.state && env.state.key;
+    if (!key || key.body === 'none') return;
     forceAll = true;
     shadows.update({ nowMs: performance.now() });
     // three draws a shadow map once per camera per animation frame (ShadowNode.updateBefore, its _cameraFrameId) and
