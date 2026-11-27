@@ -249,6 +249,10 @@ export function createCloudSystem(app) {
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
+      // the inside meshes were shown for the priming frame only: hidden again now, not at the next update (a draw with
+      // no update between, Drive's capture after a seek, drew them from outside the layer: a trace of cloud, one level
+      // on a few pixels of road)
+      for (const m of shells.meshes.slice(4)) m.visible = false;
       // a frame only if it shows something new: the inside meshes draw only with the camera in a layer. Unconditional,
       // it drew one frame after the loop had settled whenever the compile finished late (the "still" spec's paused
       // frame, one run in eight: the default view of Las Vegas is within 3 km of a cumulus base)
