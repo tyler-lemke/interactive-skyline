@@ -31,6 +31,16 @@ async function at(page, t) {
   await page.evaluate(() => window.__skyline.loop.settle());
 }
 
+/**
+ * The environment at `t` without drawing a frame (the clock set, the state built: what the key light, the sky and the
+ * prior read). For the WebGL2 runs' scrubs: their frames are the WebGPU run's to check (the same node), and on a
+ * software rasterizer, where a frame takes seconds, a scrub that drew every step took 10 to 14 minutes a test.
+ */
+const stateAt = (page, t) => page.evaluate((t) => {
+  const s = window.__skyline; s.env.enterClock(); s.clock.set(t); const st = s.env.update();
+  return { f: st.sun.eclipsedFraction, h: st.sky.horizontalLux, light: st.moon.eclipseLight, umbra: s.env.ephemeris.at(st.timeMs).moon.umbra };
+}, t);
+
 /** The camera 3 km over the map looking along `dir` (apparent, scene axes), vertical field `fov` degrees. */
 async function aim(page, dir, fov, { height = 3000 } = {}) {
   await page.evaluate(async ({ dir, fov, height }) => {
@@ -162,19 +172,18 @@ for (const backend of ['webgpu', 'webgl']) {
       expect(side).toBeLessThan(15);
 
       // a scrub through the eclipse, 5 minutes a step: the numbers, the ground and the disc's light
+      // (drawn on WebGPU only: the WebGL2 runs read the numbers alone, stateAt says why)
       const series = { f: [], h: [], disc: [] };
       for (let k = -24; k <= 24; k++) {
         const time = t + k * 300e3;
+        if (backend !== 'webgpu') { const st = await stateAt(page, time); series.f.push(st.f); series.h.push(st.h); continue; }
         await at(page, time);
         const st = await page.evaluate(() => { const s = window.__skyline.env.state; return { f: s.sun.eclipsedFraction, h: s.sky.horizontalLux, dir: [s.sun.dir.x, s.sun.dir.y, s.sun.dir.z], r: s.sun.angularRadiusRad }; });
         series.f.push(st.f); series.h.push(st.h);
-        // the disc's light: a 21 x 21 grid over it (a coarser one aliases as the Moon's edge crosses its points). On
-        // WebGPU only: WebGL2 reads a probe back about ten times slower (the run took 7 minutes), and the node is the same
-        if (backend === 'webgpu' || k % 6 === 0) await aim(page, st.dir, 3);
-        if (backend === 'webgpu') {
-          const d = (await grid(page, st.r, 21)).samples.filter((p) => Math.hypot(p.u, p.v) < 0.97 * st.r);
-          series.disc.push(d.reduce((a, p) => a + p.L, 0) / d.length);
-        }
+        // the disc's light: a 21 x 21 grid over it (a coarser one aliases as the Moon's edge crosses its points)
+        await aim(page, st.dir, 3);
+        const d = (await grid(page, st.r, 21)).samples.filter((p) => Math.hypot(p.u, p.v) < 0.97 * st.r);
+        series.disc.push(d.reduce((a, p) => a + p.L, 0) / d.length);
         if (k % 6 === 0) shots.push({ label: `${hhmm(time)} the Sun, ${(st.f * 100).toFixed(0)} % (as through a filter)`, url: await filtered(page) });
       }
       info.annotations.push({ type: 'scrub (5 min steps)', description: JSON.stringify({ f: series.f.map((x) => +x.toFixed(4)), h: series.h.map((x) => Math.round(x)), disc: series.disc.map((x) => +x.toPrecision(4)) }) });
@@ -241,8 +250,10 @@ for (const backend of ['webgpu', 'webgl']) {
     expect(side).toBeLessThan(20);
 
     // a scrub from before P1 to after P4, 6 minutes a step: the disc's light, in magnitudes, has no step
+    // (drawn on WebGPU only: the WebGL2 runs read the Moon's light from the environment, stateAt says why)
     const mags = [], lights = [];
     for (let time = Date.parse(LUNAR.p1Ut1) - 1200e3; time <= Date.parse(LUNAR.p4Ut1) + 1200e3; time += 360e3) {
+      if (backend !== 'webgpu') { lights.push((await stateAt(page, time)).light); continue; }
       const m = await moonAt(time, 7);
       mags.push(-2.5 * Math.log10(m.mean)); lights.push(m.light);
       if ([Date.parse(LUNAR.u2Ut1), Date.parse(LUNAR.u3Ut1), Date.parse(LUNAR.u4Ut1) - 1200e3].some((c) => Math.abs(time - c) < 180e3)) shots.push({ label: `${hhmm(time)} umbra ${(m.umbra * 100).toFixed(0)} %`, url: await shot(page) });
@@ -250,11 +261,12 @@ for (const backend of ['webgpu', 'webgl']) {
     info.annotations.push({ type: 'scrub (6 min steps): the disc in magnitudes', description: JSON.stringify(mags.map((x) => +x.toFixed(2))) });
     expect(steps(mags, 0.15)).toEqual([]);
     expect(steps(lights.map((l) => -2.5 * Math.log10(l)), 0.15)).toEqual([]);
-    // a wider view at greatest, as one would see it
+    // a wider view at greatest, as one would see it (for the sheet, the WebGPU run's)
+    if (backend !== 'webgpu') return;
     await at(page, greatest);
     await aim(page, mid.dir, 20, { height: 300 });
     shots.push({ label: `${hhmm(greatest)} greatest, 20 deg view`, url: await shot(page) });
-    if (backend === 'webgpu') await sheet(page, `Total lunar eclipse of 14 March 2025 from Las Vegas (umbral magnitude ${LUNAR.umbralMagnitude})`, shots, info.outputPath('eclipse-2025-03-14.png'));
+    await sheet(page, `Total lunar eclipse of 14 March 2025 from Las Vegas (umbral magnitude ${LUNAR.umbralMagnitude})`, shots, info.outputPath('eclipse-2025-03-14.png'));
   });
 }
 
