@@ -53,9 +53,17 @@ export function initClouds(app) {
       const s = app.env.state;
       const cloudy = app.env.mode === 'clock' && s && s.weather.clouds.length > 0;
       if (!cloudy && !system) return;
-      if (system && system.settled()) return;
+      if (system && system.settled()) break;
       app.invalidate();
       await new Promise((r) => setTimeout(r, 50));
+    }
+    // the sky cube shows the clouds (C11) and is redrawn as the sky's tables are, twice on a seek: which of its redraws
+    // was last depended on the path to the pose (Drive's dry glass: four faces differed at the last bit after a second
+    // seek to the same place and time). Drawn once more now, at the settled pose, from the settled state
+    if (app.atmosphere && app.atmosphere.refreshSkyCube) {
+      const n = app.atmosphere.stats.skyCube;
+      app.atmosphere.refreshSkyCube();
+      for (let k = 0; k < 20 && app.atmosphere.stats.skyCube === n; k++) { app.invalidate(); await new Promise((r) => requestAnimationFrame(r)); }
     }
   };
   app.env.cloudsSettled = app.cloudsSettled; // additive (section 11.4): what a mode's own settle waits for

@@ -387,6 +387,31 @@ test('lv drive cabin: mirrors show the road behind on the correct side; settled 
 });
 
 // Rain on the windshield (plan 02, D8.2): drops, film and wipers are a pure function of simulation time, so the same
+
+/** In the page: a hash of every table the frame samples (the atmosphere's, the haze volume, the sky cube's faces, the cloud
+ * shadow map, the sky glow's and the ground light's textures), the cascades' fits, and the exposure and white balance. */
+const tableHashes = (page) => page.evaluate(async () => {
+  const sk = window.__skyline, R = sk.renderer, H = {};
+  const fnv = (arr) => { const u = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let h = 2166136261; for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
+  const rt = async (t, face = 0) => { try { return fnv(await R.readRenderTargetPixelsAsync(t, 0, 0, t.width, t.height, 0, face)); } catch (e) { return 'unreadable'; } };
+  const dt = (tex) => (tex && tex.image && tex.image.data ? fnv(tex.image.data) : 'no data');
+  const A = sk.atmosphere;
+  if (A) {
+    H.transmittance = await rt(A.luts.transmittance); H.multiScatter = await rt(A.luts.ms);
+    for (let i = 0; i < A.luts.views.length; i++) H[`skyView${i}`] = await rt(A.luts.views[i]);
+    H.haze = await rt(A.froxels.target);
+  }
+  if (sk.uniforms.skyCubeTarget) for (let f = 0; f < 6; f++) H[`cube${f}`] = await rt(sk.uniforms.skyCubeTarget, f);
+  if (sk.clouds && sk.clouds.shadow) H.cloudShadowMap = await rt(sk.clouds.shadow.target);
+  if (sk.shadows && sk.shadows.debug && sk.shadows.debug.cascades) for (const c of sk.shadows.debug.cascades()) H[`cascade${c.i}`] = JSON.stringify([c.win, c.half, c.texel, c.centre, c.renders]);
+  if (sk.night) {
+    for (const [k, v] of Object.entries(sk.night.skyglow.textures || {})) H[`glow.${k}`] = Array.isArray(v) ? v.map(dt).join(',') : dt(v && v.value ? v.value : v);
+    for (const [k, v] of Object.entries(sk.night.ground || {})) if (v && v.value && v.value.isTexture) H[`ground.${k}`] = dt(v.value);
+  }
+  H.exposure = String(sk.uniforms.exposure.value); H.whiteBalance = String(sk.pipeline.whiteBalance);
+  return H;
+});
+
 // time gives the same pixels over the glass after seeking away and back; dry, the rain layer draws nothing.
 test('lv drive cabin: rain on the glass is the same at the same time; dry leaves the glass as it was', async ({ page }) => {
   const problems = watchConsole(page);
@@ -461,8 +486,13 @@ test('lv drive cabin: rain on the glass is the same at the same time; dry leaves
     expect(dry.mode).toBe('off');
     expect(dry.dropCount).toBe(0);
     expect(dry.raining).toBe(false); // the layer draws nothing (on plan 01's renderer a uniform, not the meshes' visibility)
+    const hashesDry = await tableHashes(page);
     const without = await glassPixels({ ...here, rain: 0, glass: false });
-    expect(differ(dry, without, 0)).toBe(0);
+    const hashesWithout = await tableHashes(page);
+    const share = differ(dry, without, 0);
+    // (on a failure, what the frame samples, hashed at both captures: the first that differs names the stage)
+    if (share > 0) console.log('dry glass: tables that differ between the two captures', JSON.stringify(Object.keys(hashesDry).filter((k) => hashesDry[k] !== hashesWithout[k]).map((k) => [k, hashesDry[k], hashesWithout[k]])));
+    expect(share).toBe(0);
     await glassPixels({ ...here, rain: 0, glass: true });
   });
 
