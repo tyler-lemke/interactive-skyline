@@ -470,6 +470,7 @@ export function createCloudSystem(app) {
 
     /** Before each draw, for the camera that draws. */
     prepareCamera(camera) {
+      let hazeKeyed = false;
       if (!field || !shells) return;
       // not compiled yet and cloudy: this frame starts the pipelines (the clouds at zero opacity)
       const compiling = !!compile && compile.hooked;
@@ -524,7 +525,7 @@ export function createCloudSystem(app) {
         cubeShells.setFog(0, [0, 0, 0]);
         const d = layers[0] ? layers[0].displacement : [0, 0];
         atm.cubeExtra.key = `${summaryKey}|${fade.toFixed(2)}|${Math.round(d[0] / 200)},${Math.round(d[1] / 200)}|${L ? L.key.lux.toPrecision(2) : ''}`;
-        atm.cloudKey = `${stats.shadowDraws}|${fade.toFixed(2)}|${rainKey}`; // the haze volume follows the shadow map (and the rain)
+        hazeKeyed = true; // (the haze volume's key: set at the end of the update, after the shadow map and the rain)
       }
       if (shells.setFog) {
         // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
@@ -560,6 +561,10 @@ export function createCloudSystem(app) {
       const mu = keyDir.y;
       shadow.setMeans(summary, mu);
       if (shadow.update(renderer, { camPos: cam, light: keyDir, layers, key: `${summaryKey}`, groundR })) stats.shadowDraws++;
+      // the haze volume follows the shadow map and the rain: keyed after the map's update in this preparation (the
+      // atmosphere builds the haze right after it). Keyed before it, a redraw of the map reached the haze a frame later, and a capture after the loop settled drew the old haze (Drive's
+      // dry glass: five pixels of road a level off)
+      if (hazeKeyed) atm.cloudKey = `${stats.shadowDraws}|${fade.toFixed(2)}|${rainKey}`;
       stats.frames++;
     },
 
