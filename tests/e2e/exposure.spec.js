@@ -35,7 +35,9 @@ test('scrubbing noon to midnight to noon: no frame jumps in brightness', async (
     s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: 12, minute: 0 });
   });
   await frames(page, 6);
-  const start = await page.evaluate(() => window.__skyline.clock.timeMs);
+  // the view tiles held, as a hand on the scrubber holds them (window.__skyline.tiles): on a software rasterizer each
+  // step's two frames take seconds and the tiles were drawn again after every step, three scenes more a step (19 minutes)
+  const start = await page.evaluate(() => { window.__skyline.tiles.hold(true); return window.__skyline.clock.timeMs; });
   const STEP = 20 * 60e3, N = 36; // 20 minutes a step, 12 hours each way
   const luma = [];
   for (let i = 0; i <= 2 * N; i++) {
@@ -44,6 +46,7 @@ test('scrubbing noon to midnight to noon: no frame jumps in brightness', async (
     await frames(page, 2);
     luma.push(await meanLuma(page));
   }
+  await page.evaluate(() => window.__skyline.tiles.hold(false));
   const bad = [];
   for (let i = 1; i < luma.length - 1; i++) {
     const m = (luma[i - 1] + luma[i + 1]) / 2, r = luma[i] / Math.max(m, 1e-4);
