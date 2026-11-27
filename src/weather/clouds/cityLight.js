@@ -28,3 +28,13 @@ export function cityLightNode(skyglow, Q, groundR) {
   const f = skyglow.nodes.fluence(Q.sub(vec3(0, groundR, 0)));
   return vec3(...CITY_RGB).mul(f.w.mul(0.25).add(max(f.y, 0).mul(0.5)));
 }
+
+/**
+ * Phase 7: the radiance an isotropic scatterer at world `P` (metres; y above the city's ground) gives off per unit of
+ * its scattering, from the city's light: the scalar illuminance over 4 pi (cd/m2 rgb, not pre-exposed), in the city
+ * light's colour. The rain against the sky (rain/shafts.js) and the rain in the haze march (froxels' rain hook) use it.
+ */
+export function cityRadianceNode(skyglow, P) {
+  if (!skyglow) return vec3(0);
+  return vec3(...CITY_RGB).mul(skyglow.nodes.fluence(P).w.div(4 * Math.PI));
+}

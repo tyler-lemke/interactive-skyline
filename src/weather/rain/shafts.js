@@ -18,7 +18,6 @@ import {
 import { Color } from 'three';
 import { exposure } from '../../render/materials/shared.js';
 import { CORE_REACH } from '../precipitation.js';
-import { CITY_RGB } from '../clouds/cityLight.js';
 
 export const SAMPLES = 16;
 export const MAX_DISTANCE_M = 60000;
@@ -27,10 +26,10 @@ const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g
 
 /**
  * `field` (field.js), `atm` (the atmosphere: luts, A, froxels), `cn` (the cloud nodes: the Sun's direction and its
- * light above the atmosphere), `cloudShadow(posWorld)` (the lookup's node) or null, `cityFluence(posWorld)` (phase 4's
- * fluence volume: vec4 net flux, scalar illuminance, lux) or null.
+ * light above the atmosphere), `cloudShadow(posWorld)` (the lookup's node) or null, `cityLight(posWorld)` (the city's
+ * light an isotropic scatterer there gives off per unit scattering, cd/m2 rgb: clouds/cityLight.js cityRadianceNode) or null.
  */
-export function createRainShafts(field, atm, cn, { cloudShadow = null, cityFluence = null } = {}) {
+export function createRainShafts(field, atm, cn, { cloudShadow = null, cityLight = null } = {}) {
   const F = field.U, { A, luts } = atm, C = cn.U;
   /** the sky's light under the clouds (lux, not pre-exposed): the isotropic part of the drops' light */
   const ambientLux = rg(new Color(0, 0, 0), 'rnAmbient');
@@ -73,7 +72,7 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null, cityFluen
             let J = vec3(C.sunToa).mul(Tsun).mul(shadow).mul(pS).add(vec3(ambientLux).mul(overhead).div(Math.PI));
             // the city's light, isotropic: the scalar illuminance over 4 pi (without it the rain at night under a deck the
             // city lights took the deck's light out and put none back: black toward the horizon, High's rain preset at 22:00)
-            if (cityFluence) J = J.add(vec3(...CITY_RGB).mul(cityFluence(P).w.div(4 * Math.PI)));
+            if (cityLight) J = J.add(cityLight(P));
             const w = T.mul(a);
             tIn.assign(select(a.greaterThan(1e-4), min(tIn, t.sub(dt.mul(0.5))), tIn));
             L.addAssign(w.mul(J));

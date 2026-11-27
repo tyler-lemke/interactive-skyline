@@ -25,7 +25,8 @@ import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
 import { createStreaks, createStreakLayers, densityFor, flashLux } from '../rain/streaks.js'; // phase 7
 import { envelope, glowEnvelope } from '../lightning.js'; // phase 7
 import { createBolts } from '../rain/bolt.js'; // phase 7
-import { cityLightNode, cityLuxCpu } from './cityLight.js';
+import { cityLightNode, cityLuxCpu, cityRadianceNode } from './cityLight.js';
+import { exposure } from '../../render/materials/shared.js'; // phase 7
 import { createShafts } from './shafts.js';
 
 /** Fade in and out over this long (wall time). */
@@ -290,7 +291,7 @@ export function createCloudSystem(app) {
     if (!rain) {
       // virga hangs from the lowest layer (layer set 0: the field's layers are sorted by base)
       const field = createRainField({ coverageAt: (xz) => cn.coverage(cn.U.layerSets[0], xz, 2) });
-      const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, cityFluence: skyglow ? (P) => skyglow.nodes.fluence(P) : null });
+      const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, cityLight: skyglow ? (P) => cityRadianceNode(skyglow, P) : null });
       scene.add(shafts.mesh);
       rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null }, drawn: { shafts: 0, streaks: 0 }, skipped: { shafts: false, streaks: false } };
       countDraws(shafts.mesh, 'shafts');
@@ -409,7 +410,8 @@ export function createCloudSystem(app) {
     const R = rainFor();
     const rates = sh ? [sh.rateMmH || 0, sh.aloftMmH || 0, ...sh.cores.map((c) => c.rateMmH)] : [0];
     R.field.update(any ? sh : null, env.state.wind, rainFallSpeedMs(Math.max(...rates, 1)), groundM);
-    if (any && !R.hazeOn) { atm.froxels.setRainMedium(R.field.sigmaKm); R.hazeOn = true; }
+    // the rain in the haze march, and (phase 7) the city's light it scatters there, pre-exposed as the march's lights are
+    if (any && !R.hazeOn) { atm.froxels.setRainMedium(R.field.sigmaKm, skyglow ? (P) => cityRadianceNode(skyglow, P).mul(exposure) : null); R.hazeOn = true; }
     // (only once the clouds' own compile is done: its hook on the pipelines would otherwise be the "original" this one
     // restores, after it had finished)
     if (any && !R.ready && !R.compile.promises && stats.compiled && !(compile && compile.hooked)) {

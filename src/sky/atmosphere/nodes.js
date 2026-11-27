@@ -10,7 +10,7 @@
 import { Vector3 } from 'three';
 import {
   uniform as tslUniform, renderGroup, float, vec2, vec3, exp, max, min, abs, clamp, sqrt, smoothstep, dot, pow, sign,
-  texture, Loop, int, select,
+  texture, Loop, int, select, If,
 } from 'three/tsl';
 import { TRANSMITTANCE_SIZE, MULTISCATTER_SIZE, SUN_ANGULAR_RADIUS, MS_STORAGE_SCALE } from './cpu.js';
 
@@ -122,7 +122,7 @@ export function atmosphereNodes(U) {
  * it), `shadow` (fn(sampleIndexT: node, positionKm: node) -> float node, the light's visibility at a sample, e.g. the
  * far terrain shadow; key light only), `msScale` (float node: the multiple-scattering term's scale; phase 6's clouds). Returns { L, T, f } nodes (vec3).
  */
-export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null, medium = null }) {
+export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null, medium = null, mediumLight = null }) {
   const r0 = pos.length();
   const mu0 = dot(pos, dir).div(r0);
   const hitsGround = A.intersectsGround(r0, mu0);
@@ -172,6 +172,14 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
       if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE).mul(msScale || 1)); // phase 6: msScale, the clouds' dimming of the sky's light
       S = S.add(term.mul(l.weight));
     });
+    // phase 7: the light the rain scatters besides the Sun's and the Moon's (mediumLight(t, P): pre-exposed rgb per km^-1,
+    // isotropic; the city's at night), only where there is rain (a scene without rain compiles none of this: medium is
+    // null; with rain, a dry stretch skips the lookup)
+    if (rain && mediumLight) {
+      const own = vec3(0).toVar();
+      If(rain.greaterThan(1e-6), () => { own.assign(mediumLight(t, P).mul(rain)); });
+      S = S.add(own);
+    }
     const st = exp(ext.mul(dt).negate());
     const e = max(ext, vec3(1e-9));
     L.addAssign(thr.mul(S.sub(S.mul(st)).div(e)));
