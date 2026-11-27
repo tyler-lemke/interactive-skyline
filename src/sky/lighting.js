@@ -131,12 +131,7 @@ export function createSkyLight(atm) {
       const rgb = body && body.lux > 0 ? body.rgb.map((x) => x / body.lux) : [1, 1, 1];
       const toa = k.body === 'sun' ? cached.sunToa : k.body === 'moon' ? cached.moonToa : { lux: 0, rgb: [1, 1, 1] };
       v.copy(k.dir);
-      // the clear sky's light at this Sun, behind the clouds (null without clouds): what the highlight's tint is relative to
-      // (src/render/look.js highlightScale, decision 72)
-      const cb = k.body === 'sun' ? cached.sunDirect : k.body === 'moon' ? cached.moonDirect : null;
-      const clear = lit === cached ? null
-        : { keyLux: cb ? cb.lux * k.weight : 0, skyLux: cached.skyLux, directLux: cached.directLux, skyHorizonCdM2: cached.skyHorizonCdM2 };
-      return { ...lit, clear, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG, toaLux: toa.lux * (k.weight || 0), toaRgb: toa.rgb, dir: v.clone() } };
+      return { ...lit, key: { lux, rgb, altDeg: Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG, toaLux: toa.lux * (k.weight || 0), toaRgb: toa.rgb, dir: v.clone() } };
     },
   };
 }
