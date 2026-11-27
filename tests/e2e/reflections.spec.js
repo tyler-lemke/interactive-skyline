@@ -3,7 +3,7 @@
 // bloom. Probes on the road under the Sphere, 1.7 m over Las Vegas Boulevard looking north, the rain preset's history
 // at 22:00 (the ground soaked, the air dry: no streaks in the way).
 //
-// GPU project (`--project=gpu-functional`): probes and a timing.
+// GPU project (`--project=gpu-functional`): probes.
 import { test, expect } from '@playwright/test';
 import { boot } from '../helpers/app.js';
 
@@ -91,23 +91,4 @@ test('webgl, Low: the mirrored bloom streaks the wet road below the Sphere', asy
   expect(Math.max(...r.wet.map((v, i) => v / r.dry[i])), 'wet against dry, under the Sphere').toBeGreaterThan(3);
 });
 
-test('webgpu, High: the trace costs under 1.2 ms', async ({ page }) => {
-  test.skip(software(), 'a timing on the GPU');
-  await boot(page, 'lv', 'backend=webgpu&q=high');
-  await wetStrip(page);
-  const ms = await page.evaluate(async () => {
-    const s = window.__skyline, f = { renderer: s.renderer }, run = () => s.reflections.surface.updateBefore(f);
-    const out = [];
-    for (let rep = 0; rep < 5; rep++) {
-      for (let k = 0; k < 5; k++) run();
-      await s.perf.sync();
-      const t0 = performance.now();
-      for (let k = 0; k < 100; k++) run();
-      await s.perf.sync();
-      out.push((performance.now() - t0) / 100);
-    }
-    return out.sort((a, b) => a - b);
-  });
-  console.log('trace ms', ms.map((x) => x.toFixed(3)).join(' '));
-  expect(ms[2], 'median of five batches of 100').toBeLessThan(1.2);
-});
+// (the trace's cost, under 1.2 ms, is gated in tests/e2e/weather.perf.timing.spec.js, under the timing project's hold)

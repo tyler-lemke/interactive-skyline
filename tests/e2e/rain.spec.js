@@ -387,14 +387,15 @@ test('still: paused, the rain is a function of its instant (the same picture twi
   expect(reload.share, 'the same picture after a reload').toBeLessThan(0.001);
 });
 
-// The first rain's arrival: from clear to the rain preset, every animation frame's interval after the switch stays
-// under 250 ms on both backends (the clouds' programs, the rain's sky pass and drops, the lit materials' wet variants
-// are built off to the side). The switch itself (env.freeze, synchronous) is recorded beside it, not gated: its time is
-// the atmosphere's CPU reference rebuilt for the new medium (createAtmosphereCpu, about 205 of 217 ms on WebGL2), the sky
-// branch's to move. Before the rain's sky pass was built as a loop, its shader's build alone took 353 to 381 ms here.
+// The first rain's arrival (S25), as counts: from clear to the rain preset, every render pipeline created after the switch
+// is created with the renderer's promise list (asynchronously: none blocks a frame), and no frame builds more than one
+// of the large parts (the rain's sky pass, its drops, the clouds' slabs and inside slab: one large program a frame,
+// S15). The frame times and the switch's own are recorded, ungated: a limit in milliseconds on a shared machine measures
+// the machine (this gate read 233 to 1,228 ms at loads 15 to 53 for code that reads 144 and 214 at rest); the limits are
+// in tests/e2e/weather.perf.timing.spec.js, under the timing project's hold.
 for (const backend of ['webgpu', 'webgl']) {
-  test(`${backend}: from clear to rain, no frame over 250 ms after the switch`, async ({ page }) => {
-    test.skip(software(), 'frame times on the GPU');
+  test(`${backend}: from clear to rain, the pipelines built off the frame, one large part a frame`, async ({ page }) => {
+    test.skip(software(), 'the GPU backends\' pipelines');
     await boot(page, 'lv', `backend=${backend}&q=high`);
     const r = await page.evaluate(async () => {
       const s = window.__skyline;
@@ -402,25 +403,42 @@ for (const backend of ['webgpu', 'webgl']) {
       s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'clear', seed: 1 });
       for (let i = 0; i < 60; i++) { s.invalidate(); await new Promise((d) => requestAnimationFrame(d)); }
       await s.loop.settle();
-      await new Promise((d) => requestAnimationFrame(d));
+      const P = s.renderer._pipelines, original = P._getRenderPipeline, made = [];
+      P._getRenderPipeline = function (ro, ...rest) {
+        made.push({ f: s.loop.frames, what: ro.material.name || ro.material.type, async: rest.some((x) => Array.isArray(x)) });
+        return original.call(this, ro, ...rest);
+      };
+      const f0 = s.loop.frames;
       const tf = performance.now();
       s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'rain', seed: 1 });
       const freezeMs = performance.now() - tf;
       const frames = [];
       let last = performance.now();
       const t0 = last;
-      while (performance.now() - t0 < 15000) {
+      // until the rain's sky pass and the wet variants are in (at least 15 s, at most 90: a busy machine builds slower)
+      const done = () => !!(s.clouds && s.clouds.stats.rain && s.clouds.stats.rain.ready) && !!(s.wetVariants && s.wetVariants.stats.state === 'swapped');
+      while (performance.now() - t0 < 15000 || (!done() && performance.now() - t0 < 90000)) {
         s.invalidate();
         await new Promise((d) => requestAnimationFrame(d));
         const now = performance.now(); frames.push(now - last); last = now;
       }
+      P._getRenderPipeline = original;
       const sorted = [...frames].sort((a, b) => b - a);
-      return { freezeMs, worst: sorted.slice(0, 5).map((x) => +x.toFixed(0)), frames: frames.length,
-        rain: s.env.state.rain.rateMmH, clouds: !!s.clouds && s.clouds.settled(), variants: s.wetVariants && s.wetVariants.stats.state };
+      return { made: made.map((m) => ({ ...m, f: m.f - f0 })), freezeMs: Math.round(freezeMs), worst: sorted.slice(0, 5).map(Math.round),
+        rain: s.env.state.rain.rateMmH, shafts: !!(s.clouds && s.clouds.stats.rain && s.clouds.stats.rain.ready), variants: s.wetVariants && s.wetVariants.stats.state, ms: Math.round(performance.now() - t0) };
     });
-    console.log(`${backend} first rain`, JSON.stringify(r));
-    test.info().annotations.push({ type: 'first rain', description: JSON.stringify(r) });
+    const sync = r.made.filter((m) => !m.async);
+    const perFrame = new Map();
+    for (const m of r.made) if (/^(rain shafts|rain streaks|cloud slabs)/.test(m.what)) { const k = perFrame.get(m.f) || new Set(); k.add(m.what); perFrame.set(m.f, k); }
+    const crowded = [...perFrame.entries()].filter(([, k]) => k.size > 1).map(([f, k]) => `${f}: ${[...k].join(', ')}`);
+    const summary = { recordedMs: r.ms, pipelines: r.made.length, sync: sync.map((m) => m.what), crowded, freezeMs: r.freezeMs, worstFramesMs: r.worst, rain: r.rain, shafts: r.shafts, variants: r.variants };
+    console.log(`${backend} first rain`, JSON.stringify(summary));
+    test.info().annotations.push({ type: 'first rain (frame times ungated)', description: JSON.stringify(summary) });
     expect(r.rain, 'raining').toBeGreaterThan(0);
-    expect(r.worst[0], 'the worst frame after the switch (ms)').toBeLessThan(250);
+    expect(r.shafts, 'the rain\'s sky pass built').toBe(true);
+    expect(r.variants, 'the wet variants swapped in').toBe('swapped');
+    expect(r.made.length, 'pipelines created after the switch').toBeGreaterThan(0);
+    expect(sync.map((m) => m.what), 'pipelines created without the promise list (blocking a frame)').toEqual([]);
+    expect(crowded, 'frames that built two large parts').toEqual([]);
   });
 }
