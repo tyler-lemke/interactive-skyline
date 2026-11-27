@@ -5,6 +5,7 @@
 import { Fn, varying, positionWorld } from 'three/tsl';
 import { createCloudShadowLookup } from './shadowLookup.js';
 import { wetnessAt, wetLayer, applyWetSurface, W as wetUniforms } from '../rain/wetNodes.js'; // phase 7
+import { bumpSteady } from '../../render/materials/steady.js';
 
 export function initClouds(app) {
   if (!app.atmosphere || !app.pipeline || app.pipeline.legacy) return null;
@@ -18,6 +19,9 @@ export function initClouds(app) {
   app.env.nodes.cloudShadow = lookup.node;
   // phase 7: the wet surfaces' nodes (T7.3, section 11.5), in place from the start as the cloud shadow is (src/weather/rain/wetNodes.js)
   Object.assign(app.env.nodes, { wetness: wetnessAt, wetLayer, applyWetSurface });
+  // the map's texture is swapped when the cloud system draws it (and back at its end): the buildings' steady observer
+  // does not watch a swapped texture, so the shadow map calls this after each swap (src/render/materials/steady.js)
+  lookup.swapped = bumpSteady;
   // the key light's node reads it per fragment, but per vertex (interpolated: the light is km-scale and soft-edged) in a
   // material that says its fragment stage is full (the terrain's: in Drive it had 16 textures without it, the limit on
   // both backends). Per vertex everywhere cost the clear map 6.5 % on WebGPU (every building's vertices); per fragment
