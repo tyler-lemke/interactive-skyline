@@ -3,7 +3,7 @@
 // mechanism of three's SunLight addon and takram's AtmosphereLight): the light's colour and strength come from the
 // atmosphere per fragment, the top-of-atmosphere illuminance (the light's colour x intensity, set by the look while
 // the pipeline draws) times the transmittance table at the fragment's altitude toward the light, times the far terrain
-// shadow (env.nodes.terrainShadow, filled by T3.6). At sunset the valley floor sees the Sun through about 38 air
+// shadow (env.nodes.terrainShadow, filled by T3.6), times the cloud shadow (env.nodes.cloudShadow, phase 6). At sunset the valley floor sees the Sun through about 38 air
 // masses and a summit 3 km up through about 26: alpenglow, with no special case.
 import { DirectionalLight, Vector3 } from 'three';
 import { DirectionalLightNode } from 'three/webgpu';
@@ -31,10 +31,17 @@ class KeyLightNode extends DirectionalLightNode {
       If(K.terrain.greaterThan(0.5), () => { v.assign(atm.terrainShadow(positionWorld)); });
       return v;
     })() : 1;
-    // with no key light (K.lit 0: its strength is 0) the transmittance and the terrain shadow are not computed
+    // the cloud shadow per fragment (phase 6, env.nodes.cloudShadow: its own uniform branch skips it with no cloud),
+    // beside the cascades (in the light colour three gives) and the far terrain shadow; atm.cloudShadow is set by the
+    // clouds' boot module before the warm-up compiles any material (src/weather/clouds/index.js)
+    const cloud = atm.cloudShadow ? atm.cloudShadow(positionWorld) : null;
+    // with no key light (K.lit 0: its strength is 0) the transmittance and the terrain and cloud shadows are not computed
     const along = Fn(() => {
       const v = vec3(1).toVar();
-      If(K.lit.greaterThan(0.5), () => { v.assign(mix(vec3(1), T.mul(shadow), K.on)); });
+      If(K.lit.greaterThan(0.5), () => {
+        const a = mix(vec3(1), T.mul(shadow), K.on);
+        v.assign(cloud ? a.mul(cloud) : a);
+      });
       return v;
     })();
     return { ...data, lightColor: data.lightColor.mul(along) };

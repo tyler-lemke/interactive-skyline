@@ -133,8 +133,12 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     const s = env.state, c = sky.classic;
     if (physicalSky) {
       const L = skyLight.compute(s, { ...env.ephemeris.at(s.timeMs), eqjToScene: eqjAt(s.timeMs) });
+      current.light = L; // phase 6: the cloud renderers read the light from here
       current.keyLux = L.key.lux; current.keyRgb = L.key.rgb; current.keyAltDeg = L.key.altDeg;
       current.keyToaLux = L.key.toaLux; current.keyToaRgb = L.key.toaRgb;
+      // phase 6, interim (decision C13): the clouds' mean transmission of the key body's beam, until the key light's
+      // node carries the cloud shadow per fragment (with the shadows' merge); 1 with no cloud or once that is wired
+      current.keyCloud = L.clouds && !(atm && atm.keyLightCloudShadow) ? (s.key.body === 'moon' ? L.clouds.beamT.moon : L.clouds.beamT.sun) : 1;
       atm.keyLight.dir.value.copy(L.key.dir);
       // whether there is a key light: the light the node is given (above the atmosphere, x weight), not what reaches the
       // ground (0 just below the horizon while the Sun's weight is not yet: the node would then skip the transmittance
@@ -205,7 +209,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     if (physicalSky) {
       // above the atmosphere: the key light's node multiplies by the transmittance at each fragment (T3.5)
       sky.sun.color.setRGB(...current.keyToaRgb);
-      sky.sun.intensity = current.keyToaLux * k;
+      sky.sun.intensity = current.keyToaLux * k * (current.keyCloud ?? 1);
       const co = sky.probe.sh.coefficients;
       for (let i = 0; i < 9; i++) co[i].set(current.sh[i * 3] * k, current.sh[i * 3 + 1] * k, current.sh[i * 3 + 2] * k);
     } else {
@@ -283,6 +287,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
     get adaptColour() { return adaptColour; },
     set adaptColour(v) { adaptColour = !!v; },
     display, exposure, current, cityLight,
+    /** phase 6: the sky's light (src/sky/lighting.js); the cloud system gives it the clouds (setClouds) */
+    skyLight,
     update(frame) {
       if (env.mode === 'pinned') env.update(); // the pinned state follows settings.night (cached; cheap)
       env.nodes.sync();

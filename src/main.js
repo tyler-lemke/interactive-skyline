@@ -39,6 +39,7 @@ import { initDrive } from './drive/index.js'; // drive seam
 import { createNightSky } from './sky/nightSky.js'; // phase 4, the honest night
 import { initNightRows } from './ui/nightRows.js'; // phase 4
 import { initFlight } from './flight/index.js'; // flight seam
+import { initClouds } from './weather/clouds/index.js'; // phase 6
 import cities from '../data/cities.json';
 
 const app = await createApp(cities);
@@ -106,6 +107,7 @@ initCityMenu(app);
 initSkyPopover(app);
 initTransport(app);
 initWeather(app);
+initClouds(app); // phase 6: clouds, loaded the first time the weather has any
 initNightRows(app); // phase 4: the lights-out slider and the readout in #sky
 
 // ------------------------------------------------------------------ go

@@ -243,6 +243,20 @@ by eight azimuths at eight lights; `offsets.json` is the phase 3 review's run, e
 These specs compare no golden picture: run them on the GPU (`--project=gpu-functional`). `playwright.gpu-dev.config.js`
 runs any spec on the GPU against a build already served on 4933, for iterating.
 
+### Clouds (plan 01, phase 6)
+
+| File | What it checks |
+|---|---|
+| `tests/unit/weather/cloudField.test.js` | the cloud field (T6.1): the maps tile and hold half-float values; realized cover within 0.05 of the request for every genus at eight covers; the column model's fit; a vertical ray's optical depth against its column; advection exact for a turning wind, the same field after any scrub path, continuous across an hourly boundary; storm cells deterministic, as many alive as asked, drifting |
+| `tests/unit/weather/cloudLight.test.js` | the light under cloud layers (T6.2): overcast at noon 5 to 25 klx with no direct Sun; cumulus and cirrus let most of the beam through |
+| `tests/e2e/clouds.spec.js` | clear means free (no chunk, program or texture); overcast noon (5 to 25 klx, no Sun disc); the cloud shadow's share against the cover and the GPU map against the CPU field; night overcast over the Strip against the clear zenith, falling off outward, dark at lights-out (T6.5); `env.at()` inside a deck and a descent through it (T6.6); nothing drawn while paused; two scrub paths, the same clouds; pictures from below, the side, above and 10,668 m (compared where a golden exists; new in phase 6, recorded at the merge) |
+
+Run on the GPU (`--project=gpu-functional`); the probes use the WebGL2 backend (`pipeline.probe` reads zero on the
+WebGPU backend in this harness). Tools in `tools/clouds/`: `cost.mjs` (GPU time per frame clear and under each preset,
+the lower envelope of 200 frames a weather, for each backend and level), `firstframe.mjs` (every frame's interval while
+the first cloud loads, compiles and fades in), `ab-base.mjs` (two builds, interleaved, on the ten clear scenes: frame
+time, or with `--boot` the first frame).
+
 ## Phase 4 (plan 01): the honest night
 
 | Spec / tool | What |

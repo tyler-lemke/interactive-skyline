@@ -543,6 +543,7 @@ export async function createSession(ctx, terrain, hooks, { route: firstRoute, ro
     async whenSettled() {
       if (!pose || !group.visible) await nextFrame(); // seek and show bring the parts up to date at once; otherwise a frame does
       await settledParts();
+      if (plan01.env && plan01.env.cloudsSettled) await plan01.env.cloudsSettled(); // plan 01 phase 6: the weather's clouds are in, not fading
       const drawn = renderer.info.render.frame;
       invalidate();
       // a lost context stops three's animation loop: no frame will come, so say so rather than wait for ever

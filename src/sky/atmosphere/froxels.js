@@ -35,6 +35,7 @@ export const FROXEL_SAMPLES = 12;
  * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
  */
 export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
+  let cloudShadow = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
   const { U, A, luts } = atm;
   let n = Math.min(n0, N_MAX);
   const target = lutTarget(N_MAX * N_MAX, N_MAX);
@@ -65,6 +66,8 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     /** the atmosphere planet's radius minus the world's (km): another planet (the oracle's) keeps altitudes */
     radiusShift: u(0, 'apRadiusShift'),
     on: u(1, 'apOn'),
+    /** phase 6: the clouds' dimming of the sky's (multiply scattered) light in the haze; 1 with no cloud */
+    cloudMs: u(1, 'apCloudMs'),
   };
   const makePass = (n) => {
   const material = new MeshBasicNodeMaterial();
@@ -81,17 +84,19 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     const dir = normalize(U2.camRot.mul(vec4(pv.xyz.div(pv.w), 0)).xyz);
     const z = slice.add(1).div(n);
     const dKm = U2.maxDistance.mul(z).mul(z).div(1000);
-    const shadow = terrainShadow ? (t, P) => {
+    const shadow = terrainShadow || cloudShadow ? (t, P) => {
       // P is km from the planet's centre on the atmosphere's planet; back to world metres on the app's
       const r = length(P);
       const world = P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre);
       void t;
-      return terrainShadow(world);
+      // phase 6 (T6.7): the Sun through cloud at each sample, so broken cloud casts shafts in the haze
+      const terrain = terrainShadow ? terrainShadow(world) : float(1);
+      return cloudShadow ? terrain.mul(cloudShadow(world)) : terrain;
     } : null;
     const res = integrateNode(A, U, {
       pos: U2.camKm, dir,
       lights: [{ dir: U2.sunDir, weight: U2.sunWeight }, { dir: U2.moonDir, weight: U2.moonWeight }],
-      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow,
+      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
     // phase 4: the artificial light the haze gathers up to this slice (atm.setArtificialLight), added per texel when
@@ -137,6 +142,14 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   return {
     get target() { return target; }, uniforms: U2, aerialPerspective, fogNode,
     get n() { return n; },
+    /** phase 6: the cloud shadow in the march (a node function of a world position); rebuilds the pass, redraws next. */
+    setCloudShadow(fn) {
+      if (fn === cloudShadow) return;
+      cloudShadow = fn;
+      quad.material.dispose();
+      quad = makePass(n);
+      last.key = '';
+    },
     /** A new resolution (the quality profile's `froxels`: Low 16, High 32, Ultra 64); the next build redraws. */
     setResolution(n2) {
       n2 = Math.min(n2 || 0, N_MAX);
