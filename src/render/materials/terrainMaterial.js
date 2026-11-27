@@ -11,6 +11,7 @@ import { materialEmissive, mix } from 'three/tsl';
 import { active } from '../active.js';
 import { physical } from './shared.js';
 import { groundEmissionNode } from '../../sky/nightlightsGpu.js';
+import { applyWetSurface } from '../../weather/rain/wetNodes.js'; // phase 7
 
 export function createTerrainMaterial(map) {
   if (active.legacy) return new MeshLambertMaterial({ map });
@@ -18,5 +19,6 @@ export function createTerrainMaterial(map) {
   // the albedo the material samples anyway is the pattern's input (src/sky/nightlightsGpu.js); without a photo no pattern
   material.emissiveNode = mix(materialEmissive, groundEmissionNode(map ? true : null), physical);
   material.userData.cloudShadowPerVertex = true; // plan 01 phase 6: its fragment stage is full (16 textures in Drive)
+  if (map) applyWetSurface(material, { porosityFrom: map }); // phase 7: wet ground (T7.3), porosity from the photo's colour
   return material;
 }

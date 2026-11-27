@@ -22,6 +22,7 @@ import { night as sharedNight, clock as sharedClock, haze as sharedHaze, exposur
   switchOn as sharedSwitchOn, cityFactor as sharedCityFactor, legacyScale as sharedLegacyScale, skyCubeTarget } from './shared.js';
 import { PHOTOMETRY } from '../photometry.js';
 import { steady } from './steady.js';
+import { wetTerms } from '../../weather/rain/wetNodes.js'; // phase 7
 
 /** fract-based hash of a 2D cell, as nightHash() in night.js v6 */
 // Pure (no mutable variable): TSL may emit a call's body more than once, in different branches, and a variable
@@ -167,6 +168,10 @@ function graphFor(variant, night, clock, haze) {
     // the exposure and the automatic exposure chased itself (measured: 15.5 down past 14.2 EV, still sliding)
     emissive: materialEmissive.mul(mix(float(1), sharedLegacyScale, sharedPhysical)).add(nodes.emissive),
   };
+  // phase 7: wet roofs and walls (T7.3), once per graph: the darkening in the diffuse factor, the water's mirror in the emissive
+  const wet = wetTerms({ porosity: 0.3 });
+  graph.diffuseFactor = graph.diffuseFactor ? graph.diffuseFactor.mul(wet.dim) : wet.dim;
+  graph.emissive = graph.emissive.add(wet.lit);
   if (!custom) sharedGraphs.set(variant, graph);
   return graph;
 }

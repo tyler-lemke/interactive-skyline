@@ -5,6 +5,7 @@ import { presetSample } from './presets.js';
 import { atmosphereMedium } from './derive.js';
 import { initWeatherRows } from '../ui/weatherRows.js';
 import { createStorms } from './storms.js';
+import { createWetUpdater } from './rain/wet.js'; // phase 7
 import { DEFAULT_CLOUD_SEED } from './cloudField.js';
 
 const seedFromSearch = () => {
@@ -36,9 +37,12 @@ export function startWeather(app) {
     weatherAt: (t) => env.weatherAt(t, { load: false }), sunAltAt, groundM: city.base, zone: city.tz,
     seed: () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED,
   });
-  env.on('weather', () => storms.reset());
+  // phase 7: the wet surfaces' field about the camera (src/weather/rain/wet.js), before the frame draws
+  const wet = createWetUpdater(app, storms);
+  env.on('weather', () => { storms.reset(); wet.invalidate(); });
   env.setStorms(storms, { viewer: () => app.camera.position });
   app.storms = storms;
+  if (app.loop) app.loop.add({ update() { wet.update(); } }, 42);
   initWeatherRows(app, service);
   app.weather = service;
   // window.__skyline gains `weather` and `storms` (members are only ever added); it exists once the app has booted

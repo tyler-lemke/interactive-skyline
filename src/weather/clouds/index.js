@@ -4,6 +4,7 @@
 // the clouds in. Opening #sky fetches the chunk ahead (code only: no program, no texture).
 import { Fn, varying, positionWorld } from 'three/tsl';
 import { createCloudShadowLookup } from './shadowLookup.js';
+import { wetnessAt, wetLayer, applyWetSurface, W as wetUniforms } from '../rain/wetNodes.js'; // phase 7
 
 export function initClouds(app) {
   if (!app.atmosphere || !app.pipeline || app.pipeline.legacy) return null;
@@ -15,6 +16,8 @@ export function initClouds(app) {
   const views = app.atmosphere.luts && app.atmosphere.luts.views;
   const lookup = app.cloudShadow = createCloudShadowLookup({ placeholder: views && views[0] ? views[0].texture : null });
   app.env.nodes.cloudShadow = lookup.node;
+  // phase 7: the wet surfaces' nodes (T7.3, section 11.5), in place from the start as the cloud shadow is (src/weather/rain/wetNodes.js)
+  Object.assign(app.env.nodes, { wetness: wetnessAt, wetLayer, applyWetSurface });
   // the key light's node reads it per fragment, but per vertex (interpolated: the light is km-scale and soft-edged) in a
   // material that says its fragment stage is full (the terrain's: in Drive it had 16 textures without it, the limit on
   // both backends). Per vertex everywhere cost the clear map 6.5 % on WebGPU (every building's vertices); per fragment
@@ -71,6 +74,7 @@ export function initClouds(app) {
   const expose = () => {
     if (!window.__skyline) { setTimeout(expose, 50); return; }
     window.__skyline.loadClouds = load;
+    window.__skyline.wet = wetUniforms; // phase 7: the wet surfaces' field (tests read and set it)
     Object.defineProperty(window.__skyline, 'clouds', { configurable: true, enumerable: true, get: () => system });
   };
   expose();
