@@ -700,6 +700,11 @@ export function createShadows(app) {
     return stale ? 'continuous' : 'idle';
   };
   loop.add(shadows, 50);
+  // phase 4: the far terrain shadow's march runs in bands on timers between frames and asks for the frame that shows it
+  // when it finishes; settle() waits for it (src/render/frameLoop.js, pending), so "settled" includes that frame. It was
+  // the stray frame in cameraLimits.spec.js's idle check: a gesture's frames crossed the key light's step, the march
+  // started, settle() resolved, and the march finished inside the idle window (named by loop.record, 26 Nov 2026)
+  if (loop.pending) loop.pending(() => terrain.job !== null);
   /** Before the first frame (src/render/warmup.js): the environment's state and one fit of every cascade. */
   shadows.prepare = () => {
     if (!env.state) env.update();

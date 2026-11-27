@@ -29,7 +29,7 @@ export function createFrameLoop({
   now = () => performance.now(),
   hidden = () => typeof document !== 'undefined' && document.hidden,
 } = {}) {
-  let dirty = true, running = false, lastRender = -Infinity, frameNo = 0;
+  let dirty = true, running = false, lastRender = -Infinity, frameNo = 0, recording = null;
   // when the tier's next frame is due: a steady cadence (500 ms, 33 ms) that a late animation frame does not push
   // back, so twice a second stays twice a second when frames arrive irregularly
   let nextDue = -Infinity;
@@ -53,8 +53,19 @@ export function createFrameLoop({
     frames: 0,
     /** The tier the last animation frame ran at. */
     tier: 'idle',
-    invalidate: () => { dirty = true; },
+    invalidate: () => {
+      dirty = true;
+      if (recording) recording.invalidations.push({ at: now(), stack: String(new Error().stack).split('\n').slice(2, 7).map((l) => l.trim()) });
+    },
     clockDemand,
+    /**
+     * Diagnostics: record(true) starts keeping who invalidates (their stacks) and, for each rendered frame, why it
+     * rendered (invalidated, or due at its tier, with each subsystem's vote); record(false) stops and returns them.
+     */
+    record(on) {
+      if (on) { recording = { invalidations: [], frames: [] }; return recording; }
+      const r = recording; recording = null; return r;
+    },
     /**
      * Register per-frame work: { update?(frame), demand?() }. `order` places it in the frame (section 5.5;
      * 20 to 29 are reserved for modes). Returns a function that removes it.
@@ -101,6 +112,9 @@ export function createFrameLoop({
         if (!dirty && !due) {
           if (tier === 'idle' && settlers.length && !pendings.some((fn) => fn())) settlers.splice(0).forEach((fn) => fn());
           return;
+        }
+        if (recording) {
+          recording.frames.push({ at: nowMs, tier, dirty, due, votes: subsystems.filter(({ sub }) => sub.demand).map(({ sub, order }) => `${order}:${sub.demand()}`).filter((v) => !v.endsWith(':idle')) });
         }
         dirty = false;
         if (Number.isFinite(interval) && interval > 0) nextDue = nowMs - nextDue > interval ? nowMs + interval : nextDue + interval;

@@ -82,9 +82,18 @@ async function idleFrames(page, n = 30) {
     return c._panOffset.length() < 1e-4 && Math.abs(c._sphericalDelta.theta) + Math.abs(c._sphericalDelta.phi) < 1e-7;
   }, null, { timeout: 600_000, polling: 100 });
   await page.evaluate(() => window.__skyline.loop.settle());
-  const f0 = await page.evaluate(() => window.__skyline.perf.frames());
+  // phase 4: the frame loop's recorder (loop.record) over the idle window: a frame drawn there names its caller, each
+  // invalidate() with its stack and each rendered frame with why it rendered (invalidated, or due at its tier, with the
+  // subsystems' votes). Seen twice in full runs (a turn in Salt Lake City, one frame), never on purpose
+  const f0 = await page.evaluate(() => { const s = window.__skyline; s.loop.record(true); return s.perf.frames(); });
   await frames(page, n);
-  return (await page.evaluate(() => window.__skyline.perf.frames())) - f0;
+  const r = await page.evaluate((f0) => { const s = window.__skyline; const rec = s.loop.record(false); return { n: s.perf.frames() - f0, rec }; }, f0);
+  if (r.n) {
+    const what = JSON.stringify(r.rec, null, 1);
+    console.log(`idle window: ${r.n} frame(s) drawn\n${what}`);
+    test.info().annotations.push({ type: 'frames in the idle window', description: what });
+  }
+  return r.n;
 }
 
 /**
