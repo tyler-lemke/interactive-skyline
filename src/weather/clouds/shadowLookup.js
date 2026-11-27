@@ -37,8 +37,8 @@ export function createCloudShadowLookup({ placeholder = null } = {}) {
     bases: rg(new Vector4(), 'csBases'),
     tops: rg(new Vector4(1, 1, 1, 1), 'csTops'),
   };
-  /** Each layer's optical depth along the light above `Q` (relative to the planet's centre), vec4. */
-  function depthsAt(Q) {
+  /** Each layer's optical depth along the light above `Q` (relative to the planet's centre), vec4; `mapped` false: the means. */
+  function depthsAt(Q, mapped = true) {
     const r = length(Q);
     const up = Q.div(r);
     const alt = r.sub(S.seaR);
@@ -46,9 +46,12 @@ export function createCloudShadowLookup({ placeholder = null } = {}) {
     const agl = max(r.sub(S.groundR), 0);
     const G = Q.xz.sub(S.light.xz.mul(agl.div(mu)));
     const p = G.sub(S.centre).div(S.extent).add(0.5);
-    const inside = float(1).sub(smoothstep(0.4, 0.5, max(p.sub(0.5).abs().x, p.sub(0.5).abs().y))).mul(S.drawn);
-    const m = map.sample(clamp(p, 0, 1)).level(0);
-    const d = S.mean.add(m.sub(S.mean).mul(inside));
+    let d = S.mean;
+    if (mapped) {
+      const inside = float(1).sub(smoothstep(0.4, 0.5, max(p.sub(0.5).abs().x, p.sub(0.5).abs().y))).mul(S.drawn);
+      const m = map.sample(clamp(p, 0, 1)).level(0);
+      d = S.mean.add(m.sub(S.mean).mul(inside));
+    }
     const w = clamp(S.tops.sub(alt).div(max(S.tops.sub(S.bases), vec4(1))), 0, 1);
     return d.mul(w);
   }
@@ -59,8 +62,17 @@ export function createCloudShadowLookup({ placeholder = null } = {}) {
     If(S.on.greaterThan(0.5), () => { t.assign(exp(dot(depthsAt(centred(posWorld)), vec4(1)).mul(-BEAM_SCALE))); });
     return t;
   })();
+  /**
+   * phase 6 (T6.7): the key light through each layer's area mean at a world position (the map not read): what the haze
+   * volume carries while the light shafts pass (shafts.js) adds the map's detail along each pixel's ray.
+   */
+  const meanNode = (posWorld) => Fn(() => {
+    const t = float(1).toVar();
+    If(S.on.greaterThan(0.5), () => { t.assign(exp(dot(depthsAt(centred(posWorld), false), vec4(1)).mul(-BEAM_SCALE))); });
+    return t;
+  })();
   /** The same with only the layers in `mask` (vec4 node), for one layer shading another. */
   const masked = (posWorld, mask) => exp(dot(depthsAt(centred(posWorld)), mask).mul(-BEAM_SCALE));
-  return { uniforms: S, map, depthsAt, node, masked, blank };
+  return { uniforms: S, map, depthsAt, node, meanNode, masked, blank };
 }
 void select;

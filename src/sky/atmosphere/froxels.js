@@ -35,7 +35,7 @@ export const FROXEL_SAMPLES = 12;
  * and inverse), the lights (atmosphere directions, pre-exposed weights), the planet's centre (world metres).
  */
 export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
-  let cloudShadow = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
+  let cloudShadow = null, cloudMean = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
   let rainMedium = null; // phase 7: the rain's extinction (km^-1) at a world position (setRainMedium), with the clouds
   const { U, A, luts } = atm;
   let n = Math.min(n0, N_MAX);
@@ -69,6 +69,8 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     on: u(1, 'apOn'),
     /** phase 6: the clouds' dimming of the sky's (multiply scattered) light in the haze; 1 with no cloud */
     cloudMs: u(1, 'apCloudMs'),
+    /** phase 6 (T6.7): 1 while the light shafts pass runs: the volume carries the clouds' area mean, the pass the detail */
+    shafts: u(0, 'apShafts'),
   };
   const makePass = (n) => {
   const material = new MeshBasicNodeMaterial();
@@ -92,7 +94,8 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       void t;
       // phase 6 (T6.7): the Sun through cloud at each sample, so broken cloud casts shafts in the haze
       const terrain = terrainShadow ? terrainShadow(world) : float(1);
-      return cloudShadow ? terrain.mul(cloudShadow(world)) : terrain;
+      if (!cloudShadow) return terrain;
+      return terrain.mul(cloudMean ? mix(cloudShadow(world), cloudMean(world), U2.shafts) : cloudShadow(world));
     } : null;
     // phase 7: the rain below cloud base (src/weather/rain/field.js), at each sample, back in world metres
     const medium = rainMedium ? (t, P) => {
@@ -149,9 +152,9 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     get target() { return target; }, uniforms: U2, aerialPerspective, fogNode,
     get n() { return n; },
     /** phase 6: the cloud shadow in the march (a node function of a world position); rebuilds the pass, redraws next. */
-    setCloudShadow(fn) {
-      if (fn === cloudShadow) return;
-      cloudShadow = fn;
+    setCloudShadow(fn, mean = null) {
+      if (fn === cloudShadow && mean === cloudMean) return;
+      cloudShadow = fn; cloudMean = mean;
       quad.material.dispose();
       quad = makePass(n);
       last.key = '';

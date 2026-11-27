@@ -24,6 +24,13 @@ describe('bufferPolicy', () => {
     expect(bufferPolicy({ stages: [node], samples: 4, webgpu: true }).resolveDepthBuffer).toBe(true);
     expect(bufferPolicy({ stages: [early], samples: 4, webgpu: true }).storeMultisampledColorBuffer).toBe(false);
   });
+  it('a node stage that reads the depth keeps the multisampled depth on WebGPU only (no depth resolve there: T6.7)', () => {
+    const reads = { at: 'afterScene', node: () => null, readsDepth: true };
+    expect(bufferPolicy({ stages: [reads], samples: 4, webgpu: true }).storeMultisampledDepthBuffer).toBe(true);
+    expect(bufferPolicy({ stages: [reads], samples: 4, webgpu: false }).storeMultisampledDepthBuffer).toBe(false);
+    expect(bufferPolicy({ stages: [reads], samples: 1, webgpu: true }).storeMultisampledDepthBuffer).toBe(false);
+    expect(bufferPolicy({ stages: [node], samples: 4, webgpu: true }).storeMultisampledDepthBuffer).toBe(false);
+  });
   it('WebGPU below 4x stores the multisampled colour (a discarded 2x colour attachment resolves to black)', () => {
     const p = bufferPolicy({ stages: [], samples: 2, webgpu: true });
     expect(p.storeMultisampledColorBuffer).toBe(true);
