@@ -170,8 +170,10 @@ function graphFor(variant, night, clock, haze) {
   };
   // phase 7: wet roofs and walls (T7.3), once per graph: the darkening in the diffuse factor, the water's mirror in the emissive
   const wet = wetTerms({ porosity: 0.3 });
-  graph.diffuseFactor = graph.diffuseFactor ? graph.diffuseFactor.mul(wet.dim) : wet.dim;
-  graph.emissive = graph.emissive.add(wet.lit);
+  if (wet) {
+    graph.diffuseFactor = graph.diffuseFactor ? graph.diffuseFactor.mul(wet.dim) : wet.dim;
+    graph.emissive = graph.emissive.add(wet.lit);
+  }
   if (!custom) sharedGraphs.set(variant, graph);
   return graph;
 }

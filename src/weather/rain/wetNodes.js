@@ -20,7 +20,7 @@
 // terrain's full fragment stage), scaled by the surface's gloss. Reflections of the city's lights are T7.4's.
 import { Vector2, Color } from 'three';
 import {
-  uniform, uniformArray, renderGroup, float, vec2, vec3, max, min, clamp, mix, dot, normalize, pow, floor, fract, int,
+  uniform, uniformArray, renderGroup, float, vec2, vec3, vec4, max, min, clamp, mix, dot, normalize, pow, floor, fract, int,
   smoothstep, positionWorld, cameraPosition, normalWorld, Fn, If, texture, uv, select,
 } from 'three/tsl';
 import { exposure, physical } from '../../render/materials/shared.js';
@@ -38,6 +38,9 @@ export const PUDDLE_MAX_COVER = 0.45;
 /** The puddle mask's noise scale (metres). */
 export const PUDDLE_SCALE_M = 7;
 
+/** Measurement override: ?wet=0 builds no wet layer into any material (the clear scenes' A/B attributes its cost). */
+export const WET_OFF = (() => { try { return new URLSearchParams(location.search).get('wet') === '0'; } catch { return false; } })();
+
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 
 export const W = {
@@ -47,7 +50,7 @@ export const W = {
   origin: rg(new Vector2(-WET_SPAN_M / 2, -WET_SPAN_M / 2), 'wetOrigin'),
   cell: rg(WET_SPAN_M / (WET_GRID - 1), 'wetCell'),
   /** film, puddles at each point (row-major, x fastest) */
-  grid: uniformArray(Array.from({ length: WET_GRID * WET_GRID }, () => new Vector2()), 'vec2').setName('wetGrid'),
+  grid: uniformArray(Array.from({ length: WET_GRID * WET_GRID }, () => new Vector2()), 'vec2').setGroup(renderGroup).setName('wetGrid'), // (the render group: once a render, not per object)
   /** the sky's radiance toward the horizon, cd/m2 (not pre-exposed): what a wet surface mirrors */
   sky: rg(new Color(0, 0, 0), 'wetSky'),
 };
@@ -105,6 +108,7 @@ const fresnel = (c) => float(WATER_F0).add(float(1 - WATER_F0).mul(pow(float(1).
  * has one, else `colorNode`), and the water's mirror of the sky added to its emissive. `o`: see wetTerms.
  */
 export function applyWetSurface(material, o = {}) {
+  if (WET_OFF) return material;
   const { dim, lit, base } = wetTerms(o);
   if ('diffuseFactorNode' in material) material.diffuseFactorNode = material.diffuseFactorNode ? material.diffuseFactorNode.mul(dim) : dim;
   else material.colorNode = (base ? base.rgb : (material.colorNode || vec3(material.color))).mul(dim);
@@ -121,32 +125,32 @@ export function applyWetSurface(material, o = {}) {
  * puddleMask }.
  */
 export function wetTerms({ porosity = 0.3, porosityFrom = null, puddleMask = null } = {}) {
-  let por = float(porosity);
-  let base = null;
-  if (porosityFrom) {
-    base = texture(porosityFrom, uv());
-    const c = base.rgb, mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
-    const sat = mx.sub(mn).div(max(mx, 1e-3)); // 0 grey .. 1 saturated
-    const tan = smoothstep(0.08, 0.3, sat).mul(smoothstep(0, 0.05, c.r.sub(c.b))); // warm and saturated: soil
-    por = mix(float(0.15), float(0.8), tan);
-  }
-  const layer = wetLayer({ albedo: float(1), roughness: float(0.8), normal: normalWorld, f0: float(0.04) }, { porosity: por, puddleMask });
-  // the gloss of the wet surface: a puddle a mirror, a film a little less, a porous soil hardly
-  const gloss = mix(layer.wet.mul(FILM_GLOSS).mul(float(1).sub(por.mul(0.8))), float(1), layer.water);
-  const v = normalize(cameraPosition.sub(positionWorld));
-  const mirror = fresnel(dot(layer.normal, v)).mul(gloss);
-  const factor = layer.albedo.mul(float(1).sub(mirror)); // what the water reflects does not reach the surface
-  const lit = Fn(() => {
-    const o = vec3(0).toVar();
-    If(W.on.greaterThan(0.5), () => { o.assign(vec3(W.sky).mul(mirror).mul(exposure).mul(physical)); });
+  if (WET_OFF) return null;
+  const base = porosityFrom ? texture(porosityFrom, uv()) : null;
+  // everything inside one uniform branch, both terms out of it at once (vec4: the mirror's light, the diffuse factor):
+  // built outside the branch, the wet layer's nodes (porosity from the photo, the puddle noise, Fresnel) were emitted
+  // ahead of it and ran on every dry frame (the clear scenes' A/B against the sky branch, WebGL2)
+  const both = Fn(() => {
+    const o = vec4(0, 0, 0, 1).toVar();
+    If(W.on.greaterThan(0.5), () => {
+      let por = float(porosity);
+      if (base) {
+        const c = base.rgb, mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        const sat = mx.sub(mn).div(max(mx, 1e-3)); // 0 grey .. 1 saturated
+        const tan = smoothstep(0.08, 0.3, sat).mul(smoothstep(0, 0.05, c.r.sub(c.b))); // warm and saturated: soil
+        por = mix(float(0.15), float(0.8), tan);
+      }
+      const layer = wetLayer({ albedo: float(1), roughness: float(0.8), normal: normalWorld, f0: float(0.04) }, { porosity: por, puddleMask });
+      // the gloss of the wet surface: a puddle a mirror, a film a little less, a porous soil hardly
+      const gloss = mix(layer.wet.mul(FILM_GLOSS).mul(float(1).sub(por.mul(0.8))), float(1), layer.water);
+      const v = normalize(cameraPosition.sub(positionWorld));
+      const mirror = fresnel(dot(layer.normal, v)).mul(gloss);
+      const factor = layer.albedo.mul(float(1).sub(mirror)); // what the water reflects does not reach the surface
+      o.assign(vec4(vec3(W.sky).mul(mirror).mul(exposure).mul(physical), factor));
+    });
     return o;
   })();
-  const dim = Fn(() => {
-    const o = float(1).toVar();
-    If(W.on.greaterThan(0.5), () => { o.assign(factor); });
-    return o;
-  })();
-  return { dim, lit, base };
+  return { dim: both.w, lit: both.xyz, base };
 }
 
 /**
