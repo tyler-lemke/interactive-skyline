@@ -618,6 +618,8 @@ export function createNightSky(app) {
      */
     async ready() {
       const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // the atmosphere's CPU reference for the current medium (built in a worker since a medium change stalled the frame)
+      if (atm.whenCpuReady) await atm.whenCpuReady();
       // a frame first, so the light and the switch-on states of the scene just staged reach the state and the weights
       invalidate();
       await frames2();

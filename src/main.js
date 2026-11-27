@@ -60,6 +60,10 @@ app.draw = () => pipeline.render();
 if (!pipeline.legacy) {
   const atmosphere = app.atmosphere = createAtmosphere({ renderer, city, cityId, terrainShadow: app.env.nodes.terrainShadow });
   pipeline.prepare.push((cam) => atmosphere.prepare(cam));
+  // the CPU reference follows a new medium from a worker: settle() waits for it, and its landing draws a frame (the light
+  // and the exposure prior read it)
+  if (loop.pending) loop.pending(() => atmosphere.cpuPending());
+  atmosphere.on((what) => { if (what === 'cpu') app.invalidate(); });
   // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
   let fed;
   loop.add({ update: () => {
