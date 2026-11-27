@@ -146,6 +146,19 @@ loop.start(renderer, {
 });
 
 installHooks(app);
+// the bloom's programs, built ahead of its first use (by day it does not run): after the boot's benchmark, in idle
+// time between frames, without drawing (src/render/bloom.js compile); again after a quality change (its last pass)
+if (pipeline.precompileBloom) {
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 200));
+  const prewarmBloom = () => idle(() => pipeline.precompileBloom());
+  // not before the first frame has been drawn (nor while the boot's benchmark runs): the boot pays nothing for it
+  const drawn = () => new Promise((resolve) => {
+    const check = () => (performance.getEntriesByName('skyline-frame').length ? resolve() : setTimeout(check, 250));
+    check();
+  });
+  Promise.all([app.quality.benchDone || Promise.resolve(), drawn()]).then(prewarmBloom);
+  app.quality.on('change', prewarmBloom);
+}
 // ?bench=1: the per-pass benchmark (plan 01, T2.8)
 if (new URLSearchParams(location.search).get('bench') === '1') {
   window.__skyline.bench = app.bench = createBench(app);
