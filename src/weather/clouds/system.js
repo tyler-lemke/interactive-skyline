@@ -275,7 +275,7 @@ export function createCloudSystem(app) {
   // time the storms' state has any rain, so a dry sky, cloudy or not, makes and compiles none of it
   let rain = null, rainKey = '';
   // phase 7 (T7.6): the dust wall's GPU parts (src/weather/dust/, their own chunk), loaded the first frame with a wall
-  let dust = null, dustLoading = null, dustOn = false;
+  let dust = null, dustLoading = null, dustModule = null, dustOn = false;
   // ?dust=0 leaves it out (comparisons); clouds.dustAllowed switches it in one page (its cost, measured alternately)
   let dustWanted = typeof location === 'undefined' || new URLSearchParams(location.search).get('dust') !== '0';
   const dustCompile = { promises: null, priming: false, restore: null, ready: false };
@@ -420,14 +420,18 @@ export function createCloudSystem(app) {
     dustOn = dustWanted && !!wall && wall.betaPerM > 0 && wall.strength > 0;
     if (!dust) {
       atm.dustKey = '';
-      if (dustOn && !dustLoading) {
-        dustLoading = import('../dust/index.js').then((m) => {
-          dust = m.createDust({ atm, cn, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, level: app.quality ? app.quality.level : 'high' });
-          scene.add(dust.sky.mesh);
-          if (shadow) shadow.setDust(dust.field);
-          atm.froxels.setDustMedium(dust.field.sample);
-          app.invalidate();
-        });
+      if (dustOn && !dustLoading) dustLoading = import('../dust/index.js').then((m) => { dustModule = m; app.invalidate(); });
+      // installed only once no compile runs in the background (the clouds' staged one, the rain's, the inside meshes'):
+      // its parts rebuild the shadow map's pass and the haze march's, and a material disposed while its program was
+      // still linking in parallel (the WebGL2 backend) left that compile unfinished for good ("attempt to use a deleted
+      // object", the clouds never shown)
+      const busy = (compile && !stats.compiled) || (rain && rain.compile.priming) || insideCompile.priming;
+      if (dustOn && dustModule && !busy) {
+        dust = dustModule.createDust({ atm, cn, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, level: app.quality ? app.quality.level : 'high' });
+        scene.add(dust.sky.mesh);
+        if (shadow) shadow.setDust(dust.field);
+        atm.froxels.setDustMedium(dust.field.sample);
+        app.invalidate();
       }
       return;
     }

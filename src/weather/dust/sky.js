@@ -22,8 +22,13 @@ import { ARC_RADIUS_M, LOBE_PUSH_M, LEAD_M } from '../dust.js';
 import { DUST_SSA_RGB, DUST_G, DUST_DIFFUSE } from '../../sky/atmosphere/nodes.js';
 import { MS_STORAGE_SCALE } from '../../sky/atmosphere/cpu.js';
 
-/** Steps along a ray, by quality level: Low's few, so SwiftShader draws it without a pass that runs for seconds. */
-export const SAMPLES = { low: 8, high: 24, ultra: 24 };
+/**
+ * Steps along a ray, by quality level (quadratically spaced from the wall's bound: the first few tens of metres long, at
+ * its edge). Measured on WebGPU High, the reference M4, the dust's whole cost a frame with the clock paused: 24 steps
+ * 4.3 ms, 12 steps 1.2 ms; 10 for the budget of 1 ms. Low's few, so SwiftShader draws it without a pass that runs for
+ * seconds.
+ */
+export const SAMPLES = { low: 6, high: 10, ultra: 10 };
 /** How far past its entry a ray is marched (metres): the head is opaque in a few kilometres, the tail thins over 12. */
 export const SPAN_M = 16000;
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
