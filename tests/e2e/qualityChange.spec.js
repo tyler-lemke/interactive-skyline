@@ -62,6 +62,7 @@ for (const backend of ['webgpu', 'webgl2']) {
         const got = await page.evaluate(() => window.__skyline.perf.gpu().backend);
         test.skip(got !== backend, `the browser draws with ${got}, not ${backend}`);
         expect(await page.evaluate(() => !!window.__skyline.atmosphere)).toBe(true);
+        await gpuErrors(page);
         await stage(page, { view: 'east', look: 'day' });
         return { page, problems };
       };
@@ -75,11 +76,53 @@ for (const backend of ['webgpu', 'webgl2']) {
       test.info().annotations.push({ type: 'changed against fresh', description: JSON.stringify({ share, levels }) });
       expect(levels.level).toBe(to);
       expect(a.problems, 'console after the change').toEqual([]);
+      expect(await gpuErrors(a.page), 'WebGPU validation errors after the change').toEqual([]);
       expect(b.problems, 'console of the fresh load').toEqual([]);
       expect(share, 'share of pixels that differ from a fresh load at that level').toBeLessThan(0.005);
       await a.page.close(); await b.page.close();
     });
   }
+}
+
+// The fourth pass: the clouds pass found "froxels.setResolution() at runtime on the WebGPU backend leaves the old
+// volume bound" ("Destroyed texture ... used in a submit" on every later frame). WebGPU's validation errors go to the
+// device, not always to the console: listen there too, across High to Low to High, with the clouds loaded (their pass is
+// rebuilt with the haze's). At 8ba7ba6 none (the haze atlas is made once at its largest size, decision 32).
+test('webgpu: High to Low to High with cumulus loaded: no WebGPU validation error, no console error', async ({ browser }) => {
+  const page = await browser.newPage();
+  const problems = watch(page);
+  await boot(page, 'lv', 'backend=webgpu&nobench=1&q=high');
+  test.skip((await page.evaluate(() => window.__skyline.perf.gpu().backend)) !== 'webgpu', 'no WebGPU adapter');
+  await gpuErrors(page);
+  const log = await page.evaluate(async () => {
+    const s = window.__skyline, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frames = async (n) => { for (let i = 0; i < n; i++) { s.invalidate(); await new Promise((r) => requestAnimationFrame(r)); } };
+    const cloudsIn = async () => { for (let i = 0; i < 400; i++) { await frames(1); const c = s.clouds; if (s.weather && c && c.stats.compiled && c.fade >= 1) return true; await sleep(50); } return false; };
+    s.attractions.freeze(47); s.setView('east');
+    s.env.freeze({ time: '2026-07-14T13:30:00-07:00', weather: 'cumulus', seed: 1 });
+    const out = [{ level: s.quality.level, clouds: await cloudsIn(), n: s.atmosphere.froxels.n }];
+    for (const level of ['low', 'high']) { s.quality.set(level); await cloudsIn(); await frames(10); out.push({ level: s.quality.level, n: s.atmosphere.froxels.n }); }
+    return out;
+  });
+  test.info().annotations.push({ type: 'levels', description: JSON.stringify(log) });
+  expect(log.map((l) => l.n)).toEqual([32, 16, 32]);
+  expect(log[0].clouds, 'the clouds loaded').toBe(true);
+  expect(await gpuErrors(page), 'WebGPU validation errors').toEqual([]);
+  expect(problems, 'console').toEqual([]);
+  await page.close();
+});
+
+/** The device's uncaptured (validation) errors since the first call, on WebGPU; [] on WebGL2. */
+async function gpuErrors(page) {
+  return page.evaluate(() => {
+    const dev = window.__skyline.renderer.backend.device;
+    if (!dev) return [];
+    if (!window.__gpuErrors) {
+      window.__gpuErrors = [];
+      dev.addEventListener('uncapturederror', (e) => window.__gpuErrors.push(String((e.error && e.error.message) || e).slice(0, 300)));
+    }
+    return window.__gpuErrors.slice();
+  });
 }
 
 async function setLevel(page, level) {
