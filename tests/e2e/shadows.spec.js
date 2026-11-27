@@ -528,3 +528,34 @@ test.describe('shadows', () => {
     expect(r.mapSize).toBe(4096);
   });
 });
+
+test.describe('settle() and the far terrain shadow (the fourth pass)', () => {
+  test('settle() waits for the far terrain shadow\'s march and its frame: no frame after it', async ({ page }) => {
+    await boot(page, 'slc', 'backend=webgl&nobench=1');
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, raf = () => new Promise((d) => requestAnimationFrame(d));
+      s.attractions.freeze(47);
+      s.env.enterClock();
+      s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: 9, minute: 0 });
+      s.invalidate();
+      await s.shadows.debug.terrainSettled();
+      await s.loop.settle();
+      // move the Sun two hours: the next frame starts a march of the far terrain shadow, in bands between frames
+      const passes = s.shadows.stats.terrainPasses;
+      s.clock.set(s.clock.timeMs + 2 * 3600e3);
+      s.invalidate();
+      await raf(); await raf();
+      await s.loop.settle(); // must include the march and the frame that shows it
+      const done = s.shadows.stats.terrainPasses - passes;
+      // anything drawn in the next 30 frames names its caller (loop.record)
+      const f0 = s.perf.frames();
+      s.loop.record(true);
+      for (let i = 0; i < 30; i++) await raf();
+      const rec = s.loop.record(false);
+      return { done, frames: s.perf.frames() - f0, rec };
+    });
+    test.info().annotations.push({ type: 'after settle', description: JSON.stringify(r) });
+    expect(r.done, 'a march ran and finished before settle() resolved').toBeGreaterThanOrEqual(1);
+    expect(r.frames, `frames after settle(): ${JSON.stringify(r.rec)}`).toBe(0);
+  });
+});
