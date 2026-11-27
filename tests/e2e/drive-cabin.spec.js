@@ -415,8 +415,39 @@ const tableHashes = (page) => page.evaluate(async () => {
     const parts = [fnv(new Float32Array(o.matrixWorld.elements)), o.castShadow ? 'c' : '', o.receiveShadow ? 'r' : ''];
     if (o.isInstancedMesh) parts.push(o.count, fnv(o.instanceMatrix.array.subarray(0, o.count * 16)));
     if (o.geometry && o.geometry.drawRange) parts.push(o.geometry.drawRange.start, o.geometry.drawRange.count);
+    if (o.geometry && o.geometry.isInstancedBufferGeometry) parts.push(o.geometry.instanceCount);
+    // the material's program key: Drive's surface terms (lamp pools, the wet road, ...) in the order they are summed
+    for (const m of [].concat(o.material || [])) if (typeof m.customProgramCacheKey === 'function') { try { parts.push(m.customProgramCacheKey()); } catch { parts.push('key?'); } }
     H[`obj:${path(o)}`] = parts.join(' ');
   });
+  // Drive's weather part: its state and the wet road's uniforms (the term filters the surface terms' light)
+  let wpart = null;
+  sk.scene.traverse((o) => { if (o.userData?.weatherPart) wpart = o.userData.weatherPart; });
+  if (wpart) {
+    const ws = wpart.state();
+    H['weather.state'] = JSON.stringify({ wetness: ws && ws.wetness, precip: ws && ws.precipMmPerHour });
+    const wu = typeof wpart.wetUniforms === 'function' ? wpart.wetUniforms() : wpart.wetUniforms;
+    if (wu) for (const [k, u] of Object.entries(wu)) H[`wet.${k}`] = u && u.value && u.value.toArray ? JSON.stringify(u.value.toArray()) : String(u && u.value);
+  }
+  // Drive's street lamps as the sprites draw them: the draw list (lamp index, weight: a thinned cell's lamp carries k),
+  // raw (the order blended) and sorted by index (the set), and the cull count
+  const lamps = sk.drive && sk.drive.part && sk.drive.part('lamps');
+  if (lamps && lamps.drawnWeights) {
+    const dw = [...lamps.drawnWeights()];
+    H['lamps.drawList'] = fnv(new Float64Array(dw.flat()));
+    H['lamps.drawSet'] = fnv(new Float64Array(dw.slice().sort((a, b) => a[0] - b[0]).flat()));
+    H['lamps.count'] = String(dw.length);
+    const st = lamps.stats();
+    H['lamps.cells'] = JSON.stringify([st.cells, st.lampsInView, st.sprites]);
+    // what the lamps draw from: the pool ring as the GPU holds it, the sprites' instance textures
+    if (lamps.poolRingPixels) {
+      await lamps.poolRingPixels(); // the first read after the readback's material is made can come back empty
+      const px = await lamps.poolRingPixels();
+      let nz = 0; for (let i = 0; i < px.length; i++) if (px[i] !== 0) nz++;
+      H['lamps.poolRing'] = fnv(px); H['lamps.poolRingNonZero'] = String(nz);
+    }
+    if (lamps.instanceData) lamps.instanceData().forEach((d, i) => { H[`lamps.instances${i}`] = fnv(d); });
+  }
   // Drive's own targets: the mirrors' pictures and the glass's rain layer
   const cab = sk.drive && sk.drive.cabin && sk.drive.cabin();
   if (cab && cab.glass) {

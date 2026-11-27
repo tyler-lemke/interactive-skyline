@@ -158,6 +158,8 @@ export async function createWeatherPart(ctx) {
     name: 'weather',
     /** env.weather's state now. */
     state: () => state,
+    /** Tests: the wet road's uniforms (wetRoad.js): wetness per kind, the mirrored sky. */
+    wetUniforms: () => wet.uniforms,
     /** Test hook: a rain rate in mm/h (any; 0 is Clear). Goes through the visit's choice, so the popover follows. */
     setRain(mmPerHour) { chooseRain(Number(mmPerHour)); return state; },
     /** A preset by id ('clear', 'light', 'moderate', 'heavy'). */
