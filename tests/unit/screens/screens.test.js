@@ -46,7 +46,7 @@ describe('the LED mirror held to plan 01\'s TSL (src/render/materials/buildingMa
     ]) expect(tsl, line).toContain(line);
   });
 
-  it('scales the pattern as the building material draws it: plan 01\'s ledCdM2, 1,200 cd/m2 by day, 3 % at night', () => {
+  it('scales the pattern as the building material draws it: plan 01\'s ledCdM2, 1,200 cd/m2 by day, 6 % at night', () => {
     expect(ledScale({ signs: 0 })).toBe(PHOTOMETRY.ledCdM2);
     expect(ledScale({ signs: 1 })).toBeCloseTo(PHOTOMETRY.ledCdM2 * PHOTOMETRY.ledNightDim, 9);
     expect(ledScale({ signs: 0.4 })).toBeCloseTo(ledCdM2(0.4), 9);
