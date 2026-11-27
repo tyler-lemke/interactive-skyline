@@ -389,7 +389,9 @@ test('lv drive cabin: mirrors show the road behind on the correct side; settled 
 // Rain on the windshield (plan 02, D8.2): drops, film and wipers are a pure function of simulation time, so the same
 
 /** In the page: a hash of every table the frame samples (the atmosphere's, the haze volume, the sky cube's faces, the cloud
- * shadow map, the sky glow's and the ground light's textures), the cascades' fits, and the exposure and white balance. */
+ * shadow map, the sky glow's and the ground light's textures), the cascades' fits, every visible object's matrix (and an
+ * instanced mesh's instances), the mirrors' and the rain layer's targets, the state's wetness and rain, the shared
+ * uniforms, and the exposure and white balance. */
 const tableHashes = (page) => page.evaluate(async () => {
   const sk = window.__skyline, R = sk.renderer, H = {};
   const fnv = (arr) => { const u = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let h = 2166136261; for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
@@ -404,11 +406,37 @@ const tableHashes = (page) => page.evaluate(async () => {
   if (sk.uniforms.skyCubeTarget) for (let f = 0; f < 6; f++) H[`cube${f}`] = await rt(sk.uniforms.skyCubeTarget, f);
   if (sk.clouds && sk.clouds.shadow) H.cloudShadowMap = await rt(sk.clouds.shadow.target);
   if (sk.shadows && sk.shadows.debug && sk.shadows.debug.cascades) for (const c of sk.shadows.debug.cascades()) H[`cascade${c.i}`] = JSON.stringify([c.win, c.half, c.texel, c.centre, c.renders]);
+  // the scene as drawn: every visible object's world matrix, and an instanced mesh's count and instance matrices (a
+  // caster placed or chosen differently after a re-seek shows here), keyed by its path of names
+  const path = (o) => { const p = []; for (let q = o; q && q !== sk.scene; q = q.parent) p.push(`${q.name || q.type}#${q.parent ? q.parent.children.indexOf(q) : 0}`); return p.reverse().join('/'); };
+  const shown = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  sk.scene.traverse((o) => {
+    if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !shown(o)) return;
+    const parts = [fnv(new Float32Array(o.matrixWorld.elements)), o.castShadow ? 'c' : '', o.receiveShadow ? 'r' : ''];
+    if (o.isInstancedMesh) parts.push(o.count, fnv(o.instanceMatrix.array.subarray(0, o.count * 16)));
+    if (o.geometry && o.geometry.drawRange) parts.push(o.geometry.drawRange.start, o.geometry.drawRange.count);
+    H[`obj:${path(o)}`] = parts.join(' ');
+  });
+  // Drive's own targets: the mirrors' pictures and the glass's rain layer
+  const cab = sk.drive && sk.drive.cabin && sk.drive.cabin();
+  if (cab && cab.glass) {
+    const ms = cab.glass.mirrors && cab.glass.mirrors.mirrors;
+    if (ms) for (const [k, m] of Object.entries(ms)) if (m && m.target) H[`mirror.${k}`] = await rt(m.target);
+    if (cab.glass.rain && cab.glass.rain.layer) H.rainLayer = await rt(cab.glass.rain.layer);
+  }
   if (sk.night) {
     for (const [k, v] of Object.entries(sk.night.skyglow.textures || {})) H[`glow.${k}`] = Array.isArray(v) ? v.map(dt).join(',') : dt(v && v.value ? v.value : v);
     for (const [k, v] of Object.entries(sk.night.ground || {})) if (v && v.value && v.value.isTexture) H[`ground.${k}`] = dt(v.value);
   }
   H.exposure = String(sk.uniforms.exposure.value); H.whiteBalance = String(sk.pipeline.whiteBalance);
+  // the state's weather at the camera (the road's wetness after rain, the rain), and every shared uniform the materials read
+  const st = sk.env.state;
+  H.wet = JSON.stringify({ wetness: st.wetness, rain: st.rain, flash: st.lightning && st.lightning.flash });
+  for (const [k, u] of Object.entries(sk.uniforms)) {
+    const v = u && 'value' in u ? u.value : undefined;
+    if (v === undefined || (v && v.isTexture) || (v && v.isRenderTarget)) continue;
+    H[`uniform.${k}`] = typeof v === 'number' || typeof v === 'boolean' ? String(v) : v && v.toArray ? JSON.stringify(v.toArray()) : JSON.stringify(v);
+  }
   return H;
 });
 
@@ -482,6 +510,11 @@ test('lv drive cabin: rain on the glass is the same at the same time; dry leaves
   });
 
   await test.step('dry: wipers off, no drops, and the rain layer leaves the glass\'s pixels as they were', async () => {
+    // diagnostics: SKYLINE_DRYGLASS_OFF=cascades,lamps switches those off for both captures (with the lamps off the two
+    // are identical, 27 Nov 2026; with the cascades' shadows off they still differ)
+    const off = (process.env.SKYLINE_DRYGLASS_OFF || '').split(',');
+    if (off.includes('cascades')) await page.evaluate(() => window.__skyline.shadows.debug.setIntensity(0, 1));
+    if (off.includes('lamps')) await page.evaluate(() => window.__skyline.drive.part('lamps').setEnabled(false));
     const dry = await glassPixels({ ...here, rain: 0 });
     expect(dry.mode).toBe('off');
     expect(dry.dropCount).toBe(0);
@@ -490,8 +523,16 @@ test('lv drive cabin: rain on the glass is the same at the same time; dry leaves
     const without = await glassPixels({ ...here, rain: 0, glass: false });
     const hashesWithout = await tableHashes(page);
     const share = differ(dry, without, 0);
+    if (share > 0) { // where the differing pixels are, and the mirrors' boxes on the canvas
+      const w = dry.box[2] - dry.box[0], where = [];
+      for (let i = 0; i < dry.data.length; i += 4) if (dry.data[i] !== without.data[i] || dry.data[i + 1] !== without.data[i + 1] || dry.data[i + 2] !== without.data[i + 2]) where.push([dry.box[0] + (i / 4) % w, dry.box[1] + Math.floor(i / 4 / w), dry.data.slice(i, i + 3), without.data.slice(i, i + 3)]);
+      const mirrorBox = await page.evaluate(() => { const sk = window.__skyline, c = sk.drive.cabin(), cam = sk.camera, cv = document.getElementById('scene'), out = {};
+        for (const [k, m] of Object.entries(c.glass.mirrors.mirrors)) { const f = m.face; if (!f || !f.corners) { out[k] = Object.keys(f || {}); continue; } const xs = [], ys = []; for (const q0 of Object.values(f.corners)) { const q = q0.clone().applyMatrix4(c.car.matrixWorld).applyMatrix4(cam.matrixWorldInverse).applyMatrix4(cam.projectionMatrix); xs.push(((q.x + 1) / 2) * cv.width); ys.push(((1 - q.y) / 2) * cv.height); } out[k] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round); }
+        return out; });
+      console.log('dry glass: differing pixels', JSON.stringify({ box: dry.box, where: where.slice(0, 20), mirrorBox }));
+    }
     // (on a failure, what the frame samples, hashed at both captures: the first that differs names the stage)
-    if (share > 0) console.log('dry glass: tables that differ between the two captures', JSON.stringify(Object.keys(hashesDry).filter((k) => hashesDry[k] !== hashesWithout[k]).map((k) => [k, hashesDry[k], hashesWithout[k]])));
+    if (share > 0) console.log('dry glass: tables that differ between the two captures', JSON.stringify(Object.keys({ ...hashesDry, ...hashesWithout }).filter((k) => hashesDry[k] !== hashesWithout[k]).map((k) => [k, hashesDry[k], hashesWithout[k]])));
     expect(share).toBe(0);
     await glassPixels({ ...here, rain: 0, glass: true });
   });

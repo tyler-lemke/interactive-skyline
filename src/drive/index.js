@@ -503,6 +503,8 @@ export function initDrive(app, loaded) {
     glance(name) { need().rig.glance(name); invalidate(); },
     /** The cabin part: { model, readout, mirrors, windshield, cabinScene, cabinCamera, ... }, or null without it. */
     cabin: () => (session ? session.part('cabin') : null),
+    /** A part by name (tests and tools: 'lamps', 'traffic', ...), or null. */
+    part: (name) => (session ? session.part(name) : null),
     /** The camera's offset from the path, in the path's frame (right, up, forward), metres. */
     eyeOffset() {
       const sn = need(), p = sn.pose, e = sn.poseNumbers().eye; // the eye for this pose and moment, as the next frame draws it
