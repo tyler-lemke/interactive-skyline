@@ -36,8 +36,9 @@ const SCENES = {
   monsoon: { tempC: 34, dewPointC: 15, wind: [140, 9, 18], visibilityM: 30000, aod: 0.15, dust: 40, pm25: 12, layer: 3500,
     clouds: [['cb', 2600, 9500, 0.45], ['ac', 4500, 600, 0.3], ['ci', 10500, 1200, 0.6]], precip: [12, 'rain', true],
     storm: [true, 6, 2, 1500], wx: ['TSRA'] },
-  haboob: { tempC: 36, dewPointC: 10, wind: [150, 18, 27], visibilityM: 1200, aod: 1.8, dust: 6000, pm25: 250, layer: 2000, angstrom: 0.1,
-    clouds: [['cb', 3000, 8500, 0.35]], storm: [true, 1, 1, 1200], dustWall: [150, 6000, 15, 1500], wx: ['VCTS', 'DS', 'BLDU'] },
+  // the air ahead of the front; the wall's own visibility is HABOOB.visibilityM (T7.6: the wall carries the dust)
+  haboob: { tempC: 36, dewPointC: 10, wind: [150, 18, 27], visibilityM: 30000, aod: 0.3, dust: 60, pm25: 25, layer: 2000, angstrom: 0.6,
+    clouds: [['cb', 3000, 8500, 0.35]], storm: [true, 1, 1, 1200], dustWall: [150, 6000, 15, 1500], wx: ['VCTS', 'BLDU'] },
   virga: { tempC: 35, dewPointC: 2, wind: [200, 5, 9], visibilityM: 110000, aod: 0.09, dust: 15, pm25: 7, layer: 3800,
     clouds: [['ac', 3600, 900, 0.4], ['tcu', 3200, 3500, 0.2]], precip: [0, 'virga', true], virgaAgl: 3200, wx: ['VIRGA'] },
 };
@@ -67,8 +68,21 @@ const KEYS = [
   [36, [29, 11, 210, 5, 9, 80, 0.10, 20, 0, 0, 0.10, 7500, 0.14, 0.40, 0.30]],
   [40, [30, 6, 210, 5, 9, 100, 0.09, 15, 0, 0, 0.05, 7000, 0.18, 0.40, 0.25]],
 ];
-/** The dust front: from the south-east at 15 m/s, at the station at minute 15. */
-const FRONT = { bearingDeg: 150, speedMs: 15, arrivesMin: 15, heightM: 1200 };
+/** The dust front: from the south-east at 15 m/s, at the station at minute 15; 5 km visibility inside (the keys' at 15). */
+const FRONT = { bearingDeg: 150, speedMs: 15, arrivesMin: 15, heightM: 1200, visibilityM: 5000 };
+/**
+ * The haboob (T7.6): a front that starts HABOOB.startM away every HABOOB.periodMin minutes (on the UTC clock, so any
+ * moment has one answer), approaches at its speed, passes over the city at minute startM / speed / 60 (6 min 40 s) and
+ * goes on, its tail thinning; it builds up over its first minute (the outflow raising the dust). Inside it the
+ * visibility is visibilityM; ahead of it the air is the preset's.
+ */
+export const HABOOB = { periodMin: 30, startM: 6000, buildS: 60, visibilityM: 1200 };
+/** The haboob's front at `t`: { frontM (signed: + ahead of the city), strength 0..1, phaseS }. */
+export function haboobFront(t, speedMs = 15) {
+  const period = HABOOB.periodMin * 60000;
+  const phaseS = ((((t % period) + period) % period) / 1000);
+  return { frontM: HABOOB.startM - speedMs * phaseS, strength: smoothstep(Math.min(1, phaseS / HABOOB.buildS)), phaseS };
+}
 
 const smoothstep = (x) => x * x * (3 - 2 * x);
 /** The script's values at `m` minutes from its start (clamped to the script). */
@@ -111,7 +125,9 @@ function sequenceSample(t, groundM, zone) {
     storm: { thunder: flash > 0.01, flashRatePerMin: flash, cells: 2, capeJKg: 1800 },
     // the front's distance to the station, 0 once it has passed (the dust behind it settles over the next six minutes)
     dustWall: { active: Math.min(SEQUENCE_MINUTES, Math.max(0, m)) < FRONT.arrivesMin + 6, bearingDeg: FRONT.bearingDeg,
-      distanceM: Math.max(0, (FRONT.arrivesMin - Math.min(SEQUENCE_MINUTES, Math.max(0, m))) * 60 * FRONT.speedMs), speedMs: FRONT.speedMs, heightM: FRONT.heightM },
+      distanceM: Math.max(0, (FRONT.arrivesMin - Math.min(SEQUENCE_MINUTES, Math.max(0, m))) * 60 * FRONT.speedMs), speedMs: FRONT.speedMs, heightM: FRONT.heightM,
+      // T7.6: the front's signed position (it goes on past the city) and the visibility inside it
+      frontM: (FRONT.arrivesMin - Math.min(SEQUENCE_MINUTES, Math.max(0, m))) * 60 * FRONT.speedMs, visibilityM: FRONT.visibilityM },
     wxCodes: wx,
   };
 }
@@ -140,9 +156,16 @@ export function presetSample(id, t, groundM, { zone = 'America/Los_Angeles' } = 
     clouds,
     precip: { rateMmH, kind, convective, virgaBaseM: p.virgaAgl ? groundM + p.virgaAgl : null },
     storm: { thunder, flashRatePerMin, cells, capeJKg },
-    dustWall: p.dustWall ? { active: true, bearingDeg: p.dustWall[0], distanceM: p.dustWall[1], speedMs: p.dustWall[2], heightM: p.dustWall[3] } : null,
+    dustWall: p.dustWall ? dustWallOf(id, p.dustWall, t) : null,
     wxCodes: [...(p.wx || [])],
   };
+}
+
+/** A preset's dust wall at `t` (the haboob's moves: haboobFront). */
+function dustWallOf(id, [bearingDeg, distanceM, speedMs, heightM], t) {
+  if (id !== 'haboob') return { active: true, bearingDeg, distanceM, speedMs, heightM };
+  const f = haboobFront(t, speedMs);
+  return { active: true, bearingDeg, distanceM: Math.max(0, f.frontM), speedMs, heightM, frontM: f.frontM, visibilityM: HABOOB.visibilityM, strength: f.strength };
 }
 
 export const presetLabel = (id) => (PRESETS.find((p) => p.id === id) || PRESETS[0]).label;

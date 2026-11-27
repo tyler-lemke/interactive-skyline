@@ -8,6 +8,8 @@ import { createAdvection, stormCells, DEFAULT_CLOUD_SEED } from './cloudField.js
 import { createPrecipitation, rateIn } from './precipitation.js';
 import { createWetness } from './wetness.js';
 import { createLightning } from './lightning.js';
+import { wallOf, dustExtinctionAt } from './dust.js'; // T7.6
+import { KOSCHMIEDER } from './medium.js';
 
 /** The 700 hPa height the cells drift with (cloudField's own). */
 const CELL_LEVEL_M = 3012;
@@ -47,6 +49,13 @@ export function createStorms({ weatherAt, sunAltAt, groundM, zone, seed = () => 
     if (seed() !== lightningSeed) { lightningSeed = seed(); lightning = createLightning({ seed: lightningSeed, weatherAt, cellsAt, groundM }); }
     return lightning;
   };
+  /** The dust wall's added extinction at a place (T7.6): { extinctionPerM, visibilityM, wall, at, tSec }. */
+  const dustAt = (pos, tMs) => {
+    const w = weatherAt(tMs), wall = wallOf(w, seed()), tSec = tMs / 1000;
+    const beta = wall ? dustExtinctionAt(wall, pos.x, pos.y, pos.z, tSec) : 0;
+    const station = KOSCHMIEDER / Math.max(w.visibilityM, 1);
+    return { extinctionPerM: beta, visibilityM: beta > 0 ? KOSCHMIEDER / (station + beta) : w.visibilityM, wall, at: { x: pos.x, y: pos.y, z: pos.z }, tSec };
+  };
   return {
     precipitation, wetness, cellsAt,
     get lightning() { return ltg(); },
@@ -59,16 +68,24 @@ export function createStorms({ weatherAt, sunAltAt, groundM, zone, seed = () => 
     query(pos, tMs) {
       const p = precipitation.at(tMs, pos);
       const w = wetness.at(tMs, pos);
-      return { rainRateMmH: p.rainRateMmH, rainVisibilityM: p.rainVisibilityM, wetness: { film: w.film, puddles: w.puddles } };
+      const d = dustAt(pos, tMs);
+      return { rainRateMmH: p.rainRateMmH, rainVisibilityM: p.rainVisibilityM, wetness: { film: w.film, puddles: w.puddles },
+        dustExtinctionPerM: d.extinctionPerM, dustVisibilityM: d.visibilityM };
     },
+    /** T7.6: the dust wall at a moment (src/weather/dust.js wallOf), or null. */
+    dustWallAt: (tMs) => wallOf(weatherAt(tMs), seed()),
     /** env.state's members at the viewer: { rain: { rateMmH, fallSpeedMs, streakM }, wetness, lightning }. */
     stateAt(tMs, viewer = { x: 0, y: 0, z: 0 }) {
       const p = precipitation.at(tMs, viewer);
       const w = wetness.at(tMs, viewer);
       const f = ltg().flashAt(tMs);
+      const d = dustAt(viewer, tMs);
       return {
         // the streak a drop draws in one 60 Hz frame (T7.2's length = speed x 1/60 s)
         rain: { rateMmH: p.rainRateMmH, fallSpeedMs: p.fallSpeedMs, streakM: p.fallSpeedMs / 60 },
+        // T7.6: the dust wall at the viewer (the sky's light dims through it: src/sky/lighting.js), and the visibility
+        // there with it
+        dust: d, visibilityM: Math.min(weatherAt(tMs).visibilityM, d.visibilityM),
         wetness: { film: w.film, puddles: w.puddles },
         lightning: { flash: f.flash, last: f.last },
       };

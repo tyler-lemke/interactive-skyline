@@ -176,7 +176,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       lights: { cityFactor: frozen.lights ?? cityFactorValue, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
       weather, wind: new Vector3(Math.sin(toward) * wind.speedMs, 0, -Math.cos(toward) * wind.speedMs), visibilityM: weather.visibilityM,
       medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
-      rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },
+      rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null }, dust: null,
     };
   }
 
@@ -327,7 +327,8 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       const st = storms && mode === 'clock' ? storms.query(pos, s.timeMs) : null; // phase 7
       let visibilityM = cloud && cloud.visibilityM !== undefined ? Math.min(s.visibilityM, cloud.visibilityM) : s.visibilityM;
       if (st && st.rainVisibilityM < visibilityM) visibilityM = st.rainVisibilityM;
-      return { rainRateMmH: st ? st.rainRateMmH : 0, wetness: st ? st.wetness : { film: 0, puddles: 0 }, cloudDensity: cloud ? cloud.cloudDensity : 0, inCloud: cloud ? cloud.inCloud : false, dustExtinctionPerM: 0,
+      if (st && st.dustVisibilityM < visibilityM) visibilityM = st.dustVisibilityM; // T7.6
+      return { rainRateMmH: st ? st.rainRateMmH : 0, wetness: st ? st.wetness : { film: 0, puddles: 0 }, cloudDensity: cloud ? cloud.cloudDensity : 0, inCloud: cloud ? cloud.inCloud : false, dustExtinctionPerM: st ? st.dustExtinctionPerM : 0,
         visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
     },
     /** Phase 6: the weather at any instant, as a state built then would hold it (src/weather/clouds/ integrates its wind). */
