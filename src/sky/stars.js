@@ -173,6 +173,12 @@ export function createStars({ atm, skyglow }) {
     get catalogue() { return catalogue; },
     get loaded() { return !!catalogue; },
     get loading() { return loading; },
+    /**
+     * Whether the mesh's program is built. Built in the frame that first drew it, it was 24 to 52 ms on the WebGL2
+     * backend (the first dusk frame); src/sky/nightSky.js builds it in a frame of its own without blocking (the
+     * technique of src/render/warmup.js) and the stars are drawn from the frame after.
+     */
+    compiled: false,
     /** How many stars the draw range holds now (the brightest first). */
     get drawn() { return drawn; },
     /** Fetch stars.bin once (the first night frame); adds the mesh to `scene`. */
@@ -185,6 +191,7 @@ export function createStars({ atm, skyglow }) {
         mesh.renderOrder = 1e9 + 2; // after the sky's dome (1e9, after the opaque city), depth-tested
         mesh.matrixAutoUpdate = false;
         mesh.raycast = () => {};
+        mesh.visible = false; // until its program is built (compiled; src/sky/nightSky.js builds it without blocking)
         scene.add(mesh);
         return true;
       }, (e) => { console.warn('stars.bin failed to load', e); return false; });
@@ -208,7 +215,7 @@ export function createStars({ atm, skyglow }) {
       U.on.value = on;
       U.twinkle.value = twinkle;
       U.time.value = timeS;
-      if (mesh) mesh.visible = on > 0;
+      if (mesh) mesh.visible = on > 0 && stars.compiled;
     },
     /**
      * The CPU twin of the shader's visibility (T4.2): the stars above the horizon and brighter than the limit behind
