@@ -60,7 +60,8 @@ export function createFrameLoop({
     clockDemand,
     /**
      * Diagnostics: record(true) starts keeping who invalidates (their stacks) and, for each rendered frame, why it
-     * rendered (invalidated, or due at its tier, with each subsystem's vote); record(false) stops and returns them.
+     * rendered (invalidated, or due at its tier, with each subsystem's vote, and `parts`: the milliseconds of each
+     * subsystem's update by its order and of the render); record(false) stops and returns them.
      */
     record(on) {
       if (on) { recording = { invalidations: [], frames: [] }; return recording; }
@@ -123,8 +124,20 @@ export function createFrameLoop({
         const dtWallMs = Number.isFinite(lastRender) ? Math.min(nowMs - lastRender, previous === 'idle' ? 1000 / 60 : 1000) : 0;
         lastRender = nowMs;
         const info = { nowMs, dtWallMs, frame: frameNo++ };
-        for (const { sub } of subsystems) if (sub.update) sub.update(info);
-        render(nowMs);
+        if (recording) {
+          // and where the frame's time went: each subsystem's update by its order, then the render (milliseconds)
+          const parts = {}, mark = () => (typeof performance !== 'undefined' ? performance.now() : now());
+          for (const { sub, order } of subsystems) {
+            if (!sub.update) continue;
+            const t0 = mark(); sub.update(info); const ms = mark() - t0;
+            if (ms >= 0.05) parts[order] = +((parts[order] || 0) + ms).toFixed(2);
+          }
+          const t0 = mark(); render(nowMs); parts.render = +(mark() - t0).toFixed(2);
+          recording.frames[recording.frames.length - 1].parts = parts;
+        } else {
+          for (const { sub } of subsystems) if (sub.update) sub.update(info);
+          render(nowMs);
+        }
         loop.frames++;
       };
       raf(frame);
