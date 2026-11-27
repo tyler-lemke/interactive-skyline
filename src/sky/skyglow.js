@@ -264,6 +264,8 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     /** the GPU's tables (skyglowTables.js; null without a renderer): tests read them back */
     gpuTables: null,
     get stats() { return { ...st.stats, pending: st.pending, started: st.started, volumeVersion: st.volumeVersion, camera: st.camera && st.camera.slice() }; },
+    /** Whether a result has landed: until then the textures are black and the glow shows nothing. */
+    get landed() { return st.stats.tables > 0; },
     /** Whether any city light is on (the textures matter). */
     visible: () => U.weights.value.x + U.weights.value.y + U.weights.value.z > 1e-6,
     /**

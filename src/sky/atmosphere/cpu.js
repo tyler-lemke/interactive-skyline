@@ -15,8 +15,20 @@ import { SKY_LUX_RGB, SUN_LUX_RGB, luminanceOf } from './params.js';
 export const TRANSMITTANCE_SIZE = [256, 64];
 /** 40 in the paper; 64 keeps grazing rays (transmittance near 10^-3) within 0.3 % of the exact integral. */
 export const TRANSMITTANCE_SAMPLES = 64;
-export const MULTISCATTER_SIZE = [32, 32];
-export const MULTISCATTER_DIRECTIONS = 64;
+/**
+ * phase 4: 64 along the Sun's cosine (was 32), each texel the mean of 256 directions (was 64). Through twilight the sky
+ * is 35 to 70 % multiply scattered light, and with linear interpolation it is piecewise linear in msX: its rate of fall
+ * jumped at each texel centre (−11.0 % to −7.1 % per 0.07 degree of Sun from one step to the next, at texel 11), which
+ * made the steepest frame of T1.4's dusk scrub 3.05 % against its 3 % (tests/e2e/skyLight.spec.js; the Sun at −5.4
+ * degrees in Salt Lake City). At 64 texels the jumps are a third (tests/unit/sky/twilight.test.js) and the scrub's
+ * steepest frame is 2.2 %. With the Sun below the horizon 64 directions undersample a texel (few of them see the sunlit
+ * air above the Earth's shadow): finer texels then showed the noise, Bruneton's oracle at −9 degrees 79 % off (the 32
+ * texels' 21.8 % was errors cancelling; 32 texels of 256 directions are 50.9 % off). At 256 it converges: 24.9 % at −9
+ * degrees (324 directions 24.7, 400 25.8) and every row above closer than before (4.9 % at 60 degrees, was 5.6). The
+ * table is built at boot and when the medium changes, in a loop on the GPU.
+ */
+export const MULTISCATTER_SIZE = [64, 32];
+export const MULTISCATTER_DIRECTIONS = 256;
 export const MULTISCATTER_SAMPLES = 20;
 /**
  * The GPU's multiple-scattering table holds its values times this: they reach 10^-6 per unit irradiance in deep
