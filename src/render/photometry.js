@@ -8,7 +8,8 @@
 //   the city    1 lux of ambient light at 4000 K where the street lights are on: an interim stand-in for the light a
 //               lit city throws on itself, until phase 4 computes it from the night-lights product
 //   windows     60 cd/m2 average, +-50 % by hash; `_GLOW` 30 cd/m2 per unit (7.12 said 200, see below); LED skins
-//               1,200 cd/m2, dimmed to 3 % at night (section 7.12 said a quarter); street glow on the ground 2.2 cd/m2
+//               1,200 cd/m2, dimmed to 6 % at night (section 7.12 said a quarter; 3 % until decision 75); street glow on
+//               the ground 2.2 cd/m2
 //               at the legacy near-grid value
 // These are working numbers; phase 4 calibrates the city's light end to end (section 7.8). The stability pass (plan 01,
 // after phase 2) set the city light, the glow, the LED dimming and the street glow so the night reads as the classic
@@ -33,7 +34,12 @@ export const PHOTOMETRY = {
   // windows; 30 reads as the classic night did
   glowCdM2PerUnit: 30,
   ledCdM2: 1200,
-  ledNightDim: 0.03,
+  // decision 75: the LED skins' night level, the highest at which the Sphere keeps its hues under the tone curve. A
+  // sweep at lv-east night (High, WebGPU, exposure 0.03175 throughout), the Sphere's pixels' mean saturation and the
+  // share with a channel at code 250 or more: 0.015 -> 0.35, 0 %; 0.03 -> 0.33, 0 %; 0.06 -> 0.30, 0 %; 0.1 -> 0.27,
+  // 6 %; 0.2 -> 0.22, 31 %; 0.35 -> 0.17, 47 %; 0.5 -> 0.14, 60 %; 1 -> 0.08, 72 %. Above 0.06 the Sphere whitens; below
+  // it gains little colour (the skin's own pattern, 0.55 +- 0.45, is pastel). Was 0.03 (the stability pass).
+  ledNightDim: 0.06,
   streetCdM2: 2.2, // at the legacy near-grid street glow of 0.26 (the classic renderer and the parity specs; phase 4's
   // ground emits from the night-lights grid, src/sky/nightlightsGpu.js)
   streetLegacyNear: 0.26,

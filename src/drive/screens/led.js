@@ -9,7 +9,7 @@
 // multiply and an add, so single points can differ; means over hundreds of points agree to well under 1%).
 //
 // ledColor is the pattern at level 1 (colour x pulse). What the skin emits is that times ledScale: cd/m^2, plan 01's
-// ledCdM2(switchOn.signs) (1,200 cd/m^2 by day, dimmed to 3 % at night), as the building material draws it.
+// ledCdM2(switchOn.signs) (1,200 cd/m^2 by day, dimmed to 6 % at night), as the building material draws it.
 
 import { ledCdM2 } from '../../render/photometry.js';
 
