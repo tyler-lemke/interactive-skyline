@@ -93,6 +93,8 @@ export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
   return {
     // five levels added together: divide by five for a blurred copy with the frame's total light
     node: vec4(texture(up[0].texture, uv()).rgb.div(levels), 1),
+    /** phase 7 (T7.4, Low's wet reflections): the blurred frame at another point of the screen (uv) */
+    sample: (q) => vec4(texture(up[0].texture, q).rgb.div(levels), 1),
     run(renderer) {
       resize(renderer);
       const previous = renderer.getRenderTarget();

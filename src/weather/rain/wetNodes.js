@@ -160,3 +160,17 @@ export function wetReflectance({ film = 0, water = 0, porosity = 0.3, cosView = 
   const gloss = wet * FILM_GLOSS * (1 - porosity * 0.8) * (1 - water) + water;
   return F * gloss;
 }
+
+/**
+ * The wet mirror's strength at a world position whose surface faces `up` (0..1, the normal's y), seen along `cosView`
+ * (the cosine between the view and the normal): the gloss of the film or the puddle (asphalt's porosity) times water's
+ * Fresnel. For the screen-space reflections (src/render/reflections.js), which reconstruct the position from depth.
+ */
+export function wetMirrorAt(P, up, cosView) {
+  const w = wetnessAt(P);
+  const film = w.x.mul(up);
+  const cover = w.y.mul(PUDDLE_MAX_COVER);
+  const water = smoothstep(float(1).sub(cover), float(1).sub(cover).add(0.08), defaultPuddleMask(P)).mul(up).mul(select(w.y.greaterThan(1e-3), float(1), float(0)));
+  const gloss = mix(film.mul(FILM_GLOSS).mul(1 - 0.15 * 0.8), float(1), water);
+  return fresnel(cosView).mul(gloss);
+}

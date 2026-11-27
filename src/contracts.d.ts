@@ -188,7 +188,7 @@ export interface Pipeline {
   setCamera(camera: Camera): void;      // the active view; shadows, atmosphere and exposure follow it
   addStage(s: { id: string; at: StageAt;
                 render?: (renderer: WebGPURenderer, f: FrameInfo) => void;      // draw into your own targets, or run a pass of your own
-                node?: (input: { color: Node; depth: Node; bloom: Node }) => Node }): () => void;
+                node?: (input: { color: Node; depth: Node; bloom: Node; bloomAt: ((uv: Node) => Node) | null }) => Node }): () => void;  // bloomAt: phase 7
   readonly sceneColor: Node;  readonly sceneDepth: Node;  readonly bloom: Node;
   probe(ndcX: number, ndcY: number): Promise<{ luminanceCdM2: number; rgb: [number, number, number] }>;  // scene-referred, before exposure
 }
