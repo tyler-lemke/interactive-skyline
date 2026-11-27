@@ -10,7 +10,7 @@ export function initClouds(app) {
   // the cloud shadow every lit thing reads (env.nodes.cloudShadow, section 11.5), its lookup in place from the start
   // (a uniform branch skips it with no cloud); the haze march takes it when the clouds first load (system.js), the key
   // light's node from the start
-  const lookup = app.cloudShadow = createCloudShadowLookup();
+  const lookup = app.cloudShadow = createCloudShadowLookup({ placeholder: app.atmosphere.luts && app.atmosphere.luts.transmittance ? app.atmosphere.luts.transmittance.texture : null });
   app.env.nodes.cloudShadow = lookup.node;
   // the key light's node reads it per vertex, interpolated (the light is km-scale and soft-edged): per fragment its map
   // was a seventeenth texture in the fragment stage of Drive's lit materials once phase 4's ground light took three,

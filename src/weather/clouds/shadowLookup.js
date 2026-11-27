@@ -1,5 +1,6 @@
 // The cloud shadow as every lit thing reads it (plan 01, sections 7.6 and 11.5; T6.2, T6.7): env.nodes.cloudShadow.
-// In the boot bundle, small: a texture node (a 1 x 1 placeholder until the cloud system draws its map) and a few
+// In the boot bundle, small: a texture node (on a texture that already exists until the cloud system draws its map:
+// nothing is allocated for it while the sky is clear, C1) and a few
 // uniforms; with no cloud `on` is 0 and the lookup is skipped by a uniform branch, so a clear sky pays nothing for it
 // but the branch. The cloud shadow map (shadowMap.js) writes the texture and the uniforms.
 //
@@ -13,9 +14,14 @@ const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 /** light.js DIRECT_SCALE: the beam's optical depth is delta-scaled (1 - 0.85^2). */
 export const BEAM_SCALE = 1 - 0.85 * 0.85;
 
-export function createCloudShadowLookup() {
-  const blank = new DataTexture(new Uint16Array([0, 0, 0, 0]), 1, 1, RGBAFormat, HalfFloatType);
-  blank.needsUpdate = true;
+/**
+ * `placeholder`: a texture that already exists (the atmosphere's transmittance table), bound until the map is drawn:
+ * its contents are never read before then (`drawn` is 0: the layers' means stand). Without one, a 1 x 1 texture is
+ * made (a scene's budget counted it: one texture more in every scene, clear or not).
+ */
+export function createCloudShadowLookup({ placeholder = null } = {}) {
+  let blank = placeholder;
+  if (!blank) { blank = new DataTexture(new Uint16Array([0, 0, 0, 0]), 1, 1, RGBAFormat, HalfFloatType); blank.needsUpdate = true; }
   const map = texture(blank);
   const S = {
     on: rg(0, 'csOn'),
