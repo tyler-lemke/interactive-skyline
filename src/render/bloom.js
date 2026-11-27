@@ -94,8 +94,8 @@ export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
   return {
     // five levels added together: divide by five for a blurred copy with the frame's total light
     node: vec4(texture(up[0].texture, uv()).rgb.div(levels), 1),
-    run(renderer) {
-      resize(renderer);
+    run(renderer, { sized = true } = {}) {
+      if (sized) resize(renderer);
       const previous = renderer.getRenderTarget();
       for (let i = 0; i < used; i++) { renderer.setRenderTarget(down[i]); downQuads[i].render(renderer); }
       for (let i = used - 2; i >= 0; i--) { renderer.setRenderTarget(up[i]); (i === used - 2 ? lastQuads[i] : upQuads[i]).render(renderer); }
@@ -114,7 +114,9 @@ export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
       if (!pipelines || !pipelines.getForRender) return (compiled = Promise.resolve());
       const promises = [], original = pipelines.updateForRender;
       pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, promises);
-      try { this.run(renderer); } finally { pipelines.updateForRender = original; }
+      // the pipelines depend on the targets' format, not their size: left as they are (1 x 1 until the first real run),
+      // the daylight frame holds no full-size chain for a bloom that does not run
+      try { this.run(renderer, { sized: false }); } finally { pipelines.updateForRender = original; }
       return (compiled = Promise.all(promises).then(() => undefined));
     },
     /** [atmosphere-2] How many levels the chain runs (2 to 5): fewer levels, a smaller halo for less work. */
