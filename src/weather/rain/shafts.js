@@ -56,11 +56,15 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null, cityLight
         const pS = hg(nuS, 0.85);
         const mu = C.sunDir.y;
         const Tsun = texture(luts.transmittance.texture, A.transmittanceUv(atm.U.bottomRadius, mu)).level(0).rgb;
-        /** one segment [ta, tb] of the ray, in `n` samples of the field (the light at each) */
-        const segment = (ta, tb, n) => {
-          const dt = tb.sub(ta).div(n);
-          for (let k = 0; k < n; k++) {
-            const t = ta.add(dt.mul(k + 0.5));
+        /**
+         * one segment [ta, tb] of the ray, in `n` samples of the field (the light at each). A loop in the shader, not
+         * unrolled here: unrolled, the 66 samples (each the field over its six cores, the cloud shadow, the city's light)
+         * made a node graph whose build took 353 ms (WebGPU) and 381 ms (WebGL2) in the frame the rain first came
+         */
+        const segment = (ta0, tb0, n) => {
+          const ta = ta0.toVar(), dt = tb0.sub(ta0).div(n).toVar();
+          Loop({ start: int(0), end: int(n) }, ({ i }) => {
+            const t = ta.add(dt.mul(float(i).add(0.5)));
             const P = cam.add(dir.mul(t));
             const sig = field.sigmaKm(P).mul(0.001); // per metre
             const a = float(1).sub(exp(sig.mul(dt).negate()));
@@ -77,7 +81,7 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null, cityLight
             tIn.assign(select(a.greaterThan(1e-4), min(tIn, t.sub(dt.mul(0.5))), tIn));
             L.addAssign(w.mul(J));
             T.mulAssign(float(1).sub(a));
-          }
+          });
         };
         // uniform rain (stratiform, or virga with no cores): the band's whole span, in a few samples (it varies only
         // through the streaks and the light)

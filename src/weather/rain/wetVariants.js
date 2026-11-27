@@ -80,9 +80,10 @@ export function createWetVariants(app) {
       if (on) {
         if (stats.state === 'ready') { swap(); return; }
         if (stats.state !== 'start' || !pipes) return;
-        // not in a frame another compile has hooked (the clouds', the stars'): the next one
+        // not in a frame another compile has hooked (the clouds', the stars'): the next one, which is asked for here (the
+        // loop's pending work asks for none, and a paused, settled app would otherwise wait on this for ever)
         const plain = Object.getPrototypeOf(pipes).updateForRender;
-        if (pipes.updateForRender !== plain) return;
+        if (pipes.updateForRender !== plain) { if (app.invalidate) app.invalidate(); return; }
         try { collect(); } catch (e) { console.warn('wet variants: not made', e); stats.state = 'failed'; return; }
         const promises = [];
         pipes.updateForRender = (renderObject) => pipes.getForRender(renderObject, promises);

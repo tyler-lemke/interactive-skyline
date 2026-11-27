@@ -386,3 +386,41 @@ test('still: paused, the rain is a function of its instant (the same picture twi
   expect(twice.share, 'the same picture twice while paused').toBeLessThan(0.001);
   expect(reload.share, 'the same picture after a reload').toBeLessThan(0.001);
 });
+
+// The first rain's arrival: from clear to the rain preset, every animation frame's interval after the switch stays
+// under 250 ms on both backends (the clouds' programs, the rain's sky pass and drops, the lit materials' wet variants
+// are built off to the side). The switch itself (env.freeze, synchronous) is recorded beside it, not gated: its time is
+// the atmosphere's CPU reference rebuilt for the new medium (createAtmosphereCpu, about 205 of 217 ms on WebGL2), the sky
+// branch's to move. Before the rain's sky pass was built as a loop, its shader's build alone took 353 to 381 ms here.
+for (const backend of ['webgpu', 'webgl']) {
+  test(`${backend}: from clear to rain, no frame over 250 ms after the switch`, async ({ page }) => {
+    test.skip(software(), 'frame times on the GPU');
+    await boot(page, 'lv', `backend=${backend}&q=high`);
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline;
+      await s.loadWeather(); s.attractions.freeze(47);
+      s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'clear', seed: 1 });
+      for (let i = 0; i < 60; i++) { s.invalidate(); await new Promise((d) => requestAnimationFrame(d)); }
+      await s.loop.settle();
+      await new Promise((d) => requestAnimationFrame(d));
+      const tf = performance.now();
+      s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'rain', seed: 1 });
+      const freezeMs = performance.now() - tf;
+      const frames = [];
+      let last = performance.now();
+      const t0 = last;
+      while (performance.now() - t0 < 15000) {
+        s.invalidate();
+        await new Promise((d) => requestAnimationFrame(d));
+        const now = performance.now(); frames.push(now - last); last = now;
+      }
+      const sorted = [...frames].sort((a, b) => b - a);
+      return { freezeMs, worst: sorted.slice(0, 5).map((x) => +x.toFixed(0)), frames: frames.length,
+        rain: s.env.state.rain.rateMmH, clouds: !!s.clouds && s.clouds.settled(), variants: s.wetVariants && s.wetVariants.stats.state };
+    });
+    console.log(`${backend} first rain`, JSON.stringify(r));
+    test.info().annotations.push({ type: 'first rain', description: JSON.stringify(r) });
+    expect(r.rain, 'raining').toBeGreaterThan(0);
+    expect(r.worst[0], 'the worst frame after the switch (ms)').toBeLessThan(250);
+  });
+}

@@ -233,20 +233,10 @@ export function createCloudSystem(app) {
   pipeline.around.push((on) => {
     if (on) return;
     unhookCompile();
-    // phase 7: the rain's sky pass, compiled in the background the first time it rains (as the inside program)
-    if (rain && rain.compile.priming) {
-      rain.compile.priming = false;
-      rain.compile.restore();
-      rain.shafts.mesh.visible = false;
-      Promise.all(rain.compile.promises).then(() => { rain.ready = true; app.invalidate(); });
-    }
-    if (rain && rain.streaks && rain.streaks.compile.priming) {
-      const k = rain.streaks.compile;
-      k.priming = false;
-      k.restore();
-      for (const m of rain.streaks.meshes) m.visible = false;
-      Promise.all(k.promises).then(() => { k.ready = true; app.invalidate(); });
-    }
+    // the compile hooks undone in the reverse of the order they were made (each puts back what it found: the inside
+    // meshes' hook, made after the rain's in the same update, put the rain's hook back after the rain had undone it,
+    // and three stayed hooked: the stars' build then waited for a free frame for ever, and a paused settle at dusk with
+    // it, rain.spec's shaft test)
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
@@ -263,6 +253,21 @@ export function createCloudSystem(app) {
         if (insideCompile.camInside) app.invalidate();
       });
     }
+    // phase 7: the rain's sky pass, compiled in the background the first time it rains (as the inside program)
+    if (rain && rain.compile.priming) {
+      rain.compile.priming = false;
+      rain.compile.restore();
+      rain.shafts.mesh.visible = false;
+      Promise.all(rain.compile.promises).then(() => { rain.ready = true; app.invalidate(); });
+    }
+    if (rain && rain.streaks && rain.streaks.compile.priming) {
+      const k = rain.streaks.compile;
+      k.priming = false;
+      k.restore();
+      for (const m of rain.streaks.meshes) m.visible = false;
+      Promise.all(k.promises).then(() => { k.ready = true; app.invalidate(); });
+    }
+
   });
   const insideCompile = { done: false, promises: null, priming: false, restore: null, camInside: false };
 
@@ -572,7 +577,8 @@ export function createCloudSystem(app) {
       rainKey = nextRainKey;
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
-      if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {
+      // (not in a frame the rain's own compile primes: one large program a frame, and one hook at a time)
+      if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises && !(rain && (rain.compile.priming || (rain.streaks && rain.streaks.compile.priming)))) {
         const near = layers.some((Lr) => camAlt > Lr.baseM - 3000 && camAlt < Lr.topM + 3000);
         if (near) {
           const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
