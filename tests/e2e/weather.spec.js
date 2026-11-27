@@ -38,15 +38,22 @@ test.describe('weather', () => {
       window.__fallback = new Promise((done) => {
         document.getElementById('sky-toggle').addEventListener('click', () => {
           const t0 = performance.now();
-          const check = () => (sky.dataset.weather === 'unavailable' ? done(performance.now() - t0) : setTimeout(check, 5));
+          // the animation frames between the click and the fallback: the chain runs from the frame loop
+          let frames = 0;
+          const count = () => { frames++; if (sky.dataset.weather !== 'unavailable') requestAnimationFrame(count); };
+          requestAnimationFrame(count);
+          const check = () => (sky.dataset.weather === 'unavailable' ? done({ ms: performance.now() - t0, frames, software: window.__skyline.perf.gpu().software }) : setTimeout(check, 5));
           check();
         }, { once: true });
       });
     });
     await page.locator('#sky-toggle').click();
-    const elapsed = await page.evaluate(() => window.__fallback);
-    test.info().annotations.push({ type: 'fallback ms', description: String(Math.round(elapsed)) });
-    expect(elapsed).toBeLessThan(2000);
+    const fb = await page.evaluate(() => window.__fallback);
+    test.info().annotations.push({ type: 'fallback', description: JSON.stringify({ ms: Math.round(fb.ms), frames: fb.frames }) });
+    // within two seconds; on a software rasterizer, where a frame takes seconds, within two seconds or three animation
+    // frames (78 ms in one run, 11.6 s at load 15 to 17 in another: the frames, not the chain)
+    if (fb.software && fb.ms >= 2000) expect(fb.frames, 'animation frames from the click to the fallback').toBeLessThanOrEqual(3);
+    else expect(fb.ms).toBeLessThan(2000);
     const c = await chip(page);
     expect(c.chip).toMatch(/^Clear · /);
     expect(c.source).toBe('Weather unavailable · showing Clear');

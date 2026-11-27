@@ -133,7 +133,7 @@ loop.start(renderer, {
   },
   render(now) {
     // while the camera is still, so the extra frames cost nothing during a drag
-    if (app.views.stale && !app.flying() && !app.dragging() && !drive.active && !fly.active) { app.views.stale = false; app.views.snap(); } // drive seam; flight seam
+    if (app.views.stale && !app.views.held && !app.flying() && !app.dragging() && !drive.active && !fly.active) { app.views.stale = false; app.views.snap(); } // drive seam; flight seam
     if (!(drive.active && drive.holding())) pipeline.render(); // drive seam: a route switch holds the last frame
     if (app.look) app.look.afterRender();
     // the quality governor sees the interval between frames drawn back to back (section 7.14, T2.7)

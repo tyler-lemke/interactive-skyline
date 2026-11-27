@@ -6,6 +6,7 @@
 // unreachable, or says Open-Meteo throttled it) -> the clear preset. Live data is refreshed every five minutes while
 // the tab is visible and it is in use. History is fetched by month; the month ahead is fetched as the clock nears it,
 // so scrubbing across midnight UTC, or into the next month, never waits.
+import { responsiveTimeout } from '../core/responsive.js';
 import { fuse } from './derive.js';
 import { lerpSample } from './interpolate.js';
 import { presetSample, presetLabel } from './presets.js';
@@ -40,7 +41,9 @@ export function createWeatherService({ cityId, city, fetch: doFetch = (...a) => 
 
   async function getJson(url) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    // counted in time the page answers (src/core/responsive.js): a frame that outlasted the wall-clock timeout aborted a
+    // request whose answer had arrived and waited behind it (SwiftShader: the archive never loaded)
+    const cancel = responsiveTimeout(() => ctl.abort(), timeoutMs);
     try {
       const res = await doFetch(url, { signal: ctl.signal });
       if (!res.ok) return { ok: false, status: res.status };
@@ -48,7 +51,7 @@ export function createWeatherService({ cityId, city, fetch: doFetch = (...a) => 
     } catch {
       return { ok: false, status: 0 };
     } finally {
-      clearTimeout(timer);
+      cancel();
     }
   }
 

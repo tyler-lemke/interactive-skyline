@@ -1,6 +1,6 @@
 // ?bench=1 (plan 01, section 8.7; task T2.8): a fixed camera and clock script, timed per pass, with peak texture
 // memory. The script orbits the city's first view once while the clock runs from 06:00 to 22:00 over the length of
-// the run (20 s by default; ?benchSeconds= for a short headless check). Results go to the console and to
+// the run (20 s by default; ?benchSeconds=, ?benchFrames= and ?benchPoints= for a short headless check). Results go to the console and to
 // window.__skyline.bench.result; tests/e2e/bench.spec.js records them under tests/reference/bench/.
 //
 // Per pass: three's timestamp queries sum every pass of a frame on WebGPU but do not split them, and the WebGL2
@@ -12,12 +12,14 @@ export function createBench(app) {
   const q = new URLSearchParams(location.search);
   const seconds = Number(q.get('benchSeconds')) || 20;
   const passFrames = Number(q.get('benchFrames')) || 20; // frames per pass measurement (2 for a software check)
+  // times of day the passes are measured at (1 for a software check: five took about 100 full renders, 9.5 minutes)
+  const points = Math.min(5, Math.max(1, Number(q.get('benchPoints')) || 5));
   const bench = { running: false, result: null };
 
   async function measurePasses(perf) {
     const n = passFrames, out = {};
     const time = async (fn) => {
-      for (let i = 0; i < 3; i++) fn();
+      for (let i = 0; i < Math.min(3, n); i++) fn(); // warm-up, no longer than the measurement
       await perf.sync();
       const t0 = performance.now();
       for (let i = 0; i < n; i++) fn();
@@ -73,7 +75,7 @@ export function createBench(app) {
       requestAnimationFrame(step);
     });
     const passes = [];
-    for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+    for (const f of points === 5 ? [0.1, 0.3, 0.5, 0.7, 0.9] : [0.5, 0.1, 0.9, 0.3, 0.7].slice(0, points)) {
       clock.set(t6 + f * (t22 - t6)); env.update(); app.sky.update(env.state);
       if (app.look) app.look.update({ nowMs: performance.now() });
       passes.push({ at: +f.toFixed(2), localHour: +(6 + 16 * f).toFixed(1), ...(await measurePasses(perf)) });

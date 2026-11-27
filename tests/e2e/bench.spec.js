@@ -15,7 +15,10 @@ test('?bench=1 runs and reports per-pass times and texture memory', async ({ pag
   for (const backend of backends) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await boot(page, real ? 'lv' : 'slc', `backend=${backend}&bench=1&nobench=1&q=${real ? 'high' : 'low'}${real ? '' : '&benchSeconds=2&benchFrames=2'}`);
+    // the software check: one time of day, a small window (it checks that the bench runs and reports, not its numbers;
+    // five times of day at 1280 x 800 took 9.5 minutes on SwiftShader)
+    if (!real) await page.setViewportSize({ width: 320, height: 200 });
+    await boot(page, real ? 'lv' : 'slc', `backend=${backend}&bench=1&nobench=1&q=${real ? 'high' : 'low'}${real ? '' : '&benchSeconds=2&benchFrames=2&benchPoints=1'}`);
     const result = await page.waitForFunction(() => window.__skyline.bench && window.__skyline.bench.result, null, { timeout: 600_000 })
       .then((h) => h.jsonValue());
     console.log(JSON.stringify(result));

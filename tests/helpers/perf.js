@@ -85,7 +85,11 @@ export function bundleSizes() {
     const buf = fs.readFileSync(path.join(dir, f)), gz = zlib.gzipSync(buf, { level: 9 }).length;
     out[kind] += gz;
     out[`${kind}Raw`] += buf.length;
-    out.chunks[f.replace(/-[\w-]{8}\.(js|css)$/, '.$1')] = gz; // name without the content hash
+    // by the name without the content hash; chunks that share a name are summed (two are called model.js: one of 73
+    // bytes, one of 7 kB; the later in the directory's order, which follows the hashes, used to replace the earlier, so
+    // an unrelated change swapped which one was held to the budget: 7,082 bytes against 73, 27 November 2026)
+    const name = f.replace(/-[\w-]{8}\.(js|css)$/, '.$1');
+    out.chunks[name] = (out.chunks[name] || 0) + gz;
   }
   return out;
 }

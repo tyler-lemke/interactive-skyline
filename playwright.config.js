@@ -62,7 +62,8 @@ export default defineConfig({
   projects: [
     {
       name: 'webgl2-software',
-      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/, /e2e\/flight\//],
+      // bloom.bench is a GPU timing comparison (gpu-ab's); bench.spec.js runs here, briefly, on purpose
+      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js|bloom\.bench\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/, /e2e\/flight\//],
       // software frames take seconds, and under load from other work a test can run out of time: one more try, and
       // the report then lists it as flaky. A wrong image or count fails both tries.
       retries: 1,

@@ -118,11 +118,16 @@ function skyBody(atm, S, dir, { moonMap }) {
   // phase 4: a pixel's angle from |P[1][1]|: three's CubeCamera draws with fov -90 (P[1][1] = -1), and the sky cube's
   // pixel came out at 2 rad, which spread the Sun's disc, 37 degrees under the horizon, over the western sky glass reflects
   const pixelR = float(2).div(cameraProjectionMatrix.element(1).y.abs().mul(screenSize.y).max(1));
-  const near = (d, radius) => dot(trueDir, d).greaterThan(radius.add(pixelR.mul(4)).min(1.5).cos());
+  // Near a body, and the angles inside its disc, by chords between the vectors (the chord is the angle within 1e-9 at a
+  // disc's size, and never more than it, so the test only widens): a dot product against cos(radius) needs both
+  // vectors unit to 1e-6 and the cosine of a few thousandths of a radian to 1e-6, and on SwiftShader neither holds
+  // (its trigonometry and normalisation are approximations): the Sun and the Moon were not drawn there at all once the
+  // view was narrow, and the Sun a smeared dot at 30 degrees
+  const near = (d, radius) => length(trueDir.sub(d)).lessThan(radius.add(pixelR.mul(4)).min(1.5));
   // the Sun: a limb-darkened disc of mean radiance sunRadiance
   If(near(S.sunTrue, S.sunRadius), () => {
-    const c = dot(trueDir, S.sunTrue);
-    const theta = acos(clamp(c, -1, 1));
+    // the angle from the disc's centre: the chord (acos of the dot product put every pixel outside the disc on SwiftShader)
+    const theta = length(trueDir.sub(S.sunTrue));
     const x = clamp(theta.div(S.sunRadius), 0, 1);
     const mu = sqrt(max(float(1).sub(x.mul(x)), 0));
     const limb = vec3(...LIMB_ALPHA.map(() => 0)).add(vec3(
@@ -145,11 +150,13 @@ function skyBody(atm, S, dir, { moonMap }) {
   If(near(S.moonTrue, S.moonRadius), () => {
     const m = S.moonTrue;
     const c = dot(trueDir, m);
-    const s = sqrt(max(float(1).sub(c.mul(c)), 0));
-    const x = s.div(max(S.moonRadius.sin(), 1e-6));
-    const inside = c.greaterThan(0).and(x.lessThan(1));
+    // the offset across the line of sight (sin of the angle from the centre): its length, not sqrt(1 - c^2), which
+    // needs c to 1e-7 (the disc's radius stands in for its sine: they differ by 4e-6 of it)
     const o = trueDir.sub(m.mul(c));
-    const oh = o.div(max(length(o), 1e-9));
+    const s = length(o);
+    const x = s.div(max(S.moonRadius, 1e-6));
+    const inside = c.greaterThan(0).and(x.lessThan(1));
+    const oh = o.div(max(s, 1e-9));
     const n = normalize(m.negate().mul(sqrt(max(float(1).sub(x.mul(x)), 0))).add(oh.mul(min(x, 1))));
     const mu0 = max(dot(n, S.moonLight), 0);
     const muV = max(dot(n, m.negate()), 1e-3);
@@ -199,15 +206,21 @@ function skyBody(atm, S, dir, { moonMap }) {
     const norm = float(1).div(sigma.mul(sigma).mul(2 * Math.PI));
     for (let k = 0; k < PLANETS.length; k++) {
       // a Gaussian of sigma 0.6 pixel is nothing beyond 6 sigma
-      If(dot(trueDir, S.planetDirs[k]).greaterThan(sigma.mul(6).min(1.5).cos()), () => {
-        const c = dot(trueDir, S.planetDirs[k]);
-        const theta2 = max(float(1).sub(c), 0).mul(2); // ~ theta^2 for small angles
+      const chord = trueDir.sub(S.planetDirs[k]);
+      If(length(chord).lessThan(sigma.mul(6).min(1.5)), () => {
+        const theta2 = dot(chord, chord); // theta^2 (the chord, as for the discs)
         L.addAssign(T.mul(S.planetFlux[k]).mul(norm).mul(exp(theta2.negate().div(sigma.mul(sigma).mul(2)))));
       });
     }
   }
-  return L;
+  // under the scene target's half-float limit: the Sun's disc pre-exposed by day is above it (Metal saturates there, a
+  // flat 1.75e9 cd/m2 over the disc; SwiftShader writes Inf, which the resolve and the bloom turn to NaN, a black
+  // square over the Sun)
+  return min(L, vec3(SKY_MAX));
 }
+
+/** The largest value the sky node returns: under half float's 65,504, with room for what blends over it. */
+export const SKY_MAX = 60000;
 
 /**
  * The light on the Moon toward `dir` in the Earth's shadow, relative to the uneclipsed Moon (rgb): src/sky/eclipse.js

@@ -35,15 +35,22 @@ test('scrubbing noon to midnight to noon: no frame jumps in brightness', async (
     s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: 12, minute: 0 });
   });
   await frames(page, 6);
-  const start = await page.evaluate(() => window.__skyline.clock.timeMs);
-  const STEP = 20 * 60e3, N = 36; // 20 minutes a step, 12 hours each way
+  // the view tiles held, as a hand on the scrubber holds them (window.__skyline.tiles): on a software rasterizer each
+  // step's two frames take seconds and the tiles were drawn again after every step, three scenes more a step (19 minutes)
+  const { start, software } = await page.evaluate(() => { const s = window.__skyline; s.tiles.hold(true); return { start: s.clock.timeMs, software: s.perf.gpu().software }; });
+  // 20 minutes a step, 12 hours each way; 40 on a software rasterizer, where a step costs three or four renders that its
+  // capture waits for (6 to 22 s each, 17 minutes for the test at 20 minutes a step)
+  const STEP = (software ? 40 : 20) * 60e3, N = software ? 18 : 36;
   const luma = [];
   for (let i = 0; i <= 2 * N; i++) {
     const k = i <= N ? i : 2 * N - i;
     await page.evaluate((t) => { const s = window.__skyline; s.clock.set(t); s.invalidate(); }, start + k * STEP);
-    await frames(page, 2);
+    // one frame brings the state and the exposure to the new time (Eye mode lands on the prior at once); the capture
+    // draws the frame it reads (src/render/capture.js). Two frames and the capture's made three renders a step
+    await frames(page, 1);
     luma.push(await meanLuma(page));
   }
+  await page.evaluate(() => window.__skyline.tiles.hold(false));
   const bad = [];
   for (let i = 1; i < luma.length - 1; i++) {
     const m = (luma[i - 1] + luma[i + 1]) / 2, r = luma[i] / Math.max(m, 1e-4);
