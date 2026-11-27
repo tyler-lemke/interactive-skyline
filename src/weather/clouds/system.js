@@ -290,7 +290,7 @@ export function createCloudSystem(app) {
     if (!rain) {
       // virga hangs from the lowest layer (layer set 0: the field's layers are sorted by base)
       const field = createRainField({ coverageAt: (xz) => cn.coverage(cn.U.layerSets[0], xz, 2) });
-      const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null });
+      const shafts = createRainShafts(field, atm, cn, { cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, cityFluence: skyglow ? (P) => skyglow.nodes.fluence(P) : null });
       scene.add(shafts.mesh);
       rain = { field, shafts, ready: false, hazeOn: false, compile: { promises: null, priming: false, restore: null }, drawn: { shafts: 0, streaks: 0 }, skipped: { shafts: false, streaks: false } };
       countDraws(shafts.mesh, 'shafts');

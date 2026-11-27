@@ -22,4 +22,9 @@ describe('mirroredSky', () => {
     expect(c[0]).toBeCloseTo(2376, 3);
     expect(c[2]).toBeCloseTo(2376, 3);
   });
+  it('takes the colour of the light under the clouds where the light has it', () => {
+    const c = mirroredSky({ skyRgb: [8000, 10000, 15000], diffuseRgb: [3000, 2900, 2800], skyLux: 2900, skyHorizonCdM2: 900, clouds: { cloudFraction: 1 } });
+    expect(lum(c)).toBeCloseTo(900, 3);
+    expect(c[0] / c[2]).toBeCloseTo(3000 / 2800, 6);
+  });
 });

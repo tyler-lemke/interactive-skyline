@@ -5,8 +5,10 @@
 //
 // Per pixel: the view ray's span inside the rain's height band (from the fade height to the base), out to 60 km, in
 // SAMPLES steps of the field's extinction; each step lit by the Sun through the clouds above it (the cloud shadow
-// lookup) with the drops' forward-peaked phase, and by the sky's light under the clouds (isotropic, the light the look
-// gives); the haze in front of the rain (the froxels' aerial perspective, read before the rain begins: it holds the rain too).
+// lookup) with the drops' forward-peaked phase, by the sky's light under the clouds (isotropic, the light the look
+// gives), and by the city's light where it reaches (phase 4's fluence volume: its scalar illuminance over 4 pi, as the
+// cloud bases have their share of it; at night under a lit deck that is all the drops have); the haze in front of the
+// rain (the froxels' aerial perspective, read before the rain begins: it holds the rain too).
 import { Mesh, SphereGeometry, BackSide } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
@@ -16,6 +18,7 @@ import {
 import { Color } from 'three';
 import { exposure } from '../../render/materials/shared.js';
 import { CORE_REACH } from '../precipitation.js';
+import { CITY_RGB } from '../clouds/cityLight.js';
 
 export const SAMPLES = 16;
 export const MAX_DISTANCE_M = 60000;
@@ -24,9 +27,10 @@ const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g
 
 /**
  * `field` (field.js), `atm` (the atmosphere: luts, A, froxels), `cn` (the cloud nodes: the Sun's direction and its
- * light above the atmosphere), `cloudShadow(posWorld)` (the lookup's node) or null.
+ * light above the atmosphere), `cloudShadow(posWorld)` (the lookup's node) or null, `cityFluence(posWorld)` (phase 4's
+ * fluence volume: vec4 net flux, scalar illuminance, lux) or null.
  */
-export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
+export function createRainShafts(field, atm, cn, { cloudShadow = null, cityFluence = null } = {}) {
   const F = field.U, { A, luts } = atm, C = cn.U;
   /** the sky's light under the clouds (lux, not pre-exposed): the isotropic part of the drops' light */
   const ambientLux = rg(new Color(0, 0, 0), 'rnAmbient');
@@ -66,7 +70,10 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
             // overhead, takes the area mean down to 0.3), which is what makes a shaft darker than the open sky behind
             const shadow = cloudShadow ? cloudShadow(P) : float(1);
             const overhead = cloudShadow ? shadow.mul(0.7).add(0.3) : float(1);
-            const J = vec3(C.sunToa).mul(Tsun).mul(shadow).mul(pS).add(vec3(ambientLux).mul(overhead).div(Math.PI));
+            let J = vec3(C.sunToa).mul(Tsun).mul(shadow).mul(pS).add(vec3(ambientLux).mul(overhead).div(Math.PI));
+            // the city's light, isotropic: the scalar illuminance over 4 pi (without it the rain at night under a deck the
+            // city lights took the deck's light out and put none back: black toward the horizon, High's rain preset at 22:00)
+            if (cityFluence) J = J.add(vec3(...CITY_RGB).mul(cityFluence(P).w.div(4 * Math.PI)));
             const w = T.mul(a);
             tIn.assign(select(a.greaterThan(1e-4), min(tIn, t.sub(dt.mul(0.5))), tIn));
             L.addAssign(w.mul(J));

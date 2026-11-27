@@ -12,15 +12,18 @@ export const OVERCAST_HORIZON = 3 / 7;
 /**
  * The sky a wet surface mirrors, rgb cd/m2: what it sees at grazing angles, where its mirror is strong, is the sky just
  * above the horizon (the light's skyHorizonCdM2: 2 to 9 degrees up, averaged over azimuth, under the clouds), never
- * less than the overcast sky's horizon (the Moon's and twilight's light, which skyHorizonCdM2 leaves out). In the clear
- * sky's colour, toward grey as the clouds cover it. (The sky's mean radiance, its illuminance over pi, was twice the
+ * less than the overcast sky's horizon (the Moon's and twilight's light, which skyHorizonCdM2 leaves out). In the colour
+ * of the sky's light under the clouds (diffuseRgb), or the clear sky's toward grey as the clouds cover it. (The sky's
+ * mean radiance, its illuminance over pi, was twice the
  * horizon's under the rain preset at 13:00: 4,678 against 2,376 cd/m2, and the wet road 12 degrees down read brighter
  * than the sky it mirrored.)
  */
 export function mirroredSky(L) {
-  const [r, g, b] = L.skyRgb, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // the colour: the sky's light under the clouds where the light has it (diffuseRgb), else the clear sky's toward grey
+  // as the clouds cover it
+  const [r, g, b] = L.diffuseRgb || L.skyRgb, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const lum = Math.max(L.skyHorizonCdM2 || 0, (OVERCAST_HORIZON * (L.skyLux || 0)) / Math.PI);
-  const grey = L.clouds ? Math.min(Math.max(L.clouds.cloudFraction || 0, 0), 1) : 0;
+  const grey = L.clouds && !L.diffuseRgb ? Math.min(Math.max(L.clouds.cloudFraction || 0, 0), 1) : 0;
   const c = Y > 0 ? [r / Y, g / Y, b / Y] : [1, 1, 1];
   return c.map((x) => (x + (1 - x) * grey) * lum);
 }
