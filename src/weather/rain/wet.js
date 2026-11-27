@@ -2,11 +2,28 @@
 // src/weather/rain/wetNodes.js. Each frame, if the camera has moved a sixteenth of the grid or the clock half a minute
 // (the water changes over minutes), the grid about the camera is filled from storms.wetness.at(t, point) (exact after any
 // scrub: wetness.js integrates the history in five-minute bins, cached per place), and `on` set while any point is wet.
-// The sky a wet surface mirrors: the sky's light under the clouds as the look has it (its illuminance over pi: a uniform
-// sky's radiance), in its colour.
+// The sky a wet surface mirrors: the sky just above the horizon as the look's light has it (mirroredSky).
 import { W, WET_GRID, WET_SPAN_M } from './wetNodes.js';
 
 export const WET_REFRESH_MS = 30000;
+/** The CIE overcast sky's luminance at the horizon over its mean radiance (E / pi): 3/7 of the zenith's 9/7. */
+export const OVERCAST_HORIZON = 3 / 7;
+
+/**
+ * The sky a wet surface mirrors, rgb cd/m2: what it sees at grazing angles, where its mirror is strong, is the sky just
+ * above the horizon (the light's skyHorizonCdM2: 2 to 9 degrees up, averaged over azimuth, under the clouds), never
+ * less than the overcast sky's horizon (the Moon's and twilight's light, which skyHorizonCdM2 leaves out). In the clear
+ * sky's colour, toward grey as the clouds cover it. (The sky's mean radiance, its illuminance over pi, was twice the
+ * horizon's under the rain preset at 13:00: 4,678 against 2,376 cd/m2, and the wet road 12 degrees down read brighter
+ * than the sky it mirrored.)
+ */
+export function mirroredSky(L) {
+  const [r, g, b] = L.skyRgb, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const lum = Math.max(L.skyHorizonCdM2 || 0, (OVERCAST_HORIZON * (L.skyLux || 0)) / Math.PI);
+  const grey = L.clouds ? Math.min(Math.max(L.clouds.cloudFraction || 0, 0), 1) : 0;
+  const c = Y > 0 ? [r / Y, g / Y, b / Y] : [1, 1, 1];
+  return c.map((x) => (x + (1 - x) * grey) * lum);
+}
 
 export function createWetUpdater(app, storms) {
   const { env } = app;
@@ -22,11 +39,7 @@ export function createWetUpdater(app, storms) {
       const cam = app.camera.position;
       // the sky mirrored
       const L = app.look && app.look.current && app.look.current.light;
-      if (L && L.skyRgb) {
-        const [r, g, b] = L.skyRgb, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const k = Y > 0 ? (L.skyLux || Y) / Math.PI / Y : 0;
-        W.sky.value.setRGB(r * k, g * k, b * k);
-      }
+      if (L && L.skyRgb) W.sky.value.setRGB(...mirroredSky(L));
       const moved = Math.hypot(cam.x - last.x, cam.z - last.z);
       if (!(moved > WET_SPAN_M / 16) && Math.abs(s.timeMs - last.t) < WET_REFRESH_MS && last.version === version) return;
       last.t = s.timeMs; last.x = cam.x; last.z = cam.z; last.version = version;

@@ -77,13 +77,16 @@ test('after rain the ground is darker from above and brighter at a grazing angle
     s.env.freeze({ time: T, weather: 'rain' });
     await wt.settle();
     const grazeBack = await wt.probe(0, 0);
-    return { wetness, on: s.wet.on.value, above, aboveDry, graze, grazeDry, grazeBack };
+    return { wetness, on: s.wet.on.value, above, aboveDry, graze, grazeDry, grazeBack, skyHorizon: s.look.current.light.skyHorizonCdM2 };
   });
   console.log('wet ground', JSON.stringify(r));
   expect(r.wetness.film).toBeGreaterThan(0.9);
   expect(r.on).toBe(1);
   const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
   expect(mean(r.above), 'from above, wet against dry').toBeLessThan(mean(r.aboveDry) * 0.9);
-  expect(r.graze, 'at a grazing angle, wet against dry').toBeGreaterThan(r.grazeDry * 1.2);
+  // brighter than dry, and not brighter than the sky just above the horizon that it mirrors (measured: 1.10 times dry,
+  // 0.69 of that sky; with the sky's mean radiance mirrored instead, 1.58 times dry and level with the sky)
+  expect(r.graze, 'at a grazing angle, wet against dry').toBeGreaterThan(r.grazeDry * 1.05);
+  expect(r.graze, 'a mirror is not brighter than what it mirrors').toBeLessThan(r.skyHorizon);
   expect(Math.abs(r.grazeBack - r.graze) / r.graze, 'the same after a scrub').toBeLessThan(0.01);
 });

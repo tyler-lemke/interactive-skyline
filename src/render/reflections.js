@@ -37,6 +37,9 @@ export const SSR_FAR_M = 4000;
 export const STREAK_TEXELS = 10;
 /** Low's streak: the bloom sampled this far down from the mirrored point (a share of the frame's height). */
 export const LOW_STREAK = 0.04;
+/** Beyond this distance (m) the passes fade out over as far again: there the wet material's own sky stays (the trace
+ * reads every wet pixel as asphalt, and far terrain is soil and rock, matt when wet; a puddle there is under a pixel). */
+export const REFLECT_FAR_M = 1200;
 
 const GROWTH = (SSR_FAR_M / SSR_NEAR_M) ** (1 / (SSR_STEPS - 1));
 
@@ -71,7 +74,8 @@ export function createReflections(app) {
           const N = camWorld.mul(vec4(vn, 0)).xyz;
           const up = smoothstep(0.85, 0.97, max(N.y, 0));
           const V = normalize(P.sub(camPos));
-          const m = wetMirrorAt(P, up, abs(V.y)).toVar(); // the flat water's Fresnel: the view's angle to the horizontal
+          const near = float(1).sub(smoothstep(REFLECT_FAR_M, REFLECT_FAR_M * 2, vp.length()));
+          const m = wetMirrorAt(P, up, abs(V.y)).mul(near).toVar(); // the flat water's Fresnel: the view's angle to the horizontal
           If(m.greaterThan(1e-3), () => {
             const R = vec3(V.x, abs(V.y), V.z); // the view mirrored about the horizontal
             const P0 = P.add(vec3(0, 0.05, 0));
@@ -106,8 +110,9 @@ export function createReflections(app) {
                 If(behind, () => { hi.assign(mid); }).Else(() => { lo.assign(mid); });
               });
               const sp = getScreenPosition(view.mul(vec4(P0.add(R.mul(hi)), 1)).xyz, proj).toVar();
-              // faded toward the frame's edges, where the scene the ray would find is not on the screen
-              const edge = smoothstep(0, 0.06, min(min(sp.x, float(1).sub(sp.x)), min(sp.y, float(1).sub(sp.y))));
+              // faded toward the frame's top and bottom, where the scene the ray would find is not on the screen (not its
+              // sides: the ray keeps nearly its pixel's column, so a side fade only darkened a band at each edge)
+              const edge = smoothstep(0, 0.06, min(sp.y, float(1).sub(sp.y)));
               const k = m.mul(edge);
               out.assign(vec4(sceneColor.sample(sp).rgb.mul(k), k));
             });
@@ -156,7 +161,8 @@ export function createReflections(app) {
             const N = camWorld.mul(vec4(vn, 0)).xyz;
             const P = camWorld.mul(vec4(vp, 1)).xyz;
             const V = normalize(P.sub(camPos));
-            const m = wetMirrorAt(P, smoothstep(0.85, 0.97, abs(N.y)), abs(V.y)).toVar();
+            const near = float(1).sub(smoothstep(REFLECT_FAR_M, REFLECT_FAR_M * 2, vp.length()));
+            const m = wetMirrorAt(P, smoothstep(0.85, 0.97, abs(N.y)), abs(V.y)).mul(near).toVar();
             If(m.greaterThan(1e-3), () => {
               const rv = view.mul(vec4(V.x, abs(V.y), V.z, 0)).xyz;
               const sp = getScreenPosition(rv.mul(1000), proj).toVar();
@@ -168,7 +174,7 @@ export function createReflections(app) {
                   acc.addAssign(bloomAt(sp.add(vec2(0, LOW_STREAK * k / 4))).rgb.mul(w));
                   wsum += w;
                 }
-                const edge = smoothstep(0, 0.06, min(min(sp.x, float(1).sub(sp.x)), min(sp.y, float(1).sub(sp.y))));
+                const edge = smoothstep(0, 0.06, min(sp.y, float(1).sub(sp.y)));
                 const k = m.mul(edge);
                 const sky = vec3(W.sky).mul(exposure).mul(physical).mul(k);
                 out.rgb.assign(max(out.rgb.sub(sky), 0).add(acc.div(wsum).mul(k)));
