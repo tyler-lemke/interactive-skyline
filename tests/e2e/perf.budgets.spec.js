@@ -115,7 +115,8 @@ for (const scene of SCENES) {
     if (UPDATING) return writeJsonAt(BUDGETS, ['scenes', renderer, sceneName(scene)], measured);
     const budget = budgets.scenes?.[renderer]?.[sceneName(scene)];
     expect(budget, `no budget yet for ${renderer}; run pnpm test:perf:budgets:update (software) or test:perf:budgets:update:gpu`).toBeDefined();
-    expect(info).toEqual(budget.info);
+    // soft: a budget of an older build still fails the test, and the render-on-demand checks below still run
+    expect.soft(info, 'the draw counts against the budget').toEqual(budget.info);
     expect(idleFrozen).toBe(0);
     expect(animating).toBe(budget.animatingInView);
     if (!animating) expect(live).toBe(0);
