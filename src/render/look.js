@@ -49,7 +49,8 @@ export const displayFromSearch = (search) => (new URLSearchParams(search).get('d
 export const DAYLIGHT_ADAPTATION = 0.8;
 export const ADAPT_SUN_DEG = Object.freeze([-2, 10]);
 export function adaptation(L, degree = DAYLIGHT_ADAPTATION) {
-  const sun = L.sunDirect && L.sunDirect.rgb ? L.sunDirect.rgb : [0, 0, 0], sky = L.skyRgb || [0, 0, 0];
+  // (phase 7, T7.6: through a dust wall, the daylight it dims: src/sky/lighting.js withDust)
+  const sun = L.adaptSunRgb || (L.sunDirect && L.sunDirect.rgb ? L.sunDirect.rgb : [0, 0, 0]), sky = L.skyRgb || [0, 0, 0];
   const alt = L.key && Number.isFinite(L.key.altDeg) ? L.key.altDeg : -90;
   const s = Math.max(0, Math.sin((alt * Math.PI) / 180));
   const e = [0, 1, 2].map((c) => sun[c] * s + sky[c]);

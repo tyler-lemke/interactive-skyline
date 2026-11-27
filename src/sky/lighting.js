@@ -34,6 +34,7 @@ import { naturalSkyCdM2, ECLIPTIC_POLE_EQJ, AIRGLOW_RGB } from './naturalSky.js'
 import { MOON_RGB, oppositionSurge } from './atmosphere/index.js';
 import { luxFromMagnitude } from '../core/units.js';
 import { eclipsedFractionOf } from './eclipse.js';
+import { DUST_SSA_RGB, DUST_G, DUST_DIFFUSE } from './atmosphere/nodes.js';
 
 const DEG = Math.PI / 180;
 const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
@@ -123,7 +124,9 @@ export function createSkyLight(atm) {
         };
       }
       // phase 6: the clouds' terms on the clear sky's light (src/weather/clouds/light.js), when there are clouds
-      const lit = clouds && clouds.layers.length ? withClouds(cached, clouds, sun, moon) : cached;
+      const clouded = clouds && clouds.layers.length ? withClouds(cached, clouds, sun, moon) : cached;
+      // phase 7 (T7.6): the dust wall between the viewer and the Sun and over it (the state's dust at the viewer)
+      const lit = state.dust && state.dust.wall && state.dust.depthToward ? withDust(clouded, state.dust, sun, moon) : clouded;
       // the key light: whichever body env.state.key names, at its weight (the cross-fade of section 7.6)
       const k = state.key;
       const body = k.body === 'sun' ? lit.sunDirect : k.body === 'moon' ? lit.moonDirect : null;
@@ -196,3 +199,58 @@ function withClouds(c, clouds, sun, moon) {
   };
 }
 export const _cloudTest = { withClouds, SH_UNITS };
+
+// ------------------------------------------------------------------ phase 7 (T7.6): the dust wall's terms
+
+/**
+ * The beam's effective depth per unit of the dust's optical depth, per channel: delta-scaled for its forward peak with
+ * its albedo (1 - omega g^2: what scatters forward stays in the beam, what is absorbed does not) and a coarse dust's
+ * slight spectral slope (Angstrom 0.2: 0.96, 1, 1.06 for 650, 550 and 440 nm). The Sun through a haboob goes dim and
+ * orange: at a depth of 5 the beam keeps 8 % of its red and 5 % of its blue.
+ */
+export const DUST_BEAM = DUST_SSA_RGB.map((w, i) => [0.96, 1, 1.06][i] * (1 - w * DUST_G * DUST_G));
+/**
+ * What reaches the ground of the diffuse light (the sky's, and what the dust scatters out of the beam) per unit of depth
+ * overhead: the two-stream diffusion exponent sqrt(3 (1 - omega) (1 - omega g)), per channel (0.17, 0.27, 0.37: under
+ * a depth of 3 the red keeps 60 %, the blue 33 %; absorbed, and reflected back up).
+ */
+export { DUST_DIFFUSE };
+
+function withDust(c, dust, sun, moon) {
+  // (the storms' closure, src/weather/storms.js: the boot bundle imports nothing of the dust)
+  const toward = (d) => (d.y > 0.001 ? dust.depthToward(d.x, d.y, d.z) : 0);
+  const tauS = toward(sun.dir), tauM = toward(moon.dir), tauUp = toward({ x: 0, y: 1, z: 0 });
+  if (tauS + tauM + tauUp < 1e-4) return c;
+  const T = (tau) => DUST_BEAM.map((k) => Math.exp(-tau * k));
+  const TS = T(tauS), TM = T(tauM);
+  const through = DUST_DIFFUSE.map((k) => Math.exp(-tauUp * k));
+  const muS = Math.max(Math.sin(sun.altDeg * DEG), 0), muM = Math.max(Math.sin(moon.altDeg * DEG), 0);
+  const lost = (d, mu, Tb) => d.rgb.map((x, i) => x * mu * (1 - Tb[i]));
+  const lS = lost(c.sunDirect, muS, TS), lM = lost(c.moonDirect, muM, TM);
+  // the diffuse light now (the clear sky's colour at the current level: the clouds' terms may have changed it)
+  const skyLum = Math.max(lumRgb(c.skyRgb), 1e-12);
+  const skyNow = c.skyRgb.map((x) => (x * c.skyLux) / skyLum);
+  const diffuse = skyNow.map((x, i) => (x + lS[i] + lM[i]) * through[i]);
+  const ratio = diffuse.map((x, i) => x / Math.max(skyNow[i], 1e-12));
+  const rl = lumRgb(diffuse) / Math.max(c.skyLux, 1e-12);
+  const beam = (d, Tb) => {
+    const rgb = d.rgb.map((x, i) => x * Tb[i]);
+    return { lux: d.lux * (lumRgb(rgb) / Math.max(lumRgb(d.rgb), 1e-12)), rgb };
+  };
+  const sunDirect = beam(c.sunDirect, TS), moonDirect = beam(c.moonDirect, TM);
+  return {
+    ...c,
+    sh: c.sh.map((v, n) => v * ratio[n % 3]),
+    skyLux: lumRgb(diffuse),
+    // inside the dust what is seen overhead and toward the horizon is the dust, lit as the diffuse light is
+    zenithCdM2: c.zenithCdM2 * rl,
+    skyHorizonCdM2: c.skyHorizonCdM2 * rl,
+    directLux: sunDirect.lux * muS + moonDirect.lux * muM,
+    sunDirect, moonDirect,
+    // the eye adapts to the daylight the dust dims, not to the dust's colour (src/render/look.js adaptation): the
+    // light inside a haboob reads orange
+    adaptSunRgb: c.sunDirect.rgb,
+    dust: { tauSun: tauS, tauUp, beamT: TS },
+  };
+}
+export const _dustTest = { withDust };

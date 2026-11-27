@@ -28,7 +28,9 @@ export function initClouds(app) {
   const load = () => (loading ||= import('./system.js').then((m) => { system = app.clouds = m.createCloudSystem(app); return system; }));
   const check = () => {
     const s = app.env.state;
-    if (!system && !loading && app.env.mode === 'clock' && s && s.weather.clouds.length) load().then((sys) => { sys.prepare(); app.invalidate(); });
+    // (T7.6: a dust wall needs the system too: its field joins the haze march and the cloud shadow map)
+    const wall = s && s.weather.dustWall && s.weather.dustWall.active;
+    if (!system && !loading && app.env.mode === 'clock' && s && (s.weather.clouds.length || wall)) load().then((sys) => { sys.prepare(); app.invalidate(); });
   };
   // a new weather or a new state (a freeze, the clock state) is drawn: the haze changes with it, and clouds may come
   app.env.on('weather', () => { check(); app.invalidate(); });

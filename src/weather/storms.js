@@ -8,7 +8,7 @@ import { createAdvection, stormCells, DEFAULT_CLOUD_SEED } from './cloudField.js
 import { createPrecipitation, rateIn } from './precipitation.js';
 import { createWetness } from './wetness.js';
 import { createLightning } from './lightning.js';
-import { wallOf, dustExtinctionAt } from './dust.js'; // T7.6
+import { wallOf, dustExtinctionAt, dustDepthToward } from './dust.js'; // T7.6
 import { KOSCHMIEDER } from './medium.js';
 
 /** The 700 hPa height the cells drift with (cloudField's own). */
@@ -54,7 +54,10 @@ export function createStorms({ weatherAt, sunAltAt, groundM, zone, seed = () => 
     const w = weatherAt(tMs), wall = wallOf(w, seed()), tSec = tMs / 1000;
     const beta = wall ? dustExtinctionAt(wall, pos.x, pos.y, pos.z, tSec) : 0;
     const station = KOSCHMIEDER / Math.max(w.visibilityM, 1);
-    return { extinctionPerM: beta, visibilityM: beta > 0 ? KOSCHMIEDER / (station + beta) : w.visibilityM, wall, at: { x: pos.x, y: pos.y, z: pos.z }, tSec };
+    const at = { x: pos.x, y: pos.y, z: pos.z };
+    return { extinctionPerM: beta, visibilityM: beta > 0 ? KOSCHMIEDER / (station + beta) : w.visibilityM, wall, at, tSec,
+      /** the dust's optical depth from here toward a direction (unit), for the sky's light (src/sky/lighting.js) */
+      depthToward: (dx, dy, dz) => dustDepthToward(wall, at.x, at.y, at.z, dx, dy, dz, tSec) };
   };
   return {
     precipitation, wetness, cellsAt,
@@ -85,7 +88,7 @@ export function createStorms({ weatherAt, sunAltAt, groundM, zone, seed = () => 
         rain: { rateMmH: p.rainRateMmH, fallSpeedMs: p.fallSpeedMs, streakM: p.fallSpeedMs / 60 },
         // T7.6: the dust wall at the viewer (the sky's light dims through it: src/sky/lighting.js), and the visibility
         // there with it
-        dust: d, visibilityM: Math.min(weatherAt(tMs).visibilityM, d.visibilityM),
+        dust: d.wall ? d : null, visibilityM: Math.min(weatherAt(tMs).visibilityM, d.visibilityM),
         wetness: { film: w.film, puddles: w.puddles },
         lightning: { flash: f.flash, last: f.last },
       };

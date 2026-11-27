@@ -29,6 +29,11 @@ export const LOBE_M = 1800, LOBE_PUSH_M = 260, HEIGHT_LOBE = 0.25;
 export const BILLOW_M = 700, BILLOW_RANGE = 0.5;
 /** How fast the lobes and billows change in the front's own frame (noise units a second). */
 export const EVOLVE_PER_S = 0.004;
+/**
+ * The evolution's noise coordinate at a moment: taken modulo 1000 in double precision (the GPU field gets it as a
+ * uniform: tSec x 0.004 is about 7e6 today, beyond a float's fraction), a seam every 69 hours.
+ */
+export const evolveOf = (tSec) => (((tSec * EVOLVE_PER_S) % 1000) + 1000) % 1000;
 
 // Dave Hoskins' hash12 without sin() (the rain's, src/weather/rain/field.js: sin of large arguments is unreliable on
 // GPUs); the GPU field repeats it to the bit pattern of the operations
@@ -72,7 +77,7 @@ export function frontFrame(w, x, z, tSec) {
   const behind = ARC_RADIUS_M - rho;
   // along the front: the arc length from the line through the centre and the city (the lobes ride with the front)
   const along = Math.atan2(qx * w.dirZ - qz * w.dirX, -(qx * w.dirX + qz * w.dirZ)) * ARC_RADIUS_M;
-  const ev = tSec * EVOLVE_PER_S;
+  const ev = evolveOf(tSec);
   const lobe = noise2(along / LOBE_M + w.seed, ev) * 2 - 1;
   const lift = noise2(along / (LOBE_M * 0.6) + w.seed + 17.3, ev * 0.7) * 2 - 1;
   const behindM = behind + LOBE_PUSH_M * lobe;
@@ -90,7 +95,7 @@ export function dustExtinctionAt(w, x, y, z, tSec) {
   const top = Math.max(f.heightM, 1);
   const vert = 1 - smoothstep(0.55 * top, top, Math.max(y, 0));
   if (vert <= 0) return 0;
-  const ev = tSec * EVOLVE_PER_S;
+  const ev = evolveOf(tSec);
   const billow = 1 - BILLOW_RANGE / 2 + BILLOW_RANGE * noise2(f.alongM / BILLOW_M + w.seed * 0.5, (f.behindM + y * 1.4) / BILLOW_M + ev);
   return w.betaPerM * w.strength * edge * tail * vert * billow;
 }
@@ -98,7 +103,7 @@ export function dustExtinctionAt(w, x, y, z, tSec) {
 /** The optical depth of the dust from a place toward a direction (unit), to the wall's top: `steps` midpoints. */
 export function dustDepthToward(w, x, y, z, dx, dy, dz, tSec, steps = 16) {
   if (!w || !(w.betaPerM > 0)) return 0;
-  const top = w.heightM * 1.45; // the highest a lobed head reaches
+  const top = w.heightM * (1 + HEIGHT_LOBE); // the highest a lobed head reaches
   if (y >= top) return 0;
   const len = dy > 0.02 ? (top - y) / dy : 30000; // a ray near the horizontal: the nearest 30 km
   const dt = Math.min(len, 30000) / steps;
