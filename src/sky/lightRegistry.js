@@ -70,12 +70,21 @@ export function buildingLight(geometry, { landmark = false, photometry }) {
   let facadeLA = 0, upLA = 0, area = 0, cx = 0, cy = 0, cz = 0, wsum = 0;
   const parts = { windows: 0, glow: 0, led: 0 };
   const a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0];
-  const idx = (k) => (index ? index.getX(k) : k);
+  // the arrays themselves where the attributes are plain (getX and its kin cost 90 ms over Las Vegas' towers in the
+  // night's first frame: the night's eighth pass); an interleaved or normalized attribute goes through the accessors
+  const flat = (at) => (at && !at.isInterleavedBufferAttribute && !at.normalized ? at.array : null);
+  const P = flat(pos), I = index && !index.isInterleavedBufferAttribute ? index.array : null;
+  const Gw = flat(glow), Ww = flat(win), Lw = flat(led);
+  const ps = pos.itemSize, gs = glow ? glow.itemSize : 0, ws = win ? win.itemSize : 0, ls = led ? led.itemSize : 0;
+  const idx = I ? (k) => I[k] : (k) => (index ? index.getX(k) : k);
+  const px = P ? (i) => P[i * ps] : (i) => pos.getX(i), py = P ? (i) => P[i * ps + 1] : (i) => pos.getY(i), pz = P ? (i) => P[i * ps + 2] : (i) => pos.getZ(i);
+  const winX = Ww ? (i) => Ww[i * ws] : (i) => win.getX(i), ledX = Lw ? (i) => Lw[i * ls] : (i) => led.getX(i);
+  const glowLum = Gw ? (i) => lumOf(Gw[i * gs], Gw[i * gs + 1], Gw[i * gs + 2]) : (i) => lumOf(glow.getX(i), glow.getY(i), glow.getZ(i));
   for (let t = 0; t < tri; t++) {
     const i0 = idx(3 * t), i1 = idx(3 * t + 1), i2 = idx(3 * t + 2);
-    a[0] = pos.getX(i0); a[1] = pos.getY(i0); a[2] = pos.getZ(i0);
-    b[0] = pos.getX(i1); b[1] = pos.getY(i1); b[2] = pos.getZ(i1);
-    c[0] = pos.getX(i2); c[1] = pos.getY(i2); c[2] = pos.getZ(i2);
+    a[0] = px(i0); a[1] = py(i0); a[2] = pz(i0);
+    b[0] = px(i1); b[1] = py(i1); b[2] = pz(i1);
+    c[0] = px(i2); c[1] = py(i2); c[2] = pz(i2);
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const len = Math.hypot(nx, ny, nz);
@@ -85,15 +94,15 @@ export function buildingLight(geometry, { landmark = false, photometry }) {
     const facade = Math.abs(nyu) < maxNy;
     let L = 0;
     if (facade) {
-      const w = landmark ? (win.getX(i0) + win.getX(i1) + win.getX(i2)) / 3 : 1;
+      const w = landmark ? (winX(i0) + winX(i1) + winX(i2)) / 3 : 1;
       if (w > 1e-6) { const l = windowL * w; L += l; parts.windows += l * A; }
     }
     if (glow) {
-      const g = (lumOf(glow.getX(i0), glow.getY(i0), glow.getZ(i0)) + lumOf(glow.getX(i1), glow.getY(i1), glow.getZ(i1)) + lumOf(glow.getX(i2), glow.getY(i2), glow.getZ(i2))) / 3;
+      const g = (glowLum(i0) + glowLum(i1) + glowLum(i2)) / 3;
       if (g > 0) { const l = g * photometry.glowCdM2PerUnit; L += l; parts.glow += l * A; }
     }
     if (led) {
-      const e = (led.getX(i0) + led.getX(i1) + led.getX(i2)) / 3;
+      const e = (ledX(i0) + ledX(i1) + ledX(i2)) / 3;
       if (e > 0) { const l = e * ledL; L += l; parts.led += l * A; }
     }
     if (L <= 0) continue;
@@ -222,11 +231,25 @@ export function createLightRegistry({ photometry, overpassOccupancy = occupancy(
  */
 export function registerBuildings(reg, tall, { photometry, isLandmark }) {
   const list = [];
-  for (const t of tall) {
-    const L = buildingLight(t.mesh.geometry, { landmark: isLandmark(t), photometry });
-    if (!(L.lumens > 0)) continue;
-    list.push({ id: `building:${t.data.id}`, buildingId: t.data.id, name: t.data.name || t.data.id, position: L.position, intensityCd: L.intensityCd,
-      upCd: L.upCd, lumens: L.lumens, facadeArea: L.facadeArea, distribution: 'facade', inSatellite: true, parts: L.parts });
+  for (const t of tall) { const e = buildingEmitter(t, photometry, isLandmark); if (e) list.push(e); }
+  return { unregister: reg.register(list), emitters: list };
+}
+function buildingEmitter(t, photometry, isLandmark) {
+  const L = buildingLight(t.mesh.geometry, { landmark: isLandmark(t), photometry });
+  if (!(L.lumens > 0)) return null;
+  return { id: `building:${t.data.id}`, buildingId: t.data.id, name: t.data.name || t.data.id, position: L.position, intensityCd: L.intensityCd,
+    upCd: L.upCd, lumens: L.lumens, facadeArea: L.facadeArea, distribution: 'facade', inSatellite: true, parts: L.parts };
+}
+/**
+ * registerBuildings in slices of about `sliceMs`, each in a task of its own (the night's eighth pass: Las Vegas' towers
+ * took one task 115 to 200 ms when the night's preparation began). The emitters are registered together at the end.
+ */
+export async function registerBuildingsSliced(reg, tall, { photometry, isLandmark, sliceMs = 8 }) {
+  const list = [], all = tall.slice();
+  let t0 = performance.now();
+  for (const t of all) {
+    const e = buildingEmitter(t, photometry, isLandmark); if (e) list.push(e);
+    if (performance.now() - t0 > sliceMs) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); }
   }
   return { unregister: reg.register(list), emitters: list };
 }

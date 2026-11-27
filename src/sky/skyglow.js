@@ -201,6 +201,7 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     if (!res || res.idle) { flushWaiters(); return; }
     st.stats.results++;
     st.stats.ms = res.ms;
+    if (res.phase) G.seedPhaseTable(res.phase.g, res.phase); // made by the worker (the GPU's tables read it)
     if (res.volume) {
       st.volume = res.volume;
       st.volumeVersion = res.volumeVersion;

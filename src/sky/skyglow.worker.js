@@ -3,11 +3,12 @@
 // frame. Messages (all optional fields; the latest wins, and work is coalesced into one pass):
 //   in   { spec, medium, gamma, emission, emitters: [{ id, position, intensityCd, upCd }], camera: [x, y, z], seq }
 //   out  { seq, volumeVersion, volume?: Float32Array (packed for the GPU, when it changed), sky, haze, camera,
-//          zenith: [street, rest, buildings], ms: { volume, emitters, tables } }
-import { buildVolume, addEmittersToVolume, skyTable, hazeTable, marchRay, VOXEL_STRIDE } from './skyglow.cpu.js';
+//          zenith: [street, rest, buildings], ms: { volume, emitters, tables }, phase?: { g, ray, mie } (the medium's
+//          phase table, once per new g: 40 to 85 ms that the main thread spent in the frame that first drew the tables) }
+import { buildVolume, addEmittersToVolume, skyTable, hazeTable, marchRay, phaseTable, VOXEL_STRIDE } from './skyglow.cpu.js';
 
 export function createSkyglowEngine() {
-  const st = { spec: null, medium: null, gamma: 0, emission: null, emitters: new Map(), camera: null, vol: null, volumeVersion: 0, dirtyGround: false, dirtyAll: false, pendingEmitters: null, cameraDirty: false };
+  const st = { spec: null, medium: null, gamma: 0, emission: null, emitters: new Map(), camera: null, vol: null, volumeVersion: 0, dirtyGround: false, dirtyAll: false, pendingEmitters: null, cameraDirty: false, phaseSent: NaN };
   return {
     /** Take a message; returns nothing (call run() to do the work). */
     take(msg) {
@@ -72,6 +73,7 @@ export function createSkyglowEngine() {
       st.cameraDirty = false;
       const res = { volumeVersion: st.volumeVersion, sky, haze, camera: cam.slice(), zenith: [z[0], z[1], z[2]], ms };
       if (volumeChanged) res.volume = Float32Array.from(st.vol);
+      if (st.medium.g !== st.phaseSent) { st.phaseSent = st.medium.g; const pt = phaseTable(st.medium.g); res.phase = { g: st.medium.g, ray: pt.ray.slice(), mie: pt.mie.slice() }; }
       return res;
     },
     get state() { return st; },

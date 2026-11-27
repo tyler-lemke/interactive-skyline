@@ -207,3 +207,39 @@ test('Camera mode: exposure settles after a pan from the Strip to the dark west'
   console.log(JSON.stringify(r));
   expect(software || r.ms < 4000, `settled in ${Math.round(r.ms)} ms (${JSON.stringify(r)})`).toBeTruthy();
 });
+
+// The night's arrival (plan 01, the night's eighth pass, decision 76): playing at 60 times across sunset (+10 to -20
+// degrees, Las Vegas), the longest main-thread task from +9 degrees on, where the night's systems start (the city's
+// lights, the ground's map, the stars, the sky glow's first tables, the beam). Wall time: here, under a timing hold, not
+// in the functional specs (a busy machine stretched a first-rain gate's 144 ms to 1,228). What is built and uploaded in
+// those frames is counted in nightArrival.spec.js. On a real GPU only.
+const NIGHT_ARRIVAL_TASK_MS = 100;
+test('the night\'s arrival: playing at 60 times across sunset, no main-thread task over the limit', async ({ page }) => {
+  test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
+  await boot(page, 'lv', Q);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+    const frames = async (n) => { for (let i = 0; i < n; i++) { s.invalidate(); await new Promise((res) => requestAnimationFrame(res)); } };
+    s.attractions.freeze(47);
+    s.env.freeze({ time: '2026-07-14T19:00:00-07:00', weather: 'clear', seed: 1 });
+    await frames(5); await s.loop.settle(); await sleep(3000); await s.loop.settle();
+    s.env.unfreeze(); s.clock.pause(); s.clock.set(Date.parse('2026-07-14T19:00:00-07:00'));
+    await frames(5); await s.loop.settle(); await sleep(3000); await s.loop.settle();
+    const tasks = [], gaps = [];
+    let from = Infinity, last = null, going = true;
+    const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.startTime >= from) tasks.push({ ms: e.duration, alt: s.env.state.sun.trueAltDeg }); });
+    po.observe({ type: 'longtask', buffered: false });
+    const tick = () => { const now = performance.now(); if (last !== null && now >= from) gaps.push(now - last); last = now; if (going) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    s.clock.setRate(60); s.clock.play();
+    while (s.env.state.sun.trueAltDeg > 9) await new Promise((res) => requestAnimationFrame(res));
+    from = performance.now();
+    while (s.env.state.sun.trueAltDeg > -20) await new Promise((res) => requestAnimationFrame(res));
+    s.clock.pause(); going = false; await sleep(300); po.disconnect();
+    tasks.sort((a, b) => b.ms - a.ms); gaps.sort((a, b) => b - a);
+    return { frames: gaps.length, worstTasks: tasks.slice(0, 5).map((t) => ({ ms: Math.round(t.ms), alt: +t.alt.toFixed(1) })), worstGaps: gaps.slice(0, 5).map(Math.round) };
+  });
+  test.info().annotations.push({ type: 'night arrival at 60x', description: JSON.stringify(r) });
+  const worst = r.worstTasks.length ? r.worstTasks[0].ms : 0;
+  expect(worst, `the longest main-thread task across sunset: ${worst} ms${busy}`).toBeLessThanOrEqual(NIGHT_ARRIVAL_TASK_MS);
+});
