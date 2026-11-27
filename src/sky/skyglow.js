@@ -318,6 +318,8 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       st.camPos = [p.x, Math.max(p.y, 1), p.z];
       if (gpu) {
         if (gpu.update(st.camPos, st.medium, st.volume ? st.volumeVersion : 0)) { st.shown = st.camPos.join(','); st.stats.gpuTables = gpu.passes; onTables(); }
+        // skipped while their pipelines compiled: another frame draws them (demand stays up until it has)
+        else if (gpu.skipped && mayAskForFrame()) invalidate();
       }
       const cam = latticePoint([p.x, Math.max(p.y, 1), p.z]);
       const key = cam.join(',');
@@ -333,8 +335,8 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
       const done = new Promise((resolve) => { if (!st.pending && !st.editTimer) resolve(); else st.waiters.push(resolve); });
       return gpuLoading ? Promise.all([done, gpuLoading]).then(() => {}) : done;
     },
-    demand: () => ((st.pending || st.editTimer) && glow.visible() ? 'ambient' : 'idle'),
-    get pending() { return st.pending || !!st.editTimer || !!(gpuLoading && !gpu); },
+    demand: () => ((st.pending || st.editTimer || (gpu && gpu.skipped)) && glow.visible() ? 'ambient' : 'idle'),
+    get pending() { return st.pending || !!st.editTimer || !!(gpuLoading && !gpu) || !!(gpu && gpu.skipped); },
     start,
 
     // ---------------------------------------------------------------- the CPU twin (section 5.4)

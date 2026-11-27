@@ -229,6 +229,11 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     },
     get bloomActive() { return bloomOn; },
     /**
+     * Build the bloom's programs while it is off, without drawing (src/render/bloom.js compile): main.js calls it once
+     * the boot's benchmark is over, in idle time, so the first dusk frame or lightning flash finds them ready.
+     */
+    precompileBloom() { return bloom && !bloomOn ? bloom.compile(renderer) : Promise.resolve(); },
+    /**
      * [atmosphere-2] Per-channel gains before tone mapping: the eye's (and a camera's) adaptation to the colour of the
      * light, as Eye mode's exposure is to its level (src/render/look.js adaptation, decision 36). [1, 1, 1] leaves it.
      */

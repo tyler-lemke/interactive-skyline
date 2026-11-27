@@ -9,7 +9,7 @@
       "beam.js": 2000,
       "billboards.js": 8124,
       "cabin.js": 21705,
-      "client.js": 11138,
+      "client.js": 11157,
       "clouds.js": 2513,
       "control.js": 1229,
       "crosssection.js": 1713,
@@ -24,11 +24,11 @@
       "groundMap.worker.js": 1679,
       "headlights.js": 7126,
       "index.css": 7327,
-      "index.js": 111148,
+      "index.js": 111879,
       "lamps.js": 1188,
-      "legacySky.js": 2716,
+      "legacySky.js": 2718,
       "light.js": 863,
-      "lighting.js": 13412,
+      "lighting.js": 13411,
       "lights.js": 7189,
       "mapWorker.js": 2713,
       "material.js": 164,
@@ -50,20 +50,21 @@
       "presets.js": 1391,
       "rainMirror.js": 802,
       "renderer.js": 89650,
+      "responsive.js": 232,
       "rolldown-runtime.js": 154,
       "routemap.js": 2567,
       "screens.js": 3407,
       "session.js": 28986,
       "shadowLookup.js": 785,
       "shared.js": 432,
-      "skyNode.js": 9694,
+      "skyNode.js": 9705,
       "skyglow.cpu.js": 4572,
       "skyglow.worker.js": 4479,
       "skyglowTables.js": 2527,
       "skyglowTargets.js": 288,
       "sprites.js": 8098,
       "surfaceLight.js": 1219,
-      "system.js": 17565,
+      "system.js": 17564,
       "three.core.js": 73476,
       "three.tsl.js": 64198,
       "three.webgpu.js": 110658,
@@ -78,18 +79,18 @@
       "wetMirror.js": 375
     },
     "cssGzip": 7327,
-    "jsGzip": 908789
+    "jsGzip": 909782
   },
   "bytes": {
     "lv": {
-      "beforeReady": 29631794,
-      "requests": 180,
-      "total": 31628185
+      "beforeReady": 29633536,
+      "requests": 181,
+      "total": 31629927
     },
     "slc": {
-      "beforeReady": 22316469,
-      "requests": 120,
-      "total": 22369437
+      "beforeReady": 22318211,
+      "requests": 121,
+      "total": 22371179
     }
   },
   "scenes": {
@@ -234,8 +235,8 @@
           "geometries": 341,
           "lines": 99517,
           "points": 0,
-          "programs": 17,
-          "textures": 35,
+          "programs": 20,
+          "textures": 43,
           "triangles": 3837507
         }
       },
@@ -260,8 +261,8 @@
           "geometries": 341,
           "lines": 139134,
           "points": 0,
-          "programs": 17,
-          "textures": 35,
+          "programs": 20,
+          "textures": 43,
           "triangles": 3891086
         }
       },
@@ -286,8 +287,8 @@
           "geometries": 341,
           "lines": 124656,
           "points": 0,
-          "programs": 17,
-          "textures": 35,
+          "programs": 20,
+          "textures": 43,
           "triangles": 3869876
         }
       },
@@ -312,8 +313,8 @@
           "geometries": 155,
           "lines": 47428,
           "points": 0,
-          "programs": 15,
-          "textures": 35,
+          "programs": 18,
+          "textures": 43,
           "triangles": 3336287
         }
       },
@@ -338,8 +339,8 @@
           "geometries": 155,
           "lines": 51227,
           "points": 0,
-          "programs": 15,
-          "textures": 35,
+          "programs": 18,
+          "textures": 43,
           "triangles": 3341669
         }
       },

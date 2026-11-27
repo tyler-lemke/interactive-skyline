@@ -150,7 +150,7 @@ export function createLegacySky() {
       sky.look(sky.current, nightValue);
       sky.light(state);
       sky.discs.update(state, true, nightValue);
-      if (Math.abs(sky.current.tint - sky.paintedTint) > 0.004) { sky.paintedTint = sky.current.tint; sky.onTint(); }
+      if (!(Math.abs(sky.current.tint - sky.paintedTint) <= 0.004)) { sky.paintedTint = sky.current.tint; sky.onTint(); } // NaN at first: repaint (src/sky/sky.js)
     },
     /** The key light from env.state.key: the Sun by day, the Moon at night, nothing in between (T1.3). */
     light(state) {

@@ -185,12 +185,13 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
     /** the targets (tests read them back) */
     skyRT, hazeRT,
     passes: 0,
+    /** the last update's passes were skipped (their pipelines were compiling): drawn again at the next frame */
+    skipped: false,
     /** Draw both tables for camera position `p` ([x, y, z]) if it, the volume or the medium changed. True if drawn. */
     update(p, medium, volumeVersion) {
       if (!medium || !volumeVersion) return false;
       const key = `${p[0]},${p[1]},${p[2]}|${volumeVersion}|${medium.ray},${medium.mieSca},${medium.mieExt},${medium.mieH},${medium.mieTop},${medium.bgSca},${medium.g}`;
       if (key === lastKey) return false;
-      lastKey = key;
       if (medium.g !== phaseG) {
         phaseG = medium.g;
         const pt = G.phaseTable(medium.g), d = phaseTex.image.data;
@@ -208,9 +209,17 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       U.mieEdge.value = finiteTop ? medium.mieTop - (medium.mieFade || 1000) / 2 : 1e9;
       U.bgSca.value = medium.bgSca; U.bgExt.value = medium.bgExt; U.bgH.value = medium.bgH;
       const prev = renderer.getRenderTarget();
+      // a pass whose pipeline three is still creating is skipped, though render() returns as if drawn (plan 01's S15):
+      // the key is kept only once both made a draw call, else the tables are drawn again at the next frame (an empty
+      // table kept under its key left the dome and the haze without the city's glow until the camera moved: High in
+      // the rain preset at night, 0.00006 against 0.78 cd/m2 three degrees up)
+      const before = renderer.info.render.drawCalls;
       renderer.setRenderTarget(skyRT); skyQuad.render(renderer);
       renderer.setRenderTarget(hazeRT); hazeQuad.render(renderer);
       renderer.setRenderTarget(prev);
+      tables.skipped = renderer.info.render.drawCalls - before < 2;
+      if (tables.skipped) return false;
+      lastKey = key;
       tables.passes++;
       return true;
     },

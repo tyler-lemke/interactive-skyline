@@ -102,7 +102,10 @@ export function createSky() {
       sky.look(nightValue, CLASSIC.night.street.map((v) => v * state.lights.street));
       sky.light(state);
       const tint = tintAt(alt);
-      if (Math.abs(tint - sky.paintedTint) > 0.004) { sky.paintedTint = tint; sky.current = { tint }; sky.onTint(); }
+      // paintedTint is NaN after setMode('clock') (and at first): a comparison with NaN is false, so the test is
+      // written to be true then; as `> 0.004` it never was, and the towers kept the tint of their last paint (the
+      // pinned day's or night's, by settings.night) instead of following the Sun through dusk
+      if (!(Math.abs(tint - sky.paintedTint) <= 0.004)) { sky.paintedTint = tint; sky.current = { tint }; sky.onTint(); }
     },
     /** The key light from env.state.key: the Sun, the Moon or nothing (section 7.6). */
     light(state) {

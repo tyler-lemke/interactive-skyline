@@ -72,6 +72,7 @@ export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
   const levels = uniform(used);
   const size = new Vector2();
   let w = 0, h = 0;
+  let compiled = null; // compile()'s promise
 
   function resize(renderer) {
     renderer.getDrawingBufferSize(size);
@@ -95,15 +96,33 @@ export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
     node: vec4(texture(up[0].texture, uv()).rgb.div(levels), 1),
     /** phase 7 (T7.4, Low's wet reflections): the blurred frame at another point of the screen (uv) */
     sample: (q) => vec4(texture(up[0].texture, q).rgb.div(levels), 1),
-    run(renderer) {
-      resize(renderer);
+    run(renderer, { sized = true } = {}) {
+      if (sized) resize(renderer);
       const previous = renderer.getRenderTarget();
       for (let i = 0; i < used; i++) { renderer.setRenderTarget(down[i]); downQuads[i].render(renderer); }
       for (let i = used - 2; i >= 0; i--) { renderer.setRenderTarget(up[i]); (i === used - 2 ? lastQuads[i] : upQuads[i]).render(renderer); }
       renderer.setRenderTarget(previous);
     },
+    /**
+     * Build the passes' programs ahead of their first use, without drawing (the technique of src/render/warmup.js):
+     * the chain runs once with the renderer handed a list for its pipelines' promises, so each pass's pipeline is
+     * started asynchronously (WebGPU's createRenderPipelineAsync, the WebGL2 backend's parallel linking) and the pass,
+     * not ready, is skipped. By day the bloom does not run (decision 33), and its programs were built in the first
+     * dusk frame or the first lightning flash: one frame of 25 to 38 ms. Resolves when they are ready; once.
+     */
+    compile(renderer) {
+      if (compiled) return compiled;
+      const pipelines = renderer._pipelines;
+      if (!pipelines || !pipelines.getForRender) return (compiled = Promise.resolve());
+      const promises = [], original = pipelines.updateForRender;
+      pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, promises);
+      // the pipelines depend on the targets' format, not their size: left as they are (1 x 1 until the first real run),
+      // the daylight frame holds no full-size chain for a bloom that does not run
+      try { this.run(renderer, { sized: false }); } finally { pipelines.updateForRender = original; }
+      return (compiled = Promise.all(promises).then(() => undefined));
+    },
     /** [atmosphere-2] How many levels the chain runs (2 to 5): fewer levels, a smaller halo for less work. */
-    setMips(m) { used = Math.min(MIPS, Math.max(2, m)); levels.value = used; },
+    setMips(m) { used = Math.min(MIPS, Math.max(2, m)); levels.value = used; compiled = null; }, // another last pass: compile() again
     get mips() { return used; },
     /** Another resolution (a quality level): the levels are resized on the next run; the node stays the same. */
     setScale(s) { if (s !== resolutionScale) { resolutionScale = s; w = h = 0; } },

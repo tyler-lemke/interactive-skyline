@@ -183,6 +183,9 @@ function withClouds(c, clouds, sun, moon) {
   return {
     ...c, sh,
     skyLux: lumRgb(diffuse),
+    // the sky's light under the clouds, rgb lux on level ground (skyRgb stays the clear sky's: the cloud terms need it);
+    // what the eye adapts to under an overcast (src/render/look.js adaptation), the light the deck passes on
+    diffuseRgb: diffuse.slice(),
     zenithCdM2: c.zenithCdM2 * gap + lzLum,
     skyHorizonCdM2: c.skyHorizonCdM2 * gapLow + (1 - gapLow) * 0.395 * cloudyPart,
     directLux: lumRgb(S.beamRgb) + lumRgb(M.beamRgb),

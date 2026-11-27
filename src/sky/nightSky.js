@@ -134,7 +134,9 @@ export function createNightSky(app) {
     }
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
-    if (night && !stars.loaded && st.benchOver) stars.load(scene).then((ok) => { if (ok) invalidate(); });
+    // fetched with the rest of the night's preparation (the Sun under NIGHT_PREP_BELOW_DEG), so a dusk watched with the
+    // clock running finds the mesh and its program ready before the first star shows (by day nothing is fetched)
+    if (s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG && !stars.loaded && st.benchOver) stars.load(scene).then((ok) => { if (ok) invalidate(); });
     // twinkle (T4.10): only while the clock plays at up to 10 times real speed (which already asks for frames), on
     // High and Ultra, not under reduced motion. It depends on the state alone, never on how the loop happens to be
     // running (that made two captures of one paused instant differ, Drive's same-pose checks), and its time is the
@@ -163,7 +165,32 @@ export function createNightSky(app) {
   // work that will ask for its frame when it lands (the worker's rebuild, the ground's bake, the night's modules and
   // files): loop.settle() waits for it (src/render/frameLoop.js pending), so a test that settles and then counts frames
   // or takes a picture does not race it; no frame is asked for while it waits
-  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || (milky.loading && !milky.loaded));
+  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || starsCompiling() || (milky.loading && !milky.loaded));
+  // the stars' program, built without blocking (the technique of src/render/warmup.js): in the first frame after the
+  // mesh exists, the renderer is handed a list for its pipelines' promises, so the stars' pipeline is started
+  // asynchronously (WebGPU's createRenderPipelineAsync, the WebGL2 backend's parallel linking) and the mesh, not ready,
+  // is skipped; they are drawn from the frame after the promises resolve. Built in the frame that first drew them, the
+  // program took that frame to 24 to 52 ms on the WebGL2 backend (the first dusk frame). Not in a frame another
+  // compile has hooked (the clouds'): the next one
+  let starsHook = null, starsBuilding = null;
+  const starsCompiling = () => !!stars.mesh && !stars.compiled;
+  pipeline.around.push((on) => {
+    const P = app.renderer && app.renderer._pipelines;
+    if (!P) { if (stars.mesh) stars.compiled = true; return; }
+    if (on) {
+      const plain = Object.getPrototypeOf(P).updateForRender;
+      if (!stars.mesh || stars.compiled || starsBuilding || P.updateForRender !== plain) return;
+      const promises = [];
+      P.updateForRender = (renderObject) => P.getForRender(renderObject, promises);
+      stars.mesh.visible = true; // its colour is 0 until the night (stars.update's `on`): nothing is seen if it draws
+      starsHook = { promises, plain };
+    } else if (starsHook) {
+      P.updateForRender = starsHook.plain;
+      stars.mesh.visible = false;
+      starsBuilding = Promise.all(starsHook.promises).then(() => { stars.compiled = true; starsBuilding = null; invalidate(); });
+      starsHook = null;
+    }
+  });
   /** The boot's fill-rate benchmark has run: the night's GPU and worker work may begin (setupQuality.js benchDone). */
   /** A frame only if the night is near: by day the city's light changes nothing on screen (an idle day stays idle). */
   const askFrame = () => { const s = env.state; if (!s || s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) invalidate(); };
@@ -572,7 +599,7 @@ export function createNightSky(app) {
             const f0 = loop.frames;
             invalidate();
             while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
-            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || (milky.loading && !milky.loaded);
+            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || starsCompiling() || (milky.loading && !milky.loaded);
             await skyglow.settled();
             if (stars.loading) await stars.loading;
             if (milky.loading) await milky.loading;
@@ -604,7 +631,11 @@ export function createNightSky(app) {
         await frames2();
       }
       const s = env.state;
-      if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) { const p = stars.load(scene); await p; }
+      if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) {
+        const p = stars.load(scene); await p;
+        // and its program (built in a frame of its own, above)
+        for (let i = 0; i < 300 && starsCompiling(); i++) { invalidate(); await frames2(); }
+      }
       if (skyglow.visible()) {
         skyglow.start();
         await skyglow.settled();

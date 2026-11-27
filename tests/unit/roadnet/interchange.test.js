@@ -12,6 +12,7 @@ import { createRoadMaterials } from '../../../src/drive/roadnet/material.js';
 import { createMesherHandler } from '../../../src/drive/roadnet/mesher.worker.js';
 import { interchange, interchangeInput, MAIN_H, CF } from './interchange-fixture.js';
 import { fixture, BASE, EARTH_R } from './helpers.js';
+import { slowdown } from '../helpers/timing.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const world = (m, i) => [m.origin[0] + m.positions[3 * i], m.origin[1] + m.positions[3 * i + 1], m.origin[2] + m.positions[3 * i + 2]];
@@ -203,7 +204,7 @@ describe('structure mesher', () => {
     // five was 19.65 ms at a load of 30 and under 8 alone)
     let best = Infinity;
     for (let k = 0; k < 12; k++) { const t = performance.now(); meshChunk({ road: cross, s0: 0, s1: 300, lod: 0, ...opts }); best = Math.min(best, performance.now() - t); }
-    expect(best).toBeLessThan(8);
+    expect(best).toBeLessThan(8 * slowdown()); // 8 ms on the reference machine at rest (tests/unit/helpers/timing.js)
   });
 });
 
