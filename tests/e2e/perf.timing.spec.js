@@ -29,6 +29,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.beforeAll(async ({ browser }) => {
+  // a boot on a busy software rasterizer outlasts the default two minutes (a worker restarted after a failure runs this
+  // again: at load 18 it timed out, and every later test was skipped)
+  test.setTimeout(300_000);
   const page = await browser.newPage();
   await page.goto(`/?city=slc&${Q}`);
   await page.waitForFunction(() => window.__skyline && window.__skyline.perf, null, { timeout: 90_000 });
