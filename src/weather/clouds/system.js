@@ -20,6 +20,7 @@ import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
 import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
 import { cityLightNode, cityLuxCpu } from './cityLight.js';
+import { createShafts } from './shafts.js';
 
 /** Fade in and out over this long (wall time). */
 export const FADE_MS = 1500;
@@ -170,8 +171,25 @@ export function createCloudSystem(app) {
     const stages = [[], cubeShells ? cubeShells.meshes : [], extra, shells.meshes.slice(0, 4), inner].filter((g, i) => i === 0 || g.length);
     compile = { promises: [], stages, stage: 0, hooked: false, waiting: false, restore: null };
   }
+  // T6.7: the light shafts pass, made with the system (its programs only when it is first added), in the pipeline only
+  // while it is wanted; ?shafts=0 leaves it out (comparisons)
+  const shaftsAllowed = typeof location === 'undefined' || new URLSearchParams(location.search).get('shafts') !== '0';
+  const shafts = shaftsAllowed && app.cloudShadow && app.pipeline && app.pipeline.addStage && renderer.reversedDepthBuffer
+    ? createShafts({ atm, cloud: app.cloudShadow.node, cloudMean: app.cloudShadow.meanNode, terrain: app.env.nodes.terrainShadow || null }) : null;
+  let removeShafts = null, shaftsWanted = true;
+  function lightShafts(on) {
+    if (!shafts) return;
+    on = on && shaftsWanted;
+    if (on && !removeShafts) { removeShafts = app.pipeline.addStage(shafts.stage); atm.froxels.uniforms.shafts.value = 1; app.invalidate(); }
+    else if (!on && removeShafts) { removeShafts(); removeShafts = null; atm.froxels.uniforms.shafts.value = 0; app.invalidate(); }
+    if (on) {
+      const bases = summary.map((l) => l.baseM).filter((b) => Number.isFinite(b));
+      shafts.setTop(bases.length ? Math.min(...bases) : null, EFFECTIVE_RADIUS);
+      shafts.uniforms.strength.value = fade;
+    }
+  }
   /** At the first stage, the haze march gains the cloud shadow (T6.7): its pass is rebuilt and starts compiling then. */
-  function hazeShadow() { if (atm.froxels.setCloudShadow && app.cloudShadow) atm.froxels.setCloudShadow(app.cloudShadow.node); }
+  function hazeShadow() { if (atm.froxels.setCloudShadow && app.cloudShadow) atm.froxels.setCloudShadow(app.cloudShadow.node, app.cloudShadow.meanNode); }
   function hookCompile() {
     const pipelines = renderer._pipelines;
     if (!pipelines || !compile || compile.hooked || compile.waiting) return;
@@ -234,6 +252,10 @@ export function createCloudSystem(app) {
     get shadow() { return shadow; },
     get shells() { return shells; },
     get states() { return states; },
+    /** T6.7: whether the light shafts pass may run (measurements toggle it in one page), and whether it is in the pipeline. */
+    get shaftsAllowed() { return shaftsWanted; },
+    set shaftsAllowed(v) { shaftsWanted = !!v; app.invalidate(); },
+    get shaftsOn() { return !!removeShafts; },
     prepare,
 
     /** Frame step 43. */
@@ -266,6 +288,7 @@ export function createCloudSystem(app) {
         atm.cloudKey = '';
         if (shadow) shadow.on = false;
         if (stats.compiled) for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = false;
+        lightShafts(false);
         if (stats.compiled || !cloudy) return;
       }
       // the field at the clock's time (with no cloud in the weather now, keep the last layers while they fade out)
@@ -281,6 +304,10 @@ export function createCloudSystem(app) {
         const c = field.cells[i];
         U.cells[i].value.set(c ? c.x : 0, c ? c.z : 0, c ? c.radiusM : 1, c ? c.strength : 0);
       }
+      // T6.7: light shafts on High and Ultra, with broken cloud and the Sun up (shafts.js)
+      const level = app.quality ? app.quality.level : 'high';
+      lightShafts(fade > 0 && stats.compiled && !!s && s.sun.altDeg > 0 && (level === 'high' || level === 'ultra')
+        && summary.some((l) => l.cover > 0.05 && l.cover < 0.9));
     },
 
     /** Before each draw, for the camera that draws. */

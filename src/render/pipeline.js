@@ -40,7 +40,11 @@ export const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 export function bufferPolicy({ stages, samples, webgpu }) {
   const store = stages.some((s) => s.render && s.at !== 'beforeScene' && s.at !== 'overlay');
   const colorMustStore = webgpu && samples > 1 && samples < 4;
-  return { storeMultisampledColorBuffer: store || colorMustStore, storeMultisampledDepthBuffer: store, storeMultisampledStencilBuffer: store,
+  // phase 6 (T6.7): WebGPU has no depth resolve, a node stage that reads the depth (readsDepth: the light shafts) samples
+  // the multisampled depth itself, which a discarded (transient) attachment cannot be ("usage doesn't include
+  // TextureBinding" on every frame)
+  const depthRead = webgpu && samples > 1 && stages.some((s) => s.node && s.readsDepth);
+  return { storeMultisampledColorBuffer: store || colorMustStore, storeMultisampledDepthBuffer: store || depthRead, storeMultisampledStencilBuffer: store,
     resolveDepthBuffer: stages.length > 0 };
 }
 
