@@ -88,6 +88,9 @@ for (const city of CITIES) {
         s.clock.setLocal({ year: 2026, month: 7, day: 14, hour: 10, minute: 0 });
         for (let i = 0; i < 5; i++) await raf();
         const t0 = s.clock.timeMs, n = 48, step = 12000; // 9.6 minutes in 48 frames: about 0.05 deg a frame
+        // the view tiles held, as a hand on the scrubber holds them (window.__skyline.tiles): on a software rasterizer
+        // the page idles seconds between frames and their redraw after every step drew the shadows again (48 for 24)
+        s.tiles.hold(true);
         const shadows0 = s.perf.shadowRenders(), frames0 = s.perf.frames();
         let motion = 0, prev = s.env.ephemeris.at(t0).sun.dir;
         for (let i = 1; i <= n; i++) {
@@ -98,7 +101,9 @@ for (const city of CITIES) {
           prev = d;
         }
         await raf(); await raf();
-        return { shadows: s.perf.shadowRenders() - shadows0, frames: s.perf.frames() - frames0, motion };
+        const out = { shadows: s.perf.shadowRenders() - shadows0, frames: s.perf.frames() - frames0, motion };
+        s.tiles.hold(false);
+        return out;
       });
       test.info().annotations.push({ type: 'scrub', description: JSON.stringify(r) });
       expect(r.frames).toBeGreaterThanOrEqual(44); // the scrub did render (about one frame per step)
