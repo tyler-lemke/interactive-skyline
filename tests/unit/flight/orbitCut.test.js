@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { createFrame } from '../../../src/world/frame.js';
 import { createOrbitTrack, changeOrbit, planChange, estimateChangeS, ORBIT, PRESETS } from '../../../src/flight/orbit.js';
 import cities from '../../../data/cities.json' with { type: 'json' };
+import { slowdown } from '../helpers/timing.js';
 
 const frame = createFrame(cities.lv);
 const FT = 0.3048;
@@ -46,7 +47,7 @@ describe('estimateChangeS: a quick lower bound on the flown transition', () => {
     // "without flying it": the fastest of five calls, so a busy machine does not decide it
     let est = 0, best = Infinity;
     for (let k = 0; k < 5; k++) { const t0 = performance.now(); est = estimateChangeS(low, 10, { altFt: 41000 }); best = Math.min(best, performance.now() - t0); }
-    expect(best).toBeLessThan(20);
+    expect(best).toBeLessThan(20 * slowdown()); // 20 ms on the reference machine at rest (tests/unit/helpers/timing.js)
     // 36,500 ft at 1,500 ft/min is 24 minutes at the steady rate; the quintic's peak rate makes it longer
     expect(est).toBeGreaterThan((36500 / 1500) * 60);
   });

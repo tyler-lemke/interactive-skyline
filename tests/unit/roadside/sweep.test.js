@@ -7,6 +7,7 @@ import { edgesAt } from '../../../src/drive/roadnet/crosssection.js';
 import { KIND } from '../../../src/drive/roadnet/atlas.js';
 import { PROFILES, END, POST, barrierRows, endShape, profileOf, drawnAt } from '../../../src/drive/roadside/sweep.js';
 import { fixture, BASE, EARTH_R } from '../roadnet/helpers.js';
+import { slowdown } from '../helpers/timing.js';
 
 const [main] = fixture().roads;
 // the fixture's main road widens from 3 to 4 lanes at 1600 m with a change of placement: a taper on the left
@@ -145,6 +146,6 @@ describe('swept barriers', () => {
     // the fastest of several runs: robust to a loaded machine running the other suites in parallel
     let best = Infinity;
     for (let k = 0; k < 12; k++) { const t = performance.now(); mesh(1536, 1792, 0, both); best = Math.min(best, performance.now() - t); }
-    expect(best).toBeLessThan(8);
+    expect(best).toBeLessThan(8 * slowdown()); // 8 ms on the reference machine at rest (tests/unit/helpers/timing.js)
   });
 });

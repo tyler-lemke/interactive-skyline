@@ -4,6 +4,7 @@ import { edgesAt } from '../../../src/drive/roadnet/crosssection.js';
 import { KIND, CYCLE } from '../../../src/drive/roadnet/atlas.js';
 import { createMesherHandler } from '../../../src/drive/roadnet/mesher.worker.js';
 import { fixture, BASE, EARTH_R } from './helpers.js';
+import { slowdown } from '../helpers/timing.js';
 
 const [main, south] = fixture().roads;
 const mesh = (args) => meshChunk({ road: main, base: BASE, earthR: EARTH_R, ...args });
@@ -248,7 +249,7 @@ describe('mesher', () => {
     console.log(`chunk build: fastest ${times[0].toFixed(2)} ms, median ${times[15].toFixed(2)} ms, max ${times[29].toFixed(2)} ms`);
     // the fastest quarter, not the median: on a busy machine half the runs are interrupted, and the budget is the
     // work's own cost
-    expect(times[7]).toBeLessThan(8);
+    expect(times[7]).toBeLessThan(8 * slowdown()); // 8 ms on the reference machine at rest (tests/unit/helpers/timing.js)
   });
 
   it('answers worker messages with transferable buffers', () => {
