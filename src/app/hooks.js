@@ -16,6 +16,13 @@ export function installHooks(app) {
     tall, renderer, scene, camera, controls, sun: sky.sun, invalidate, settings, setSetting: app.setSetting, focusOn: app.focusOn,
     flying: app.flying,
     setView: app.views.set,
+    /**
+     * The view tiles: how many times they have been drawn, and hold(true) to keep them from being drawn until
+     * hold(false), as a map drag does. A frame-paced scrub on a software rasterizer idles seconds between frames (the
+     * GPU process rasterizes), long enough for the tiles' 400 ms timer after every seek; a hand on the scrubber keeps
+     * re-arming it.
+     */
+    tiles: { get snaps() { return app.views.snaps; }, hold(on) { app.views.held = !!on; if (!on && app.views.stale) app.invalidate(); } },
     select: (id) => app.select(tall.find((e) => e.data.id === id) || null),
     selectedId: () => app.selected && app.selected.data.id,
     /** Screen position of a building: near its top while standing, its ground marker once hidden. */

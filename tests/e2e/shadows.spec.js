@@ -156,14 +156,21 @@ test.describe('shadows', () => {
     const all = (await renders(page)).map((_, i) => i).join(',');
     const cases = Object.entries(pick).filter(([held]) => held !== all).slice(0, 3);
     expect(cases.length).toBeGreaterThan(0);
-    // the counts three frames after an edit, read in the page: the edit's own redraw. The view tiles are drawn again
-    // 400 ms after it (src/city/views.js refreshSoon), and that redraw fits every cascade to each tile's viewpoint
+    // the counts as the edit's own frame leaves them, read in the page. The view tiles are drawn again 400 ms after it
+    // (src/city/views.js refreshSoon), and that redraw fits every cascade to each tile's viewpoint: they are held
+    // until the counts are read (on a software rasterizer three frames take seconds, and the tiles' redraw came
+    // first: 3 and 5 renders where 0 and 1 were due), then let go
     const afterEdit = (edit, arg) => page.evaluate(async ({ edit, arg }) => {
-      const s = window.__skyline;
+      const s = window.__skyline, f0 = s.perf.frames();
+      s.tiles.hold(true);
       if (edit === 'hide') { s.select(arg); document.querySelector('#card [data-act="hide"]').click(); }
       else dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true }));
-      await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(d))));
-      return s.shadows.debug.cascades().map((c) => c.renders);
+      const counts = await new Promise((done) => {
+        const tick = () => { if (s.perf.frames() > f0) done(s.shadows.debug.cascades().map((c) => c.renders)); else requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      });
+      s.tiles.hold(false);
+      return counts;
     }, { edit, arg });
     for (const [held, id] of cases) {
       const r0 = await renders(page);
@@ -468,6 +475,10 @@ test.describe('shadows', () => {
       s.clock.setLocal({ year: 2026, month: 7, day: 14, hour: 10, minute: 0 });
       for (let i = 0; i < 5; i++) await raf();
       await s.loop.settle();
+      // the view tiles held during the scrub, as a hand on the scrubber holds them by re-arming their timer: on a
+      // software rasterizer the page idles seconds between frames and they were drawn after every step (115 cascade
+      // renders in 40 frames)
+      s.tiles.hold(true);
       const r0 = s.shadows.debug.cascades().map((c) => c.renders), t0 = s.clock.timeMs, f0 = s.perf.frames(), p0 = s.perf.shadowRenders();
       let motion = 0, prev = s.env.ephemeris.at(t0).sun.dir;
       for (let i = 1; i <= 40; i++) {
@@ -477,6 +488,7 @@ test.describe('shadows', () => {
         motion += (Math.acos(Math.min(1, d.dot(prev))) * 180) / Math.PI; prev = d;
       }
       const during = s.shadows.debug.cascades().map((c, i) => c.renders - r0[i]), frames = s.perf.frames() - f0, passes = s.perf.shadowRenders() - p0;
+      s.tiles.hold(false);
       // let go: one frame draws what the stagger left behind, then nothing
       await new Promise((d) => setTimeout(d, 600)); await s.loop.settle();
       const lag = s.shadows.debug.cascades().map((c) => c.renders);
