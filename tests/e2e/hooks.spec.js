@@ -8,6 +8,8 @@ const MEMBERS = ['tall', 'renderer', 'scene', 'camera', 'controls', 'sun', 'inva
   'flying', 'setView', 'select', 'selectedId', 'screen', 'place', 'movedIds', 'hiddenIds', 'perf', 'attractions'];
 // Added in phase 1 (plan 01, section 8.6): never removed from here on either.
 const PHASE1 = ['clock', 'env', 'loop', 'timeline', 'transport'];
+// Added in phase 6 (plan 01): the cloud system (null until the weather first has cloud) and its loader.
+const PHASE6 = ['clouds', 'loadClouds'];
 // What attractions.js exposes; the checker's probe uses ready, freeze, summary, find, extras and fountains.
 const ATTRACTIONS = ['ready', 'extras', 'fountains', 'find', 'freeze', 'animating', 'summary'];
 // Element ids the app and the checker rely on (the checker hides loading, tip, menu, card, toast, top, tools,
@@ -62,6 +64,17 @@ for (const city of CITIES) {
       expect(r.loop).toBe(true);
       expect(r.mode).toBe('pinned');
       expect(r.zone).toBe(city === 'lv' ? 'America/Los_Angeles' : 'America/Denver');
+    });
+
+    test('phase 6 members: clouds (null while clear), loadClouds, env.weatherAt, env.at().cloudDensity', async ({ page }) => {
+      const r = await page.evaluate((members) => {
+        const s = window.__skyline;
+        const at = s.env.at(new s.three.Vector3(0, 2000, 0));
+        return { missing: members.filter((k) => !(k in s)), clouds: s.clouds, load: typeof s.loadClouds,
+          env: [typeof s.env.weatherAt, typeof s.env.setCloudQuery], at: [typeof at.cloudDensity, typeof at.inCloud],
+          weather: Array.isArray(s.env.weatherAt(Date.now()).clouds) };
+      }, PHASE6);
+      expect(r).toEqual({ missing: [], clouds: null, load: 'function', env: ['function', 'function'], at: ['number', 'boolean'], weather: true });
     });
 
     test('phase 4 members: night (stars, sky glow, registry, night lights, readout), env.setCityFactor', async ({ page }) => {

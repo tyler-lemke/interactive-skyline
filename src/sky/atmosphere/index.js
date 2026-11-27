@@ -66,6 +66,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const built = [null, null];
   const lights = { sun: { dir: new Vector3(0, 1, 0), weight: 1 }, moon: { dir: new Vector3(0, 1, 0), weight: 0, active: false } };
   const tmp = new Vector3(), tmp2 = new Vector3();
+  // (phase 6: the clouds add their shadow to the haze march when they first load, froxels.setCloudShadow)
   // phase 4: the artificial light (sky glow, the Milky Way) enters the sky and the haze through one named entry point,
   // atm.setArtificialLight; until it is set, the interim city glow of decision 19 stands
   const artificial = { sky: null, haze: null };
@@ -168,6 +169,20 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      */
     /** How near the main camera is to the city (1 at its centre, half at 20 km), for the interim glow. */
     nearness: 1,
+    /**
+     * phase 6: the clouds' area-mean dimming of the light in the haze (the ground's light under them over the clear
+     * sky's; 1 with no cloud). Interim, until the froxel march samples the cloud shadow per sample (T6.7).
+     */
+    cloudLight: 1,
+    /** phase 6: the cloud shadow node (src/weather/clouds/shadowLookup.js), set by the clouds at boot; and a key of the
+     * clouds' state that rebuilds the haze volume when they change or drift */
+    cloudShadow: null,
+    /** phase 6: true once the key light's node multiplies the cloud shadow in per fragment (the look then stops scaling
+     * the key light by the clouds' mean beam transmission, decision C13) */
+    keyLightCloudShadow: false,
+    cloudKey: '',
+    /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
+    cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
       const sun = state.sun, moon = state.moon;
       const ecl = 1 - eclipsedFractionOf(state, celestial);
@@ -267,7 +282,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   let warmedUp = false;
   function prepareCube(camera) {
     if (!warmedUp) return;
-    const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}`;
+    const key = `${stats.skyView.join(',')}|${S.scaleSun.value.toPrecision(3)}|${S.scaleMoon.value.toPrecision(3)}|${moonLoaded}|${atm.cubeExtra.key}`; // phase 6: the clouds' key
     if (key === cubeKey) return;
     cubeKey = key;
     if (!cube) {
@@ -275,6 +290,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       scene.backgroundNode = skyNode(atm, S, positionWorldDirection, { moonMap });
       cube = { scene, camera: new CubeCamera(1, 10, skyCubeTarget) };
     }
+    // phase 6: what else the sky cube shows (the clouds' shells), added once
+    for (const o of atm.cubeExtra.objects) if (o.parent !== cube.scene) cube.scene.add(o);
     camera.getWorldPosition(cube.camera.position);
     cube.camera.updateMatrixWorld();
     cube.camera.update(renderer, cube.scene);
@@ -284,7 +301,11 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   /** The aerial-perspective volume for the camera about to draw (every camera: the view tiles have their own). */
   function prepareFroxels(camera) {
     const moonOn = lights.moon.active ? lights.moon.weight : 0;
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}`
+    // phase 6: the clouds dim the sky's light in the haze (its multiple scattering); the Sun's own light there is
+    // shadowed per sample by the cloud shadow map (T6.7); the key changes as the clouds change or drift
+    const cl = atm.cloudLight;
+    froxels.uniforms.cloudMs.value = cl;
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}`
       + (artificial.key ? `|${artificial.key()}` : ''); // phase 4: the haze's artificial light is in the volume
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,

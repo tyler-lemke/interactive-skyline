@@ -33,8 +33,15 @@ function weatherNow(page) {
     const probe = [];
     for (const [x, y] of [[0.55, 0.6], [0.55, -0.6], [0.85, 0.3], [0.85, -0.3]]) probe.push((await s.pipeline.probe(x, y)).luminanceCdM2);
     const w = s.env.state?.weather;
+    // plan 01 phase 6: plan 01's clouds draw the weather (the flight's own deck and veil stand down while they do): where
+    // the eye is, by env.at(), and which of plan 01's cloud meshes show
+    const eye = s.camera.getWorldPosition(s.camera.position.clone());
+    const at = s.env.at({ x: eye.x, y: eye.y, z: eye.z });
+    const plan01Meshes = [];
+    s.scene.traverse((o) => { if (o.visible && /^cloud (slab|shell)/.test(o.name)) plan01Meshes.push(o.name); });
     return {
-      inScene: !!group, shells, decks, probe, pane: f.window({}).pane.pane,
+      inScene: !!group, shells, decks, probe, pane: f.window({}).pane.pane, inCloud: at.inCloud, plan01Meshes,
+      plan01Drawn: !!(s.clouds && s.clouds.stats.compiled && s.clouds.fade > 0),
       plan01: w && { clouds: w.clouds.map((c) => ({ ...c })), visibilityM: s.env.state.visibilityM, source: w.source },
       service: s.weather && { source: s.weather.source, overrides: s.weather.overrides },
     };
@@ -71,13 +78,16 @@ test('lv-wx: in the overcast at 2,000 ft, out of it under the base; plan 01 flie
   expect(inside.altMsl).toBeGreaterThan(layer.baseM);
   expect(inside.altMsl).toBeLessThan(layer.topM);
   const a = await weatherNow(page);
-  console.log('in cloud', JSON.stringify({ t: inside.t, alt: inside.altMsl, shells: a.shells, decks: a.decks, probe: a.probe, pane: a.pane }));
+  console.log('in cloud', JSON.stringify({ t: inside.t, alt: inside.altMsl, shells: a.shells, decks: a.decks, probe: a.probe, pane: a.pane, plan01: a.plan01Meshes }));
   expect(a.inScene).toBe(true);
   expect(a.pane.inCloud).toBe(true);
   expect(a.pane.mist).toBeGreaterThan(0.9);
-  // a white-out: the view is used up within a few hundred metres, no deck inside the layer
-  expect(a.shells.length).toBeGreaterThan(3);
-  expect(a.shells.at(-1).r).toBeLessThan(400);
+  // a white-out drawn by plan 01's clouds (plan 01 phase 6: the flight's own veil and deck stand down): plan 01 says the
+  // eye is in cloud, its cloud from inside shows, and no flight deck or veil is drawn
+  expect(a.plan01Drawn).toBe(true);
+  expect(a.inCloud, 'env.at(eye).inCloud in the layer').toBe(true);
+  expect(a.plan01Meshes.length).toBeGreaterThan(0);
+  expect(a.shells).toEqual([]);
   expect(a.decks).toEqual([]);
   // the ground below and the sky above (right of the wing) are the same cloud: within 15 % of each other in the scene's light
   const [skyR, groundR, skyL, groundL] = a.probe;
@@ -99,8 +109,12 @@ test('lv-wx: in the overcast at 2,000 ft, out of it under the base; plan 01 flie
   const b = await weatherNow(page);
   console.log('under the base', JSON.stringify({ t: below.t, alt: below.altMsl, shells: b.shells.map((s) => Math.round(s.r)), decks: b.decks, probe: b.probe, pane: b.pane }));
   expect(b.pane.inCloud).toBe(false);
-  expect(b.decks).toEqual(['flight-cloud-base-solid']);
-  expect(b.shells.at(-1).r).toBeGreaterThan(5000);
+  // the base overhead is plan 01's deck (plan 01 phase 6): out of cloud by env.at(), plan 01's cloud showing, none of
+  // the flight's own
+  expect(b.inCloud, 'env.at(eye).inCloud under the base').toBe(false);
+  expect(b.plan01Meshes.length).toBeGreaterThan(0);
+  expect(b.decks).toEqual([]);
+  expect(b.shells).toEqual([]);
   // and the time it broke out is the record's
   const lastOut = header.weather.inCloud.at(-1)[1];
   expect(below.t).toBeGreaterThan(lastOut);

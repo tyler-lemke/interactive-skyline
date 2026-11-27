@@ -9,7 +9,7 @@ export function startWeather(app) {
   const { city, cityId, env } = app;
   const service = createWeatherService({ cityId, city });
   env.setWeather({
-    sample: (t) => service.sample(t),
+    sample: (t, o) => service.sample(t, o),
     preset: (id, t) => presetSample(id, t, service.groundM),
     medium: (s) => atmosphereMedium(s, { elevationM: city.base }), // the scene's ground, where the atmosphere starts
   });

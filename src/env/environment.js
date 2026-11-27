@@ -114,6 +114,7 @@ const dateSeed = (ms) => { const d = new Date(ms); return d.getUTCFullYear() * 1
  */
 export function createEnvironment({ city, clock, ephemeris, settings, seed = null }) {
   let mode = 'pinned', frozen = {}, derivedNight = null, skyProvider = null;
+  let cloudQuery = null; // phase 6: (pos) => { cloudDensity, inCloud } from the cloud field, once it has loaded
   let cityFactorValue = 1; // phase 4: the lights-out slider (not persisted: a reload is always honest, section 4.4)
   const wx = { provider: null, request: null };
   const listeners = new Map();
@@ -164,13 +165,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     // the city's lights by solar altitude and the hour of night (T3.9, src/env/switchOn.js)
     const local = zonedParts(timeMs, city.tz);
     const switchOn = switchOnAt(sTrue, local.hour + local.minute / 60);
-    let weather = frozen.weather && typeof frozen.weather === 'object' ? frozen.weather : null;
-    if (!weather && !pinned) {
-      // a preset id from freeze(), else the provider's sample; ask for the provider if it has not loaded yet
-      if (wx.provider) weather = typeof frozen.weather === 'string' ? wx.provider.preset(frozen.weather, timeMs) : wx.provider.sample(timeMs);
-      else if (wx.request) wx.request();
-    }
-    if (!weather) weather = clearWeather(timeMs);
+    const weather = weatherAt(timeMs, pinned);
     const wind = weather.wind, toward = (wind.dirDeg + 180) * DEG; // world axes: +x east, -z north
     return {
       timeMs, seed: frozen.seed ?? seed ?? dateSeed(timeMs),
@@ -182,6 +177,17 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
       rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },
     };
+  }
+
+  /** The weather a state at timeMs holds (phase 6 asks for other times too: the clouds' advection integrates the wind). */
+  function weatherAt(timeMs, pinned = mode === 'pinned', opts = undefined) {
+    let weather = frozen.weather && typeof frozen.weather === 'object' ? frozen.weather : null;
+    if (!weather && !pinned) {
+      // a preset id from freeze(), else the provider's sample; ask for the provider if it has not loaded yet
+      if (wx.provider) weather = typeof frozen.weather === 'string' ? wx.provider.preset(frozen.weather, timeMs) : wx.provider.sample(timeMs, opts);
+      else if (wx.request) wx.request();
+    }
+    return weather || clearWeather(timeMs);
   }
 
   const pinnedState = (night) => (night
@@ -302,12 +308,17 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       texture: null, toUV: () => null, setDrawnMask() {}, setLampCells() {},
     },
     exposure: { setMeteringMask() {} },
-    /** CPU query anywhere in the world (stubs until phases 5 to 7). */
+    /** CPU query anywhere in the world (stubs until phases 5 to 7; the clouds' members from phase 6). */
     at(pos) {
       const s = env.state;
-      return { rainRateMmH: 0, wetness: { film: 0, puddles: 0 }, cloudDensity: 0, inCloud: false, dustExtinctionPerM: 0,
-        visibilityM: s.visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
+      const cloud = cloudQuery && mode === 'clock' ? cloudQuery(pos) : null; // phase 6
+      return { rainRateMmH: 0, wetness: { film: 0, puddles: 0 }, cloudDensity: cloud ? cloud.cloudDensity : 0, inCloud: cloud ? cloud.inCloud : false, dustExtinctionPerM: 0,
+        visibilityM: cloud && cloud.visibilityM !== undefined ? Math.min(s.visibilityM, cloud.visibilityM) : s.visibilityM, artificialLux: 0, tempC: s.weather.tempC - 0.0065 * Math.max(0, pos.y), wind: s.wind.clone() };
     },
+    /** Phase 6: the weather at any instant, as a state built then would hold it (src/weather/clouds/ integrates its wind). */
+    weatherAt: (t, opts) => weatherAt(t, undefined, opts), // opts { load: false }: what is loaded, no fetch (phase 7)
+    /** Phase 6: the cloud field's answer for env.at() ((pos) => { cloudDensity, inCloud, visibilityM }), or null. */
+    setCloudQuery(fn) { cloudQuery = fn || null; },
     lightAt() {
       const s = env.state;
       return { sunLux: s.sun.illuminanceLux, sunColor: s.sun.color.clone(), moonLux: s.moon.illuminanceLux, moonColor: s.moon.color.clone(),

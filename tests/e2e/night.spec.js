@@ -431,3 +431,60 @@ test.describe('an idle night (T4.10, decision 41)', () => {
     expect(r).toEqual({ frames: 0, twinkleClockMoved: false, tier: 'idle' });
   });
 });
+
+// What lands from a worker while the lights are on comes in over ARRIVE_MS; it does not step (src/sky/nightSky.js,
+// 26 November 2026). Jumping from day to night, the ground's fine map replaced the grid in one frame and the sky glow
+// appeared in one: +25 % and +14 % of the frame's mean in Salt Lake City, +214 % and +53 % in Las Vegas, and under load
+// the map landed in the middle of T1.4's dusk scrub (7.7 % against its 3 %). The test holds what lands at the start of
+// its ramp (night.holdArrivals), so nothing here depends on when a worker answers or on how long a frame takes.
+test.describe('what lands at night comes in, it does not step', () => {
+  for (const city of ['slc', 'lv']) {
+    test(`${city}: the ground's fine map and the sky glow land at the start of their ramps and come in from there`, async ({ page }) => {
+      await boot(page, city, 'backend=webgl&nobench=1&q=high');
+      await page.setViewportSize({ width: 320, height: 200 });
+      const r = await page.evaluate(async () => {
+        const s = window.__skyline, raf = () => new Promise((done) => requestAnimationFrame(done));
+        const mean = async () => {
+          const bmp = await createImageBitmap(await s.capture());
+          const g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+          g.drawImage(bmp, 0, 0);
+          const px = g.getImageData(0, 0, bmp.width, bmp.height).data;
+          let sum = 0;
+          for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+          return sum / (px.length / 4);
+        };
+        s.attractions.freeze(47);
+        await s.loop.settle();
+        // by day nothing of the night's has landed
+        const byDay = s.night.arrival;
+        s.night.holdArrivals(true);
+        s.env.enterClock();
+        s.clock.set(s.env.ephemeris.timeOfSunAltitude(-18, Date.UTC(2026, 6, 14, 12), 'setting'));
+        const t0 = performance.now();
+        while (!(s.night.arrival.mapLanded && s.night.arrival.glowLanded) && performance.now() - t0 < 300_000) { s.invalidate(); await raf(); }
+        for (let i = 0; i < 3; i++) { s.invalidate(); await raf(); }
+        const held = s.night.arrival, heldLum = await mean();
+        // let go: the next frame is the ramps' first, still at their start
+        const f0 = s.perf.frames();
+        s.night.holdArrivals(false);
+        while (s.perf.frames() === f0) await raf();
+        const first = s.night.arrival;
+        await s.night.ready();
+        await s.loop.settle();
+        return { byDay, held, heldLum, first, last: s.night.arrival, lastLum: await mean() };
+      });
+      test.info().annotations.push({ type: 'arrival', description: JSON.stringify(r) });
+      expect(r.byDay).toMatchObject({ mapLanded: false, glowLanded: false, arriving: false });
+      // landed and held: the grid still shows (the fine map at 0) and a fiftieth of the glow
+      expect(r.held).toMatchObject({ mapLanded: true, glowLanded: true, map: 0 });
+      expect(r.held.glow).toBeLessThanOrEqual(0.02);
+      // the first frame after letting go is the start of the ramp, not its end
+      expect(r.first.map).toBe(0);
+      expect(r.first.glow).toBeLessThanOrEqual(0.02);
+      expect(r.first.arriving).toBe(true);
+      // and they do come in: all of both, and the picture they were kept from stepping to is far brighter
+      expect(r.last).toMatchObject({ map: 1, glow: 1, arriving: false });
+      expect(r.lastLum / r.heldLum, 'the picture with both in, over the picture at their landing').toBeGreaterThan(city === 'lv' ? 2 : 1.2);
+    });
+  }
+});
