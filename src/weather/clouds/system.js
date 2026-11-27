@@ -18,6 +18,8 @@ import { createCloudField, createAdvection, weatherMaps, MAP_SIZE, DEFAULT_CLOUD
 import { createCloudNodes, layerState, fillLayerState, mapTexture } from './nodes.js';
 import { createCloudShadowMap } from './shadowMap.js';
 import { createShells, capDistance } from './shells.js';
+/** Low's in-cloud fog at a layer's base, as a share of the overcast zenith's luminance (the light under the deck). */
+const FOG_BASE_SHARE = 0.3;
 import { createSlabs, SLAB_HIT_STEPS } from './slabs.js';
 import { createRainField } from '../rain/field.js'; // phase 7
 import { createRainShafts } from '../rain/shafts.js'; // phase 7
@@ -569,7 +571,14 @@ export function createCloudSystem(app) {
         // Low's in-cloud fog: the field's density at the camera; inside, the light is about the overcast sky's
         const sigma = field.densityAt(cam) * fade;
         const z = L ? L.zenithCdM2 : 0;
-        shells.setFog(sigma, [z, z, z]);
+        // the layer the camera is in: its path to the base and to the top bounds the fog's per direction
+        const inL = layers.find((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
+        // and the light inside falls from the lit top toward the base, where it is about the light under the deck (the
+        // diffuse field's fall with depth, as High's inside march shows it: 0.74 near the top to 0.20 just above the
+        // base in clouds.spec's descent): the overcast zenith's luminance at the top, 0.3 of it at the base, linearly
+        const f = inL ? (camAlt - inL.baseM) / Math.max(inL.topM - inL.baseM, 1) : 1;
+        const zf = z * (FOG_BASE_SHARE + (1 - FOG_BASE_SHARE) * Math.min(Math.max(f, 0), 1));
+        shells.setFog(sigma, [zf, zf, zf], inL ? camAlt - inL.baseM : 0, inL ? inL.topM - camAlt : 0);
       }
       updateLightning(); // phase 7 (dry thunder too; before the rain: the drops take this frame's flashes)
       const nextRainKey = updateRain(); // phase 7

@@ -275,8 +275,12 @@ test('night: overcast over clear is 5 to 20 at 10 km in air like Berlin\'s, more
   expect(r.lightsOut, 'dark at lights-out').toBeLessThan(r.stripOver * 0.05);
 });
 
-test('inside a deck: env.at() says so, and a descent through it has no jump (T6.6)', async ({ page }) => {
-  await boot(page, 'lv', 'backend=webgl');
+// (at the default quality, which is High on a GPU and Low on a software rasterizer, and at Low on a GPU as well: Low's
+// shells and in-cloud fog jumped 0.61 at the base while High passed, found on software, 27 November 2026)
+for (const [label, query] of [['', 'backend=webgl'], [', at Low', 'backend=webgl&q=low']]) {
+test(`inside a deck: env.at() says so, and a descent through it has no jump (T6.6)${label}`, async ({ page }) => {
+  if (label) test.skip(software(), 'a software rasterizer runs at Low already');
+  await boot(page, 'lv', query);
   await helpers(page);
   const r = await page.evaluate(async () => {
     const s = window.__skyline, cl = window.__cl;
@@ -311,6 +315,7 @@ test('inside a deck: env.at() says so, and a descent through it has no jump (T6.
   if (!r.keyShadow) { test.info().annotations.push({ type: 'not-gated', description: `descent jump ${r.jump.toFixed(2)}: the key light has no cloud shadow yet` }); return; }
   expect(r.jump).toBeLessThan(0.35);
 });
+}
 
 test('still: paused, nothing is drawn; playing at real time, the ambient tier', async ({ page }) => {
   // (on a software rasterizer too: paused draws nothing and the clouds vote ambient there as well; the playing count is

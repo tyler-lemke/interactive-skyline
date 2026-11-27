@@ -167,6 +167,9 @@ export function flashLight(U, Pworld) {
  * The shells: four meshes sharing one material, each drawing the layer in its userData.cloudLayer.
  * `shadow`: the cloud shadow map (shadowMap.js), `city(Q)`: the city's light from below at a point (vec3 node).
  */
+/** Low's in-cloud fog: the longest path inside a layer it counts (m). */
+export const FOG_PATH_M = 500;
+
 export function createShells(cn, atm, { shadow, city }) {
   const { U } = cn;
   const L = U.active;
@@ -200,11 +203,20 @@ export function createShells(cn, atm, { shadow, city }) {
   material.opacityNode = shaded.a;
   // inside a layer, Low draws its fog (section 7.9): one sphere about the camera, its opacity from the density where
   // the camera is (the cloud field on the CPU) over half a kilometre, its colour the overcast sky's light
-  const fogColor = uniform(new Color(0, 0, 0)).setName('clFogColor'), fogAlpha = uniform(0).setName('clFogAlpha');
+  // Its opacity per direction, from the view's own path inside the layer (to the base looking down, to the top looking
+  // up, at most FOG_PATH_M): one opacity for every direction (the density times 500 m) stood at 0.84 twenty metres
+  // above the base and was gone one 60 m step below it, a jump of 0.61 in a level view's mean (clouds.spec's descent,
+  // at Low); with the path, the view down thins to nothing as the camera reaches the base, as High's inside march does
+  const fogColor = uniform(new Color(0, 0, 0)).setName('clFogColor'), fogSigma = uniform(0).setName('clFogSigma');
+  const fogBelow = uniform(0).setName('clFogBelow'), fogAbove = uniform(0).setName('clFogAbove');
   const fogMaterial = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: BackSide, fog: false });
   fogMaterial.name = 'cloud fog';
   fogMaterial.colorNode = vec3(fogColor).mul(exposure);
-  fogMaterial.opacityNode = fogAlpha;
+  fogMaterial.opacityNode = Fn(() => {
+    const dir = normalize(positionWorld.sub(cameraPosition));
+    const path = select(dir.y.lessThan(0), fogBelow.div(max(dir.y.negate(), 1e-3)), fogAbove.div(max(dir.y, 1e-3)));
+    return float(1).sub(exp(fogSigma.mul(min(path, FOG_PATH_M)).negate()));
+  })();
   const fogMesh = new Mesh(new SphereGeometry(20, 24, 12), fogMaterial);
   fogMesh.name = 'cloud fog';
   fogMesh.frustumCulled = false; fogMesh.matrixAutoUpdate = false; fogMesh.renderOrder = 30; fogMesh.visible = false;
@@ -223,11 +235,15 @@ export function createShells(cn, atm, { shadow, city }) {
   });
   return {
     material, meshes: [...meshes, fogMesh], kind: 'shells',
-    /** Low's in-cloud fog: extinction per metre at the camera, and the light inside (cd/m2 rgb, not pre-exposed). */
-    setFog(sigma, rgb) {
-      fogAlpha.value = 1 - Math.exp(-sigma * 500);
+    /**
+     * Low's in-cloud fog: extinction per metre at the camera, the light inside (cd/m2 rgb, not pre-exposed), and the
+     * camera's height above the layer's base and below its top (m; the view's path inside the layer).
+     */
+    setFog(sigma, rgb, below = FOG_PATH_M, above = FOG_PATH_M) {
+      fogSigma.value = sigma;
+      fogBelow.value = Math.max(below, 0); fogAbove.value = Math.max(above, 0);
       fogColor.value.setRGB(...rgb);
-      fogMesh.visible = fogAlpha.value > 0.002;
+      fogMesh.visible = 1 - Math.exp(-sigma * FOG_PATH_M) > 0.002;
     },
     /** Show each mesh for its layer state (null: hidden). The camera inside a layer hides it (the fog draws it). */
     update(states, camAltM) {
