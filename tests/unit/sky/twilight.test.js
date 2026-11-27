@@ -55,3 +55,33 @@ describe('section 8.2: twilight illuminance against the Explanatory Supplement',
     k.sunAltitudeDeg.forEach((alt, i) => expect(Math.abs(Math.log10(horizontalLux(alt, 1) / k.lux[i])), `Sun at ${alt}`).toBeLessThan(0.3));
   });
 });
+
+// phase 4 (T1.4's dusk scrub, tests/e2e/skyLight.spec.js): the twilight sky falls smoothly with the Sun. The multiple-
+// scattering table is interpolated linearly along the Sun's cosine (msX); at 32 texels the sky's rate of fall jumped at
+// each texel centre (3.7 to 10.6 points from one 0.07 degree step to the next, 30 degrees up and across, opposite and
+// toward the Sun), which made the scrub's steepest frame 3.05 % against its 3 %. At cpu.MULTISCATTER_SIZE (64) the
+// jumps are 0.8 to 3.5 points; the bound is 5.
+describe('the twilight sky falls smoothly with the Sun (the multiple-scattering table along the Sun)', () => {
+  it('from -3 to -7.5 degrees no 0.07 degree step changes the rate of fall by 5 points or more', () => {
+    const q = atmosphereParams({ medium: defaultMedium('slc'), groundAltitudeM: 1300 });
+    const T = cpu.transmittanceTable(q);
+    const ms = cpu.multiScatterTable(q, T); // at cpu.MULTISCATTER_SIZE
+    const pos = [0, q.bottomRadius + 0.3, 0];
+    for (const [e, az] of [[30, 90], [20, 180], [45, 0]]) {
+      const el = (e * Math.PI) / 180, a0 = (az * Math.PI) / 180;
+      const dir = [Math.cos(el) * Math.cos(a0), Math.sin(el), Math.cos(el) * Math.sin(a0)];
+      let prev = null, prevRate = null, worst = 0, at = 0;
+      for (let a = -3; a >= -7.5; a -= 0.07) {
+        const r = (a * Math.PI) / 180;
+        const L = luminanceOf(cpu.integrate(q, T, pos, dir, [Math.cos(r), Math.sin(r), 0], { ms, samples: 64 }).L);
+        if (prev) {
+          const rate = L / prev - 1;
+          if (prevRate !== null && Math.abs(rate - prevRate) > worst) { worst = Math.abs(rate - prevRate); at = a; }
+          prevRate = rate;
+        }
+        prev = L;
+      }
+      expect(worst * 100, `el ${e}, az ${az}: the worst change of the rate, at the Sun ${at.toFixed(2)}`).toBeLessThan(5);
+    }
+  }, 60_000);
+});

@@ -19,7 +19,7 @@ import {
   normalize, cross, select, Discard, If, densityFogFactor, uniform, acesFilmicToneMapping, sRGBTransferOETF,
 } from 'three/tsl';
 import { displayToScene } from './skyMaterials.js';
-import { night as sharedNight, clock as sharedClock, haze as sharedHaze, physical as sharedPhysical, legacyScale as sharedLegacyScale } from './shared.js';
+import { night as sharedNight, clock as sharedClock, haze as sharedHaze, physical as sharedPhysical, legacyScale as sharedLegacyScale, cityFactor as sharedCityFactor } from './shared.js';
 
 const LOOP = 80, G = 9.81, TAU = 6.2832;
 export const FOG_DENSITY = 0.000014;
@@ -111,7 +111,7 @@ function shooter(s, type, fig, side, u, h0) {
  * The node material for createFountain()'s InstancedMesh. `pixel` overrides the metres-per-pixel node (tests).
  * Uses the shared night, clock and haze uniforms unless given others.
  */
-export function createFountainMaterial({ night = sharedNight, clock = sharedClock, haze = sharedHaze, physical = sharedPhysical, legacyScale = sharedLegacyScale } = {}) {
+export function createFountainMaterial({ night = sharedNight, clock = sharedClock, haze = sharedHaze, physical = sharedPhysical, legacyScale = sharedLegacyScale, cityFactor = sharedCityFactor } = {}) {
   const material = new MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: DoubleSide, fog: false,
     blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
@@ -188,7 +188,10 @@ export function createFountainMaterial({ night = sharedNight, clock = sharedCloc
     const m = vMist.greaterThan(0.5);
     const a = select(m, mistA, jetA);
     If(a.lessThan(0.002), () => { Discard(); });
-    const fogged = mix(select(m, mistCol, jetCol), haze, densityFogFactor(uniform(FOG_DENSITY)));
+    // phase 4: at night the show is lit by its own lights, which the lights-out slider dims with the city's (cityFactor,
+    // as the facades, signs and the beam); by day it is daylight on water, which the slider leaves alone
+    const lights = mix(float(1), cityFactor, night);
+    const fogged = mix(select(m, mistCol, jetCol), haze, densityFogFactor(uniform(FOG_DENSITY))).mul(lights);
     // premultiplied: ordinary see-through water by day, mostly added light at night.
     // Classic look: v6 tone-mapped and encoded the colour, premultiplied it and blended in display space. Here the
     // blend is in the linear HDR buffer before tone mapping, so the premultiplied display colour is turned back into

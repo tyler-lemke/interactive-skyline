@@ -66,7 +66,10 @@ test.describe('T3.2: atmosphere tables', () => {
   });
 
   test('rebuilt when the medium changes, never otherwise; no shader compiled for a new aerosol', async ({ page }) => {
-    await boot(page, 'lv');
+    // the level given, not 'auto': under load the boot's fill-rate benchmark can settle on Low after ready, and the change
+    // of level compiles the new level's programs inside this test's window (3 counted in a full GPU run, 26 Nov 2026; a
+    // level change forced in the middle compiles 23, none without), as in perf.budgets.spec.js
+    await boot(page, 'lv', 'q=high');
     await frames(page, 2);
     const r = await page.evaluate(async () => {
       const s = window.__skyline, a = s.atmosphere;

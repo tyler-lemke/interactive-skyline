@@ -346,6 +346,49 @@ test.describe('the sky that glass reflects (the follow-up of phase 4)', () => {
   });
 });
 
+test.describe('the lights out (the fourth pass)', () => {
+  test('the Bellagio fountain goes dark with the city: its light at 0 % is under 2 % of its light at 100 %', async ({ page }) => {
+    await boot(page, 'lv', 'backend=webgl&nobench=1&q=high');
+    await night(page, 'strat');
+    const show = (cf) => page.evaluate(async (cf) => {
+      const s = window.__skyline, c = s.camera, V = s.three.Vector3;
+      const f = s.attractions.find('Fountains of Bellagio');
+      // the jets are placed in the shader; the show's box is on the mesh (src/fountain.js): a grid over its width and
+      // its height, from 600 m to its east
+      const box = f.boundingBox, mid = new V().addVectors(box.min, box.max).multiplyScalar(0.5);
+      s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
+      c.position.set(box.max.x + 600, mid.y + 40, mid.z); c.up.set(0, 1, 0); c.lookAt(mid.x, mid.y, mid.z); c.updateMatrixWorld(true);
+      s.env.setCityFactor(cf);
+      const read = async () => {
+        s.invalidate();
+        await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        await s.night.ready();
+        // a grid over the jets' box as seen from here
+        const pts = [];
+        for (let i = 0; i <= 10; i++) for (let j = 0; j <= 6; j++) {
+          const p = new V(mid.x, box.min.y + (box.max.y - box.min.y) * j / 6, box.min.z + (box.max.z - box.min.z) * i / 10).project(c);
+          if (Math.abs(p.x) < 1 && Math.abs(p.y) < 1) pts.push([p.x, p.y]);
+        }
+        // as the screen has it before the tone map (luminance times the exposure): the show's light is display-referred
+        // (a legacy surface, src/render/materials/fountainMaterial.js), so in cd/m2 the higher exposure with the lights
+        // out alone made it 400 times less while it looked the same
+        const k = s.uniforms.exposure.value;
+        return (await s.pipeline.probeMany(pts)).map((r) => r.luminanceCdM2 * k);
+      };
+      const shown = await read();
+      f.visible = false;
+      const hidden = await read();
+      f.visible = true;
+      // the show's own light: what it adds over the scene behind it, summed over the grid (before the tone map)
+      return shown.reduce((sum, v, k) => sum + Math.max(v - hidden[k], 0), 0);
+    }, cf);
+    const lit = await show(1), out = await show(0);
+    test.info().annotations.push({ type: 'fountain', description: JSON.stringify({ lit, out }) });
+    expect(lit).toBeGreaterThan(0);
+    expect(out / lit, 'the show at 0 % against 100 %').toBeLessThan(0.02);
+  });
+});
+
 test.describe('the twinkle switch (T4.10, the second pass)', () => {
   test('in #sky, saved with the settings, and off with its switch disabled when the device asks for reduced motion', async ({ page }) => {
     await boot(page, 'lv', 'backend=webgl&nobench=1');

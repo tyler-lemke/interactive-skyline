@@ -36,7 +36,13 @@ async function at(page, where, { clean = true, otherSide = false } = {}) {
   }, { where, clean, otherSide });
 }
 
-/** Share of pixels in the lower part of a screenshot that are the street glow's orange (hue 20 to 45 degrees, lit). */
+/**
+ * Share of pixels in the lower part of a screenshot that are the street glow's orange (hue 20 to 45 degrees, lit).
+ * phase 4: lit is red 50 and above (was 40). The night's dark end (src/render/darkEnd.js, M2) lifts what lies far
+ * under middle grey by up to 1.5 stops, and the unlit ground at the threshold then reads red 40 to 49: 5.0 % of the
+ * lower frame on WebGPU and 4.8 % on WebGL2 against the limit of 2 %, none of it at 50 or above (0.75 % at 40 to 49
+ * before the dark end; 26 Nov 2026). A glowing apron, the failure this guards against, is far brighter than that.
+ */
 function orangeShare(page, png, fromY = 0.55) {
   return page.evaluate(async ({ b64, fromY }) => {
     const img = new Image();
@@ -49,7 +55,7 @@ function orangeShare(page, png, fromY = 0.55) {
     for (let i = 0; i < d.length; i += 4) {
       const r = d[i], g = d[i + 1], b = d[i + 2];
       n++;
-      if (r < 40 || r < g * 1.25 || g < b * 1.05) continue;
+      if (r < 50 || r < g * 1.25 || g < b * 1.05) continue;
       const hue = (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI;
       if (hue > 15 && hue < 50) orange++;
     }

@@ -22,7 +22,7 @@
 import { RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatType, HalfFloatType, RGBAFormat, NearestFilter } from 'three/webgpu';
 import { Fn, texture, uniform, vec2, vec4, float, uv, log2, max, min, dot, vec3, length, exp, Loop, int } from 'three/tsl';
 import { exposureFromEv100, ev100FromExposure } from './photometry.js';
-import { nightEvOffset } from './darkEnd.js'; // phase 4
+import { nightEvOffset, scotopic, scotopicStrength } from './darkEnd.js'; // phase 4
 import { ev100FromLuminance } from '../core/units.js';
 
 export const ADAPT_UP_S = 0.6;
@@ -247,7 +247,10 @@ export function createExposure({ renderer, pipeline, prior, uniform: exposureUni
         state.ev = state.target = state.prior;
         state.lastPrior = state.prior;
         state.awaiting = false; state.settled = true;
-        exposureUniform.value = exposureFor(state.ev, 'eye', state.compensation + offsetEv + nightEvOffset(state.ev), curve); // phase 4: + the dark end's candidate
+        // phase 4: under the eye's scotopic ceiling, the rods' grey with it (src/render/darkEnd.js)
+        const eye = scotopic(exposureFor(state.ev, 'eye', state.compensation + offsetEv + nightEvOffset(state.ev), curve));
+        exposureUniform.value = eye.exposure;
+        scotopicStrength.value = eye.rods;
         return;
       }
       // the light itself moved since the last frame (a scrub, the clock playing): the exposure then always follows
@@ -287,6 +290,7 @@ export function createExposure({ renderer, pipeline, prior, uniform: exposureUni
       else state.ev = adaptEv(state.ev, state.target, dtS);
       state.settled = !state.awaiting && (holding || Math.abs(state.ev - state.target) < SETTLED_EV);
       exposureUniform.value = exposureFor(state.ev, 'camera', state.compensation + offsetEv);
+      scotopicStrength.value = 0; // phase 4: Camera mode is a long exposure, not an eye
       // the meter ignores light more than 8 stops above the prior's average (in buffer units)
       meter.clampLog.value = Math.log2(Math.max(2 ** state.prior * 12.5 / 100, 1e-9) * exposureUniform.value) + METER_CLAMP_STOPS;
     },
@@ -321,7 +325,9 @@ export function createExposure({ renderer, pipeline, prior, uniform: exposureUni
     /** That reading as EV100 (null before the first). */
     get lastReadingEv() { return meter && meter.latest ? ev100FromLuminance(meter.latest.luminanceCdM2) : null; },
     /** The exposure the prior alone would give (for surfaces that keep their classic relation to the scene). */
-    expectedFor: (ev) => exposureFor(ev, state.mode, state.compensation + offsetEv + (state.mode === 'eye' ? nightEvOffset(ev) : 0), curve), // phase 4
+    expectedFor: (ev) => (state.mode === 'eye' // phase 4: Eye mode's as it is set (the night boost, the scotopic ceiling)
+      ? scotopic(exposureFor(ev, 'eye', state.compensation + offsetEv + nightEvOffset(ev), curve)).exposure
+      : exposureFor(ev, state.mode, state.compensation + offsetEv, curve)),
     dispose() { if (meter) meter.dispose(); meter = null; },
   };
   return sub;
