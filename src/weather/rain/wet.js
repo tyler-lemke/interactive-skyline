@@ -28,7 +28,8 @@ export function mirroredSky(L) {
   return c.map((x) => (x + (1 - x) * grey) * lum);
 }
 
-export function createWetUpdater(app, storms) {
+/** `variants` (wetVariants.js): started when the weather first has rain or wetness. */
+export function createWetUpdater(app, storms, variants = null) {
   const { env } = app;
   const last = { t: NaN, x: NaN, z: NaN, version: 0 };
   let version = 0;
@@ -43,6 +44,8 @@ export function createWetUpdater(app, storms) {
       // the sky mirrored
       const L = app.look && app.look.current && app.look.current.light;
       if (L && L.skyRgb) W.sky.value.setRGB(...mirroredSky(L));
+      // the wet variants of the lit materials, at the first rain or wetness (clear means free until then)
+      if (variants && (W.on.value > 0.5 || (s.rain && s.rain.rateMmH > 0))) variants.start();
       const moved = Math.hypot(cam.x - last.x, cam.z - last.z);
       if (!(moved > WET_SPAN_M / 16) && Math.abs(s.timeMs - last.t) < WET_REFRESH_MS && last.version === version) return;
       last.t = s.timeMs; last.x = cam.x; last.z = cam.z; last.version = version;
@@ -57,6 +60,7 @@ export function createWetUpdater(app, storms) {
         if (w.film > 1e-3 || w.puddles > 1e-3) any = true;
       }
       W.on.value = any ? 1 : 0;
+      if (variants && any) variants.start();
     },
   };
 }

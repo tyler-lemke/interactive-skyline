@@ -6,6 +6,7 @@ import { atmosphereMedium } from './derive.js';
 import { initWeatherRows } from '../ui/weatherRows.js';
 import { createStorms } from './storms.js';
 import { createWetUpdater } from './rain/wet.js'; // phase 7
+import { createWetVariants } from './rain/wetVariants.js'; // phase 7
 import { createReflections } from '../render/reflections.js'; // phase 7
 import { DEFAULT_CLOUD_SEED } from './cloudField.js';
 
@@ -39,7 +40,10 @@ export function startWeather(app) {
     seed: () => env.frozen.seed ?? seedFromSearch() ?? DEFAULT_CLOUD_SEED,
   });
   // phase 7: the wet surfaces' field about the camera (src/weather/rain/wet.js), before the frame draws
-  const wet = createWetUpdater(app, storms);
+  // the lit materials' wet variants, made and built at the first rain (clear means free)
+  const wetVariants = createWetVariants(app);
+  if (app.loop && app.loop.pending) app.loop.pending(wetVariants.pending);
+  const wet = createWetUpdater(app, storms, wetVariants);
   env.on('weather', () => { storms.reset(); wet.invalidate(); });
   env.setStorms(storms, { viewer: () => app.camera.position });
   app.storms = storms;
@@ -50,7 +54,7 @@ export function startWeather(app) {
   initWeatherRows(app, service);
   app.weather = service;
   // window.__skyline gains `weather` and `storms` (members are only ever added); it exists once the app has booted
-  const expose = () => { if (window.__skyline) Object.assign(window.__skyline, { weather: service, storms, reflections }); else setTimeout(expose, 50); };
+  const expose = () => { if (window.__skyline) Object.assign(window.__skyline, { weather: service, storms, reflections, wetVariants }); else setTimeout(expose, 50); };
   expose();
   return service;
 }

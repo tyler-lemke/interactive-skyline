@@ -38,6 +38,15 @@ export const PUDDLE_MAX_COVER = 0.45;
 /** The puddle mask's noise scale (metres). */
 export const PUDDLE_SCALE_M = 7;
 
+/**
+ * Clear means free (the orchestrator's decision C1): the lit materials are built dry, without the wet layer, and their
+ * wet variants (the same builders with the wet terms) are made when the weather first has rain or wetness, their
+ * programs built off to the side and swapped in (src/weather/rain/wetVariants.js). Once swapped, materials made later
+ * (a new tile, a rebuilt building) are made wet at once: `wetBuild.on`. The wet layer in every dry material cost the
+ * clear scenes 2.5 % on WebGL2 (1.028 against 1.003 without it, the sky branch as the base).
+ */
+export const wetBuild = { on: false };
+
 /** Measurement override: ?wet=0 builds no wet layer into any material (the clear scenes' A/B attributes its cost). */
 export const WET_OFF = (() => { try { return new URLSearchParams(location.search).get('wet') === '0'; } catch { return false; } })();
 

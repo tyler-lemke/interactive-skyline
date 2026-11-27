@@ -22,7 +22,7 @@ import { night as sharedNight, clock as sharedClock, haze as sharedHaze, exposur
   switchOn as sharedSwitchOn, cityFactor as sharedCityFactor, legacyScale as sharedLegacyScale, skyCubeTarget } from './shared.js';
 import { PHOTOMETRY } from '../photometry.js';
 import { steady } from './steady.js';
-import { wetTerms } from '../../weather/rain/wetNodes.js'; // phase 7
+import { wetTerms, wetBuild } from '../../weather/rain/wetNodes.js'; // phase 7
 
 /** fract-based hash of a 2D cell, as nightHash() in night.js v6 */
 // Pure (no mutable variable): TSL may emit a call's body more than once, in different branches, and a variable
@@ -155,9 +155,10 @@ class BuildingNodeMaterial extends steady(MeshLambertNodeMaterial) {
 // buildings (colour, emissive, emissive intensity) is read from each material as an ordinary per-object value.
 const sharedGraphs = new Map();
 
-function graphFor(variant, night, clock, haze) {
+function graphFor(variant, night, clock, haze, wetOn = false) {
   const custom = night !== undefined || clock !== undefined || haze !== undefined;
-  if (!custom && sharedGraphs.has(variant)) return sharedGraphs.get(variant);
+  const key = wetOn ? `${variant}|wet` : variant; // phase 7: the wet variant is a graph of its own
+  if (!custom && sharedGraphs.has(key)) return sharedGraphs.get(key);
   const nodes = buildingNodes({ variant, night, clock, haze });
   const graph = {
     // extruded buildings leave the diffuse colour alone (their factor is the constant 1)
@@ -169,12 +170,12 @@ function graphFor(variant, night, clock, haze) {
     emissive: materialEmissive.mul(mix(float(1), sharedLegacyScale, sharedPhysical)).add(nodes.emissive),
   };
   // phase 7: wet roofs and walls (T7.3), once per graph: the darkening in the diffuse factor, the water's mirror in the emissive
-  const wet = wetTerms({ porosity: 0.3 });
+  const wet = wetOn ? wetTerms({ porosity: 0.3 }) : null;
   if (wet) {
     graph.diffuseFactor = graph.diffuseFactor ? graph.diffuseFactor.mul(wet.dim) : wet.dim;
     graph.emissive = graph.emissive.add(wet.lit);
   }
-  if (!custom) sharedGraphs.set(variant, graph);
+  if (!custom) sharedGraphs.set(key, graph);
   return graph;
 }
 
@@ -183,17 +184,19 @@ function graphFor(variant, night, clock, haze) {
  * `from` (the MeshLambertMaterial the caller made, as night.js's lightAtNight() received it). Each call returns its
  * own material (edits.js paints one building's colour), all of them on the variant's one node graph.
  */
-export function createBuildingMaterial({ variant = 'extruded', from = null, night, clock, haze } = {}) {
+export function createBuildingMaterial({ variant = 'extruded', from = null, night, clock, haze, wet = wetBuild.on } = {}) {
   const material = new BuildingNodeMaterial();
   if (from) {
     for (const k of ['vertexColors', 'transparent', 'opacity', 'depthWrite', 'depthTest', 'blending', 'side', 'fog', 'name', 'emissiveIntensity']) material[k] = from[k];
     material.color.copy(from.color);
     material.emissive.copy(from.emissive);
   }
-  const graph = graphFor(variant, night, clock, haze);
+  const graph = graphFor(variant, night, clock, haze, wet);
   material.diffuseFactorNode = graph.diffuseFactor;
   material.emissiveNode = graph.emissive;
   material.userData.buildingVariant = variant;
+  // phase 7: built dry; the wet variant (the same graph with the wet terms) is made when the weather first has rain
+  if (!wet) { material.userData.makeWet = () => createBuildingMaterial({ variant, from: material, night, clock, haze, wet: true }); material.userData.wetKey = `building:${variant}`; }
   return material;
 }
 
