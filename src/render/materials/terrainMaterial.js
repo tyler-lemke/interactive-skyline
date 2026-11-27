@@ -17,5 +17,6 @@ export function createTerrainMaterial(map) {
   const material = new MeshLambertNodeMaterial({ map });
   // the albedo the material samples anyway is the pattern's input (src/sky/nightlightsGpu.js); without a photo no pattern
   material.emissiveNode = mix(materialEmissive, groundEmissionNode(map ? true : null), physical);
+  material.userData.cloudShadowPerVertex = true; // plan 01 phase 6: its fragment stage is full (16 textures in Drive)
   return material;
 }

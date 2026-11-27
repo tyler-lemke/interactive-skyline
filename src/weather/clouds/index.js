@@ -2,7 +2,7 @@
 // imported, compiled or allocated while the weather has none: the first frame whose weather has cloud loads the cloud
 // system (system.js, its own chunk), which makes its maps in a worker, compiles its programs without blocking and fades
 // the clouds in. Opening #sky fetches the chunk ahead (code only: no program, no texture).
-import { varying, positionWorld } from 'three/tsl';
+import { Fn, varying, positionWorld } from 'three/tsl';
 import { createCloudShadowLookup } from './shadowLookup.js';
 
 export function initClouds(app) {
@@ -15,10 +15,12 @@ export function initClouds(app) {
   const views = app.atmosphere.luts && app.atmosphere.luts.views;
   const lookup = app.cloudShadow = createCloudShadowLookup({ placeholder: views && views[0] ? views[0].texture : null });
   app.env.nodes.cloudShadow = lookup.node;
-  // the key light's node reads it per vertex, interpolated (the light is km-scale and soft-edged): per fragment its map
-  // was a seventeenth texture in the fragment stage of Drive's lit materials once phase 4's ground light took three,
-  // over WebGPU's default limit of 16 (Drive drew nothing). The haze march keeps its own lookup per sample.
-  app.atmosphere.cloudShadow = () => varying(lookup.node(positionWorld));
+  // the key light's node reads it per fragment, but per vertex (interpolated: the light is km-scale and soft-edged) in a
+  // material that says its fragment stage is full (the terrain's: in Drive it had 16 textures without it, the limit on
+  // both backends). Per vertex everywhere cost the clear map 6.5 % on WebGPU (every building's vertices); per fragment
+  // 0.7 %. The haze march keeps its own lookup per sample.
+  app.atmosphere.cloudShadow = (posWorld) => Fn((builder) => (builder.material && builder.material.userData.cloudShadowPerVertex
+    ? varying(lookup.node(positionWorld)) : lookup.node(posWorld)))();
   // the key light's node multiplies it in per fragment (src/sky/atmosphere/lightNode.js), so the look's interim scaling
   // of the key light by the clouds' mean beam transmission (decision C13) is off
   app.atmosphere.keyLightCloudShadow = true;
