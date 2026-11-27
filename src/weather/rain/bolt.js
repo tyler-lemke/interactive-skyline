@@ -54,7 +54,7 @@ function boltMesh() {
   const mesh = new Mesh(g, m);
   mesh.name = 'lightning bolt';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 50;
+  mesh.renderOrder = -9; // after the clouds and the rain's sky pass (it is in front of them), before anything nearer
   mesh.visible = false;
   return {
     mesh, radiance,

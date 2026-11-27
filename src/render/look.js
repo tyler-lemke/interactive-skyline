@@ -269,6 +269,7 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
   function bloomNow() {
     const s = env.state;
     if (!s || !s.sun) return true;
+    if (s.lightning && s.lightning.flash > 1e-3) return true; // phase 7: a lightning flash blooms, by day too
     const cam = pipeline && pipeline.scenePass ? pipeline.scenePass.camera : app.camera;
     if (!cam || !cam.isPerspectiveCamera) return true;
     const e = cam.matrixWorld.elements; // the camera looks down its -z

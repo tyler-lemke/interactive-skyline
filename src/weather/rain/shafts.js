@@ -120,7 +120,7 @@ export function createRainShafts(field, atm, cn, { cloudShadow = null } = {}) {
   const mesh = new Mesh(new SphereGeometry(1, 48, 24), material);
   mesh.name = 'rain shafts';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 40; // after the clouds (10 to 23): the rain is below their bases, in front of them from below
+  mesh.renderOrder = -10; // after the clouds seen from outside (CLOUD_ORDER, -40), before anything nearer (the rain is below their bases)
   mesh.visible = false;
   return {
     mesh, material, ambientLux,

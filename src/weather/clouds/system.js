@@ -23,6 +23,7 @@ import { createRainField } from '../rain/field.js'; // phase 7
 import { createRainShafts } from '../rain/shafts.js'; // phase 7
 import { rainFallSpeedMs } from '../precipitation.js'; // phase 7
 import { createStreaks, createStreakLayers, densityFor, flashLux } from '../rain/streaks.js'; // phase 7
+import { envelope, glowEnvelope } from '../lightning.js'; // phase 7
 import { createBolts } from '../rain/bolt.js'; // phase 7
 import { cityLightNode, cityLuxCpu } from './cityLight.js';
 
@@ -317,8 +318,7 @@ export function createCloudSystem(app) {
     camPrev.pos.copy(cam); camPrev.at = now; camPrev.set = true;
     if (R.pinCamVel) S.camVel.value.copy(R.pinCamVel); else S.camVel.value.copy(camPrev.vel); // (pinCamVel: tests, a moving camera's streaks in a still picture)
     S.ambient.value = app.look && app.look.current ? app.look.current.ambientLux || 0 : 0;
-    const L = st.lightning;
-    S.flashLux.value = L && L.last ? flashLux(L.last, L.flash, { x: cam.x, y: cam.y + groundM, z: cam.z }) : 0;
+    S.flashLux.value = lit.reduce((a, x) => a + flashLux(x.f, x.e, { x: cam.x, y: cam.y + groundM, z: cam.z }), 0);
     // the city's light at the camera (phase 4's sky glow, the CPU twin: the scalar illuminance, with the switch-on and
     // the lights-out factor in it); half of it on a drop's cross-section, as the sky's on the horizontal (0 before the
     // volume is in)
@@ -340,21 +340,24 @@ export function createCloudSystem(app) {
   let bolts = null;
   const reducedFlashes = () => !!(app.settings && app.settings.reduceFlashes)
     || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let lit = []; // the flashes lit now: [{ f, e }], the brightest first (updateLightning)
   function updateLightning() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
-    if (!st) { U.flash.value.w = 0; return; }
+    if (!st) { U.flash.value.w = 0; U.flash2.value.w = 0; lit = []; return; }
     const t = env.state.timeMs;
     const strikes = st.lightning.strikesBetween(t - 1500, t + 1);
-    if (!strikes.length && !bolts) { U.flash.value.w = 0; return; }
+    if (!strikes.length && !bolts) { U.flash.value.w = 0; U.flash2.value.w = 0; lit = []; return; }
     bolts ||= createBolts(scene, { seed: seedNow, groundM });
     const reduced = reducedFlashes();
     bolts.update(strikes, t, reduced);
-    const f = env.state.lightning;
-    if (f && f.last && f.flash > 1e-3) {
-      const p = f.last.position;
-      const e = reduced ? Math.min(f.flash, 0.35) : f.flash;
-      U.flash.value.set(p.x, p.y - groundM, p.z, f.last.peakCandela * e);
-    } else U.flash.value.w = 0;
+    // the two brightest flashes now, each lit (one light moved between them as one outshone the other between strokes)
+    lit = strikes.map((x) => ({ f: x, e: (reduced ? glowEnvelope : envelope)(x, t) })).filter((x) => x.e > 1e-3).sort((p, q) => q.e - p.e).slice(0, 2);
+    [U.flash, U.flash2].forEach((u, i) => {
+      const x = lit[i];
+      if (!x) { u.value.w = 0; return; }
+      const p = x.f.position, e = reduced ? Math.min(x.e, 0.35) : x.e;
+      u.value.set(p.x, p.y - groundM, p.z, x.f.peakCandela * e);
+    });
   }
   /**
    * Whether rain that should show has not yet been drawn: shafts while any rain is in the shafts' state, streaks while
@@ -527,10 +530,10 @@ export function createCloudSystem(app) {
         const z = L ? L.zenithCdM2 : 0;
         shells.setFog(sigma, [z, z, z]);
       }
+      updateLightning(); // phase 7 (dry thunder too; before the rain: the drops take this frame's flashes)
       const nextRainKey = updateRain(); // phase 7
       if (rain && nextRainKey !== rainKey) rain.drawn = { shafts: 0, streaks: 0 }; // a new rain is drawn anew
       rainKey = nextRainKey;
-      updateLightning(); // phase 7 (dry thunder too)
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
       if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises) {

@@ -24,7 +24,7 @@ import {
 import { exposure } from '../../render/materials/shared.js';
 import { smoothstep } from 'three/tsl';
 const smoothstepC = (x, a, b) => smoothstep(a, b, x);
-import { shellPosition, polarGrid, shadeLayer, flashLight } from './shells.js';
+import { shellPosition, polarGrid, shadeLayer, flashLight, CLOUD_ORDER } from './shells.js';
 import { MAP_SIZE, CUMULUS_TOP, CU_EDGE } from '../cloudField.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
@@ -309,7 +309,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
     m.name = `cloud slab ${i}`;
     m.frustumCulled = false;
     m.matrixAutoUpdate = false;
-    m.renderOrder = 10 + (3 - i);
+    m.renderOrder = CLOUD_ORDER + (3 - i);
     m.visible = false;
     m.userData.cloudLayer = null;
     m.onBeforeRender = (r, sc, cam) => { cam.getWorldPosition(m.position); m.updateMatrix(); m.updateMatrixWorld(true); };
@@ -331,7 +331,7 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
         insideMeshes[i].visible = !!(s && s.on && inside && api.insideReady);
         if (!s) return;
         s.shellR = EFFECTIVE_RADIUS + (camAltM < s.base ? s.base : s.top);
-        m.renderOrder = camAltM > s.mid ? 10 + i : 10 + (3 - i);
+        m.renderOrder = camAltM > s.mid ? CLOUD_ORDER + i : CLOUD_ORDER + (3 - i);
       });
     },
     dispose() { geometry.dispose(); material.dispose(); insideGeometry.dispose(); insideMaterial.dispose(); },

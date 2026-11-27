@@ -332,6 +332,10 @@ test('still: paused, the rain is a function of its instant (the same picture twi
     await p.evaluate(async () => {
       const s = window.__skyline, rn = window.__rn;
       await s.loadWeather(); s.clock.pause(); s.attractions.freeze(47);
+      // the buildings' own colours, not the edit highlight: a removable tower 27 m away is drawn with the highlight's
+      // emissive tint as it stood when the colours were last painted (sky.tint at that moment), 2,942 cd/m2 in some
+      // loads and 24,060 in others; with the highlight off it is the same in every load
+      s.setSetting('highlight', false);
       s.env.freeze({ time: '2026-07-14T13:00:00-07:00', weather: 'rain', seed: 1 });
       rn.look([-300, 60, 1500], [-300, 60, 1300]);
       await rn.settle();
