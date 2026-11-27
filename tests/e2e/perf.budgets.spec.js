@@ -142,10 +142,12 @@ test('frame loop tiers: clock paused renders nothing, the clock at 1x twice a se
   await page.evaluate(() => window.__skyline.loop.settle());
   // frames rendered, and animation-frame ticks, over `ms` (on a loaded machine a software frame can take longer
   // than the 500 ms between ambient frames; then every tick renders, and the count says nothing about the tier)
+  // (the animation frames' times are kept: on a software rasterizer they come irregularly, and the lower bound below
+  // is counted from them)
   const count = (ms) => page.evaluate((ms) => new Promise((done) => {
     const s = window.__skyline, f0 = s.perf.frames(), t0 = performance.now();
-    let ticks = 0;
-    const tick = () => { ticks++; if (performance.now() - t0 < ms) requestAnimationFrame(tick); else done({ frames: s.perf.frames() - f0, ticks }); };
+    const times = [];
+    const tick = (t) => { times.push(Math.round(t)); if (performance.now() - t0 < ms) requestAnimationFrame(tick); else done({ frames: s.perf.frames() - f0, ticks: times.length, times }); };
     requestAnimationFrame(tick);
   }), ms);
   const paused = await count(IDLE_MS);
@@ -157,7 +159,14 @@ test('frame loop tiers: clock paused renders nothing, the clock at 1x twice a se
   expect(paused.frames).toBe(0);
   expect(tier).toBe('ambient');
   expect(playing.frames).toBeLessThanOrEqual(12); // at most 2 a second over 5 s, give or take one at each end
-  // and it does render while the clock runs: twice a second on a steady cadence, or every animation frame when
-  // they come slower than that (a software frame on a loaded machine); give or take one at each end
-  expect(playing.frames).toBeGreaterThanOrEqual(Math.max(1, Math.min(8, playing.ticks - 1)));
+  // and it does render while the clock runs. The loop's next frame is due at most 500 ms after its last one
+  // (src/render/frameLoop.js), so between any two animation frames more than 500 ms apart there is at least one
+  // rendered frame. Picking such frames greedily from the first gives a lower bound that holds on a steady cadence
+  // (about ten in 5 s) and when frames come slowly and irregularly (a software frame on a loaded machine: there an
+  // animation frame soon after a slow one renders nothing, and counting every slow tick as a frame was wrong: 3
+  // frames in 6 ticks, once, at load 13 to 29); give or take one at the start
+  let last = playing.times[0], spaced = 0;
+  for (const t of playing.times.slice(1)) if (t - last > 502) { spaced++; last = t; }
+  test.info().annotations.push({ type: 'animation frames more than 500 ms apart', description: String(spaced) });
+  expect(playing.frames).toBeGreaterThanOrEqual(Math.max(1, Math.min(8, spaced - 1)));
 });
