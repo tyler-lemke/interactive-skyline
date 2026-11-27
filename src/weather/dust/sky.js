@@ -34,9 +34,18 @@ export const SPAN_M = 14000;
 export const RELIEF_M = 250;
 /** How much of the folds' shade the multiply scattered light takes. */
 export const RELIEF_AMBIENT = 0.6;
-/** The mean optical depth light travels inside the dust before leaving it toward the viewer (its own multiple scattering). */
-export const DUST_MS_DEPTH = 1.5;
+/**
+ * A thick dust wall is not a single-scattering medium: like a cloud it returns much of the sunlight entering its face after
+ * many scatterings, in every direction, and blue less than red. The diffuse reflectance of a semi-infinite slab by the
+ * two-stream approximation, R = (1 - s) / (1 + s) with s = sqrt((1 - omega) / (1 - omega g)), per channel from the dust's
+ * single-scattering albedo (src/sky/atmosphere/nodes.js DUST_SSA_RGB: section 7.5's 0.93 at 550 nm and 0.88 at 440,
+ * src/weather/medium.js SSA and SSA_440_DUST; 0.97 in the red, nearly conservative, an assumption) and G_DUST 0.70:
+ * 0.53, 0.38, 0.28. A sunlit face is about as bright as the sky beside it and plainly tan; one the Sun is behind is dark.
+ */
+export const DUST_SLAB_R = DUST_SSA_RGB.map((w) => { const sq = Math.sqrt((1 - w) / (1 - w * DUST_G)); return (1 - sq) / (1 + sq); });
 const RELIEF = q.get('duRelief') !== '0'; // ?duRelief=0: without the billows' relief (comparisons)
+// ?duConst=1: the march returns at once (the put-back's cost alone); ?duUp=0: a single tap put back (the march's alone)
+const CONST = q.get('duConst') === '1', UPSAMPLE = q.get('duUp') !== '0';
 /** The pass's resolution, a share of the canvas's. */
 export const DUST_SCALE = num('duScale', 0.5);
 const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g * g).sub(nu.mul(2 * g)), 1e-4), 1.5));
@@ -45,7 +54,15 @@ const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g
  * `field` (field.js), `atm` (the atmosphere: luts, A, froxels), `cloudShadow(posWorld)` (the lookup's node: the clouds
  * and the dust's shadow) or null. Returns { stage, level }: the stage for src/render/pipeline.js addStage.
  */
-export function createDustStage(field, atm, { cloudShadow = null, level = 'high' } = {}) {
+export function createDustStage(field, atm, { cloudShadow = null, lookup = null, level = 'high' } = {}) {
+  // the clouds' shadow without the dust's channel (the map's dust is right for the ground, not for a point on the
+  // face: carried back along the light to the ground it lands inside the wall and took the whole wall's shadow, though
+  // the Sun shines on the face from open air); the dust's own toward the Sun is sampled instead (the relief taps)
+  const cloudsOnly = lookup ? (P) => Fn(() => {
+    const t = float(1).toVar();
+    If(lookup.uniforms.on.greaterThan(0.5), () => { t.assign(lookup.masked(P.add(vec3(0, lookup.uniforms.groundR, 0)), vec4(1).sub(lookup.uniforms.dustMask))); });
+    return t;
+  })() : cloudShadow;
   const N = num('duSteps', STEPS[level] || STEPS.high);
   const D = field.U, { A, luts } = atm;
   const F = atm.froxels.uniforms;
@@ -54,7 +71,7 @@ export function createDustStage(field, atm, { cloudShadow = null, level = 'high'
   /** The march for one pixel: vec4(the dust's light composited with the haze in front, premultiplied; its opacity). */
   const march = (depthTex) => Fn(() => {
     const out = vec4(0).toVar();
-    If(D.on.greaterThan(0.5), () => {
+    If(D.on.greaterThan(CONST ? 2 : 0.5), () => {
       const st = uv();
       const depth = depthTex.sample(st).r;
       const sky = depth.lessThanEqual(1e-7); // reversed depth: the far plane, nothing drawn
@@ -94,7 +111,7 @@ export function createDustStage(field, atm, { cloudShadow = null, level = 'high'
           // the lights once per pixel, at the dust's height (on a flat ground their cosines are the same along the ray)
           const r = F.camKm.length().add(max(float(600).sub(cam.y), 0).div(1000));
           const lights = [{ dir: F.sunDir, weight: F.sunWeight, sun: true }, { dir: F.moonDir, weight: F.moonWeight, sun: false }];
-          let direct = vec3(0), rest = vec3(0);
+          let direct = vec3(0), rest = vec3(0), slab = vec3(0);
           for (const l of lights) {
             const muS = l.dir.y;
             const tl = texture(luts.transmittance.texture, A.transmittanceUv(r, muS)).level(0).rgb.mul(A.sunVisibility(r, muS));
@@ -102,8 +119,10 @@ export function createDustStage(field, atm, { cloudShadow = null, level = 'high'
             const d = tl.mul(hg(dot(dir, l.dir), DUST_G)).mul(l.weight);
             if (l.sun) direct = d; else rest = rest.add(d);
             rest = rest.add(msl.mul(l.weight));
+            // the key light's many-times-scattered return (the slab's reflectance, evenly in direction)
+            if (l.sun) slab = tl.mul(l.weight).mul(vec3(...DUST_SLAB_R)).div(Math.PI);
           }
-          const directSsa = direct.mul(ssa).toVar(), restSsa = rest.mul(ssa).toVar();
+          const directSsa = direct.mul(ssa).toVar(), restSsa = rest.mul(ssa).toVar(), slabSun = slab.toVar();
           const sunWorld = normalize(F.sunDir); // (the atmosphere's frame is the world's axes)
           const span = t1.sub(t0);
           Loop({ start: int(0), end: int(N) }, ({ i }) => {
@@ -116,14 +135,18 @@ export function createDustStage(field, atm, { cloudShadow = null, level = 'high'
               const a = float(1).sub(exp(sig.mul(tb.sub(ta)).negate()));
               // the clouds' shadow and the dust's over the ground (the map), and the billows' own: the dust a short way
               // toward the Sun (the map holds the depth over each ground point, so one bulge cannot shade another in it)
-              const local = RELIEF ? exp(field.sample(P.add(sunWorld.mul(RELIEF_M))).x.mul(-0.001 * RELIEF_M)) : float(1);
-              const shadow = (cloudShadow ? cloudShadow(P) : float(1)).mul(local);
+              // the dust toward the Sun: two taps, at RELIEF_M and three times it (the face's billows and the head behind)
+              const local = RELIEF ? exp(field.sample(P.add(sunWorld.mul(RELIEF_M))).x.add(field.sample(P.add(sunWorld.mul(RELIEF_M * 3))).x.mul(2))
+                .mul(-0.001 * RELIEF_M * 0.51)) : float(1);
+              const shadow = (cloudsOnly ? cloudsOnly(P) : float(1)).mul(local);
               // (the multiply scattered light is weaker in the folds too: with the Sun behind the viewer the dust's
               // forward-peaked phase sends little direct light back, and this is the face's relief)
-              // reddened by the dust overhead and by the mean path the light takes inside the dust before it leaves
-              // toward the viewer (its own multiple scattering: the air's table does not carry it; what browns a face)
+              // the single scattering (its forward phase) and the sky's light, reddened by the dust overhead; and the
+              // sunlight that reaches this step (the shadow map's dust and clouds, the dust toward the Sun) returned by
+              // the thick dust after many scatterings: billows facing the Sun lit, the folds between them in its shade
               const J = directSsa.mul(shadow).add(restSsa.mul(mix(float(1), local, RELIEF_AMBIENT)))
-                .mul(exp(vec3(...DUST_DIFFUSE).mul(ds.y.add(DUST_MS_DEPTH)).negate()));
+                .mul(exp(vec3(...DUST_DIFFUSE).mul(ds.y).negate()))
+                .add(slabSun.mul(shadow));
               tIn.assign(min(tIn, ta));
               L.addAssign(T.mul(a).mul(J));
               T.mulAssign(float(1).sub(a));
@@ -148,6 +171,7 @@ export function createDustStage(field, atm, { cloudShadow = null, level = 'high'
     readsDepth: true, // on WebGPU the multisampled depth is then kept (src/render/pipeline.js bufferPolicy)
     node: ({ color, depth }) => {
       half = rtt(march(depth), null, null, { resolutionScale: DUST_SCALE });
+      if (!UPSAMPLE) return Fn(() => { const dust = half.sample(uv()); return vec4(color.rgb.mul(float(1).sub(dust.a)).add(dust.rgb), color.a); })();
       return Fn(() => {
         const st = uv();
         const d = depth.sample(st).r;

@@ -196,6 +196,47 @@ for (const backend of ['webgpu', 'webgl2']) {
     expect(lum(withWall) / lum(without), 'the ground in the wall\'s shadow').toBeLessThan(0.7);
   });
 
+  test(`${backend}: the face, 1.5 km away: lit tan with the Sun behind the camera, darker with the Sun behind the wall`, async ({ page }) => {
+    await open(page);
+    // from the city's origin, 60 m up, the front 1.5 km out on the bearing: the face (looking toward it) against the
+    // horizon sky at the same elevation looking away, both in the frame as displayed; a thick dust face returns much of
+    // the sunlight entering it, tan (src/weather/dust/sky.js DUST_SLAB_R)
+    const look = async (ms, sign) => page.evaluate(async ({ ms, sign, B }) => {
+      const s = window.__skyline, sleep = (t) => new Promise((r) => setTimeout(r, t));
+      const frames = async (n) => { for (let i = 0; i < n; i++) { s.invalidate(); await new Promise((r) => requestAnimationFrame(r)); } };
+      s.attractions.freeze(47); if (s.setSetting) s.setSetting('highlight', false);
+      for (let i = 0; i < 600 && !s.weather; i++) await sleep(50);
+      s.env.freeze({ time: ms, weather: 'haboob', seed: 1 });
+      s.cameraLimits.enabled = false; s.controls.enabled = false; s.controls.update = () => false;
+      const g = s.cameraLimits.groundAt(0, 0), c = s.camera;
+      c.position.set(0, g + 60, 0); c.up.set(0, 1, 0); c.lookAt(sign * 1000 * B.x, g + 150, sign * 1000 * B.z); c.updateMatrixWorld(true);
+      for (let i = 0; i < 400; i++) { await frames(1); const cl = s.clouds; if (cl && cl.stats.compiled && cl.fade >= 1 && cl.stats.dust && cl.stats.dust.ready) break; await sleep(50); }
+      await frames(4); await s.loop.settle(); await frames(2); await s.loop.settle();
+      const bmp = await createImageBitmap(await s.capture()); const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); ctx.drawImage(bmp, 0, 0);
+      const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const W = bmp.width, H = bmp.height, d = ctx.getImageData(0, Math.round(H * 0.3), W, Math.round(H * 0.25)).data, rows = Math.round(H * 0.25);
+      const m = [0, 0, 0]; let spread = 0;
+      for (let y = 0; y < rows; y++) {
+        const row = []; for (let x = Math.round(W * 0.1); x < Math.round(W * 0.9); x++) { const i = (y * W + x) * 4; const r = lin(d[i]), gg = lin(d[i + 1]), b = lin(d[i + 2]); m[0] += r; m[1] += gg; m[2] += b; row.push(0.2126 * r + 0.7152 * gg + 0.0722 * b); }
+        const mean = row.reduce((a, v) => a + v, 0) / row.length; spread += Math.sqrt(row.reduce((a, v) => a + (v / mean - 1) ** 2, 0) / row.length);
+      }
+      return { rgb: m, spread: spread / rows };
+    }, { ms, sign, B });
+    const L = (m) => 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+    const out = {};
+    for (const [k, ms] of [['behindCamera', DAY + 300000], ['behindWall', MORNING2 + 300000]]) {
+      const face = await look(ms, 1), sky = await look(ms, -1);
+      out[k] = { faceOverSky: L(face.rgb) / L(sky.rgb), rb: face.rgb[0] / face.rgb[2], spread: face.spread };
+    }
+    test.info().annotations.push({ type: 'face', description: JSON.stringify(out) });
+    expect(out.behindCamera.faceOverSky, 'the Sun behind the camera: the face against the horizon sky').toBeGreaterThan(0.7);
+    expect(out.behindCamera.faceOverSky).toBeLessThan(1.4);
+    expect(out.behindCamera.rb, 'the Sun behind the camera: tan').toBeGreaterThan(1.5);
+    expect(out.behindCamera.rb).toBeLessThan(2.5);
+    expect(out.behindCamera.spread, 'the face\'s relief across a row (3.6 % before)').toBeGreaterThan(0.1);
+    expect(out.behindWall.faceOverSky, 'the Sun behind the wall: darker than the horizon').toBeLessThan(1);
+  });
+
   test(`${backend}: still when paused, the same after a scrub away and back, the exposure the light's`, async ({ page }) => {
     await open(page);
     const t = DAY + 300000;

@@ -4,7 +4,7 @@
 import { createDustField } from './field.js';
 import { createDustStage } from './sky.js';
 
-export function createDust({ atm, cloudShadow = null, level = 'high' }) {
+export function createDust({ atm, cloudShadow = null, lookup = null, level = 'high' }) {
   const field = createDustField();
-  return { field, createStage: (lv) => createDustStage(field, atm, { cloudShadow, level: lv }) };
+  return { field, createStage: (lv) => createDustStage(field, atm, { cloudShadow, lookup, level: lv }) };
 }
