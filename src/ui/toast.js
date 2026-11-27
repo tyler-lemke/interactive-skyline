@@ -1,39 +1,25 @@
 // Transient messages in the dock: the undo toast, and the first-visit hint.
+import { responsiveTimeout } from '../core/responsive.js';
+
 const HINTED = 'slc-skyline-hinted';
 
-/** How long the undo toast stays, in time the page answers input, and how often that time is counted. */
-export const TOAST_MS = 7000, TOAST_TICK_MS = 250;
-
-/**
- * The toast's lifetime counted in responsive time: a stretch the page spent blocked (seconds-long frames on a software
- * rasterizer, the view tiles' redraw after an edit) counts as two ticks at most. By the wall clock the toast was gone
- * before such a page answered a click again, and its Undo could not be reached (interactions.spec.js on SwiftShader).
- */
-export function toastClock(lifeMs = TOAST_MS, tickMs = TOAST_TICK_MS) {
-  let lived = 0, last = 0;
-  return {
-    start(nowMs) { lived = 0; last = nowMs; },
-    /** True once the toast has lived its time. */
-    tick(nowMs) { lived += Math.min(Math.max(nowMs - last, 0), 2 * tickMs); last = nowMs; return lived >= lifeMs; },
-    get lived() { return lived; },
-  };
-}
+/** How long the undo toast stays, in time the page answers input (src/core/responsive.js): on a software rasterizer
+ * the hide's frame and the view tiles' redraw block the page for longer than this, and by the wall clock the toast was
+ * gone before the page answered a click again (interactions.spec.js on SwiftShader). */
+export const TOAST_MS = 7000;
 
 export function initToast(app) {
   const toast = document.getElementById('toast');
   const hint = document.getElementById('hint');
-  let toastTimer = 0;
-  const life = toastClock();
-  const step = () => { toastTimer = life.tick(performance.now()) ? (hideToast(), 0) : setTimeout(step, TOAST_TICK_MS); };
+  let cancelToast = () => {};
   function showToast(text, undoable) {
     toast.querySelector('span').textContent = text;
     toast.querySelector('button').hidden = !undoable;
     toast.hidden = false;
-    clearTimeout(toastTimer);
-    life.start(performance.now());
-    toastTimer = setTimeout(step, TOAST_TICK_MS);
+    cancelToast();
+    cancelToast = responsiveTimeout(hideToast, TOAST_MS);
   }
-  function hideToast() { toast.hidden = true; clearTimeout(toastTimer); }
+  function hideToast() { toast.hidden = true; cancelToast(); }
   toast.querySelector('button').addEventListener('click', () => app.undo());
 
   // the hint stays until the visitor has selected a building once, on any visit
