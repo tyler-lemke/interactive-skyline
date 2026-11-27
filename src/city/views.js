@@ -11,7 +11,8 @@ const THUMB = { w: 176, h: 116 };
 export function createViews(app, { near, groundY }) {
   const { city, camera, controls, renderer, scene, canvas, invalidate, base: BASE } = app;
   const VIEWS = {};
-  const views = { VIEWS, stale: true, active: null, snap: snapViews, set: setView, resize, refreshSoon };
+  // held: the tiles wait (a test's synthetic scrub, as a map drag holds them: src/main.js); snaps: redraws so far
+  const views = { VIEWS, stale: true, active: null, snap: snapViews, set: setView, resize, refreshSoon, held: false, snaps: 0 };
   const viewBar = document.querySelector('.views');
   for (const v of city.views) {
     const e = v.eye.summit ? summit(near, v.eye, v.eye.summit) : v.eye;
@@ -45,6 +46,7 @@ export function createViews(app, { near, groundY }) {
     // controls off (the specs' probes, tools) came back from the tiles' frame looking at controls.target, and a probe of
     // the next frame read the wrong view (aerialPerspective.spec.js's Koschmieder target, contrast -1.18, after the
     // tiles began to be drawn 400 ms after more kinds of change: the Fly merge, 25 November)
+    views.snaps++;
     const pos = camera.position.clone(), quat = camera.quaternion.clone();
     // the shadow cascades follow the camera: fitted to each viewpoint for its tile, and to the main view again after,
     // so a tile is a picture of its view at this moment and not of where the main camera happened to be
