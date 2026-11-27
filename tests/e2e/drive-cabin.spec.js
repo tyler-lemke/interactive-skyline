@@ -447,6 +447,8 @@ const tableHashes = (page) => page.evaluate(async () => {
       H['lamps.poolRing'] = fnv(px); H['lamps.poolRingNonZero'] = String(nz);
     }
     if (lamps.instanceData) lamps.instanceData().forEach((d, i) => { H[`lamps.instances${i}`] = fnv(d); });
+    // what the lamps read each frame: the sprite layer's uniforms (setFrame) and the pools' channel weights
+    if (lamps.frameState) for (const [k, v] of Object.entries(lamps.frameState())) H[`lamps.frame.${k}`] = JSON.stringify(v);
   }
   // Drive's own targets: the mirrors' pictures and the glass's rain layer
   const cab = sk.drive && sk.drive.cabin && sk.drive.cabin();

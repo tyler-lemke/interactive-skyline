@@ -170,7 +170,7 @@ export async function createLampsPart(ctx) {
   let cnt = new Float64Array(0), dst = new Float64Array(0), kmin = new Float64Array(0);
   const bufSize = new THREE.Vector2();
   let prevCells = new Int32Array(0), prevCount = -1;
-  let pendingMs = 0, lights = 0, ambient = 0, simMs = 0, on = false, culls = 0, lastLamps = 0, lastCells = 0;
+  let pendingMs = 0, lights = 0, ambient = 0, simMs = 0, on = false, culls = 0, lastLamps = 0, lastCells = 0, sunElevation = NaN;
   const lastCam = new Float64Array(11);
 
   const white = types.byKey.get('led_street') || types.list.find((t) => t.cls === 'led') || types.list[0];
@@ -287,7 +287,8 @@ export async function createLampsPart(ctx) {
       if (!enabled) return;
       const t0 = performance.now();
       simMs = frame.simMs;
-      ambient = env.lighting.ambientLux(frame.sun.elevation);
+      sunElevation = frame.sun.elevation;
+      ambient = env.lighting.ambientLux(sunElevation);
       on = isOn();
       layer.mesh.visible = on && enabled;
       const car = frame.pose.position;
@@ -315,6 +316,20 @@ export async function createLampsPart(ctx) {
     beforeRender() {
       if (!enabled) return;
       const t0 = performance.now();
+      // the ambient light as it stands once every part has updated: the weather's sky dimming can change in this frame
+      // after update() read it (rain stopping), and a paused settle draws only a frame or two, so the lamps kept the
+      // rainy sky's photocells and pool weights for the picture (drive-cabin.spec.js, the dry glass: 0.011 lux against
+      // 0.105, the pools' weights 7e-6 apart, a level on lamp-lit road)
+      if (Number.isFinite(sunElevation)) {
+        const a = env.lighting.ambientLux(sunElevation);
+        if (a !== ambient) {
+          ambient = a;
+          on = isOn();
+          layer.mesh.visible = on && enabled;
+          if (Number.isFinite(lastCar[0])) pools.update(lastCar[0], lastCar[1], on);
+          if (on) { onTable(simMs, table); poolWeights(); }
+        }
+      }
       if (!on) { timings.add(pendingMs); pendingMs = 0; return; }
       const tc = performance.now();
       cull();
@@ -337,6 +352,15 @@ export async function createLampsPart(ctx) {
     whenSettled: () => pools.whenSettled(),
     /** Tests: the pool ring as the GPU holds it (pools.js ringPixels), and the sprites' four instance textures' data. */
     poolRingPixels: () => pools.ringPixels(),
+    /** Tests: the sprite layer's per-frame uniforms (setFrame) and the pools' channel weights, as plain values. */
+    frameState() {
+      const out = { poolWeights: sliceW.map((w) => w.slice()) };
+      for (const [k, u] of Object.entries(layer.uniforms || {})) {
+        const v = u && (u.array || u.value);
+        out[k] = v == null ? null : Array.isArray(v) ? v.map((x) => (x && x.toArray ? x.toArray() : x)) : v.toArray ? v.toArray() : v;
+      }
+      return out;
+    },
     instanceData: () => layer.data,
     /** For probes: the sprites' instance positions as drawn (x, y, z, flux per lamp; sprites.js's texel T0). */
     instancePositions: () => layer.data[0],
