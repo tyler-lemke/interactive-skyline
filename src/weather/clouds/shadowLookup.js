@@ -15,7 +15,8 @@ const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 export const BEAM_SCALE = 1 - 0.85 * 0.85;
 
 /**
- * `placeholder`: a texture that already exists (the atmosphere's transmittance table), bound until the map is drawn:
+ * `placeholder`: a texture that already exists and nothing that reads this lookup samples (the atmosphere's sky-view
+ * table), bound until the map is drawn:
  * its contents are never read before then (`drawn` is 0: the layers' means stand). Without one, a 1 x 1 texture is
  * made (a scene's budget counted it: one texture more in every scene, clear or not).
  */
