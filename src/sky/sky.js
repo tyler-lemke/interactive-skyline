@@ -47,6 +47,8 @@ export function createSky() {
      */
     dome: new THREE.Object3D(),
     mode: 'pinned', state: null, imagery: true, terrain: [], current: null, paintedTint: NaN,
+    /** decision 72: the tint's scale under clouds (src/render/look.js highlightScale; 1 under a clear sky) */
+    tintScale: 1,
     /** What the classic interface carried (src/render/look.js reads the street glow and the classic intensities). */
     classic: { sunPower: CLASSIC.day.sunPower, street: [0, 0], imagery: true, keyBody: 'sun', keyWeight: 1, pinned: true, night: 0 },
     init({ scene, city, invalidate, renderer }) {
@@ -101,10 +103,21 @@ export function createSky() {
       const nightValue = smoothstep(2, -6, alt);
       sky.look(nightValue, CLASSIC.night.street.map((v) => v * state.lights.street));
       sky.light(state);
-      const tint = tintAt(alt);
+      const tint = tintAt(alt) * sky.tintScale;
       // paintedTint is NaN after setMode('clock') (and at first): a comparison with NaN is false, so the test is
       // written to be true then; as `> 0.004` it never was, and the towers kept the tint of their last paint (the
       // pinned day's or night's, by settings.night) instead of following the Sun through dusk
+      if (!(Math.abs(tint - sky.paintedTint) <= 0.004)) { sky.paintedTint = tint; sky.current = { tint }; sky.onTint(); }
+    },
+    /**
+     * decision 72: the look's scale of the tint under clouds (what a lit white surface displays now over under the clear
+     * sky at this Sun). A change repaints at once (the look runs before the frame is drawn), with the same test as update.
+     */
+    setTintScale(f) {
+      if (!(f > 0) || f === sky.tintScale) return;
+      sky.tintScale = f;
+      if (sky.mode !== 'clock' || !sky.state) return;
+      const tint = tintAt(sky.state.sun.altDeg) * f;
       if (!(Math.abs(tint - sky.paintedTint) <= 0.004)) { sky.paintedTint = tint; sky.current = { tint }; sky.onTint(); }
     },
     /** The key light from env.state.key: the Sun, the Moon or nothing (section 7.6). */

@@ -85,6 +85,9 @@ export function bloomWanted({ sunAltDeg, sunDir, keyBody, lights, camDir, halfDi
   return deg < halfDiagDeg + BLOOM_GLARE_MARGIN_DEG;
 }
 
+/** decision 72's scale of the highlight under clouds; ?hlScale=0 leaves it out (comparisons) */
+const HL_SCALE = typeof location === 'undefined' || new URLSearchParams(location.search).get('hlScale') !== '0';
+
 export function createLook(app, { display = displayFromSearch(globalThis.location ? location.search : '') } = {}) {
   const { scene, sky, env, renderer, pipeline, clock, settings } = app;
   const classicDisplay = display === 'classic';
@@ -173,6 +176,21 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
         current.priorTerms.skyHorizonCdM2 = L.skyHorizonCdM2;
         current.priorEv = viewPriorEv100(current.priorTerms);
       }
+      // decision 72: the removable towers' highlight is a display-referred tint (src/sky/sky.js tintAt, by the Sun alone);
+      // under clouds the lit city is displayed dimmer and the tint was not (the rain's afternoon: highlighted roofs 5.8
+      // times their unlit selves, white against a grey city). Scaled by what a lit white surface displays now over what
+      // it displays under the clear sky at this Sun: the horizontal light (the key, the sky, the city's own) times the
+      // exposure the eye settles at for it. Exactly 1 without clouds: the clear day and the night are as they were
+      let hs = 1;
+      if (L.clear && !priorTerms && HL_SCALE) {
+        const pClear = viewPriorEv100({ ...current, keyLux: L.clear.keyLux, ambientLux: L.clear.skyLux, skyHorizonCdM2: L.clear.skyHorizonCdM2 });
+        const city = current.cityLux || 0;
+        const now = (L.directLux + L.skyLux + city) * exposure.expectedFor(current.priorEv);
+        const clear = (L.clear.directLux + L.clear.skyLux + city) * exposure.expectedFor(pClear);
+        hs = clear > 0 ? Math.min(4, Math.max(0.02, now / clear)) : 1;
+      }
+      current.highlightScale = hs;
+      if (sky.setTintScale) sky.setTintScale(hs);
       writeSky(s, L);
       return;
     }
