@@ -44,8 +44,7 @@ export const RELIEF_AMBIENT = 0.6;
  */
 export const DUST_SLAB_R = DUST_SSA_RGB.map((w) => { const sq = Math.sqrt((1 - w) / (1 - w * DUST_G)); return (1 - sq) / (1 + sq); });
 const RELIEF = q.get('duRelief') !== '0'; // ?duRelief=0: without the billows' relief (comparisons)
-// ?duConst=1: the march returns at once (the put-back's cost alone); ?duUp=0: a single tap put back (the march's alone)
-const CONST = q.get('duConst') === '1', UPSAMPLE = q.get('duUp') !== '0';
+
 /** The pass's resolution, a share of the canvas's. */
 export const DUST_SCALE = num('duScale', 0.5);
 const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g * g).sub(nu.mul(2 * g)), 1e-4), 1.5));
@@ -71,7 +70,7 @@ export function createDustStage(field, atm, { cloudShadow = null, lookup = null,
   /** The march for one pixel: vec4(the dust's light composited with the haze in front, premultiplied; its opacity). */
   const march = (depthTex) => Fn(() => {
     const out = vec4(0).toVar();
-    If(D.on.greaterThan(CONST ? 2 : 0.5), () => {
+    If(D.on.greaterThan(0.5), () => {
       const st = uv();
       const depth = depthTex.sample(st).r;
       const sky = depth.lessThanEqual(1e-7); // reversed depth: the far plane, nothing drawn
@@ -171,7 +170,6 @@ export function createDustStage(field, atm, { cloudShadow = null, lookup = null,
     readsDepth: true, // on WebGPU the multisampled depth is then kept (src/render/pipeline.js bufferPolicy)
     node: ({ color, depth }) => {
       half = rtt(march(depth), null, null, { resolutionScale: DUST_SCALE });
-      if (!UPSAMPLE) return Fn(() => { const dust = half.sample(uv()); return vec4(color.rgb.mul(float(1).sub(dust.a)).add(dust.rgb), color.a); })();
       return Fn(() => {
         const st = uv();
         const d = depth.sample(st).r;

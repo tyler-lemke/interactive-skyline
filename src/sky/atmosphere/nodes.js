@@ -127,6 +127,8 @@ export function atmosphereNodes(U) {
  * single-scattering albedo falls toward the blue (src/weather/medium.js SSA_440_DUST 0.88 at 440 nm, about 0.93 at 550,
  * near 0.97 in the red: the tan of a dust storm, blue absorbed), its phase forward-peaked (G_DUST 0.70).
  */
+// (0.93 and 0.88 are section 7.5's, src/weather/medium.js SSA and SSA_440_DUST; the red's 0.97 is an assumption:
+// section 7.5 gives none, and desert dust is nearly conservative there)
 export const DUST_SSA_RGB = [0.97, 0.93, 0.88], DUST_G = 0.70;
 /**
  * What reaches a point inside the dust of the light falling on it, per unit of the depth overhead: the two-stream

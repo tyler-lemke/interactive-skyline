@@ -443,9 +443,8 @@ export function createCloudSystem(app) {
    * T7.6: the dust's drawing stage in the pipeline while there is a wall (made at the quality level's steps; added from
    * the frame's update, before the frame, as the light shafts are), out of it otherwise.
    */
-  const dustStageAllowed = typeof location === 'undefined' || new URLSearchParams(location.search).get('duStage') !== '0'; // (measurements)
   function syncDustStage() {
-    if (!dust || !app.pipeline || !app.pipeline.addStage || !dustStageAllowed) return;
+    if (!dust || !app.pipeline || !app.pipeline.addStage) return;
     const level = app.quality ? app.quality.level : 'high';
     const want = dustOn ? (level === 'low' ? 'low' : 'high') : null;
     if (removeDustStage && (!want || dustStage.level !== want)) { removeDustStage(); removeDustStage = null; app.invalidate(); }
