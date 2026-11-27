@@ -16,7 +16,7 @@ import { Mesh, SphereGeometry, BackSide, Color } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn, float, vec3, vec4, normalize, max, min, exp, dot, pow, select, positionWorld, positionLocal, cameraPosition, cameraFar,
-  uniform, renderGroup, If, texture, modelWorldMatrixInverse, sqrt, floor,
+  uniform, renderGroup, If, texture, modelWorldMatrixInverse, sqrt, floor, Loop, int, Break,
 } from 'three/tsl';
 import { ARC_RADIUS_M, LOBE_PUSH_M, LEAD_M } from '../dust.js';
 import { DUST_SSA_RGB, DUST_G, DUST_DIFFUSE } from '../../sky/atmosphere/nodes.js';
@@ -33,8 +33,12 @@ const hg = (nu, g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g
  * `field` (field.js), `atm` (the atmosphere: luts, A, froxels), `cn` (the cloud nodes: the Sun's direction and its light
  * above the atmosphere), `cloudShadow(posWorld)` (the lookup's node: the clouds and the dust's shadow) or null.
  */
-export function createDustSky(field, atm, cn, { cloudShadow = null, level = 'high' } = {}) {
-  const N = SAMPLES[level] || SAMPLES.high;
+// measurement overrides (?duSteps= ?duShadow=0 ?duMoon=0), for choosing the defaults within the budget
+const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+export function createDustSky(field, atm, cn, { cloudShadow: shadowIn = null, level = 'high' } = {}) {
+  const N = q.has('duSteps') ? Number(q.get('duSteps')) : SAMPLES[level] || SAMPLES.high;
+  const cloudShadow = q.get('duShadow') === '0' ? null : shadowIn;
+  const withMoon = q.get('duMoon') !== '0';
   const D = field.U, { A, luts } = atm;
   const F = atm.froxels.uniforms;
   void cn; void rg; void Color;
@@ -68,35 +72,46 @@ export function createDustSky(field, atm, cn, { cloudShadow = null, level = 'hig
         If(t1.greaterThan(t0.add(1)), () => {
           const T = float(1).toVar(), L = vec3(0).toVar(), tIn = float(1e9).toVar();
           // the haze march's lights (atmosphere frame, pre-exposed weights): their phases for this view
-          const lights = [{ dir: F.sunDir, weight: F.sunWeight, sun: true }, { dir: F.moonDir, weight: F.moonWeight, sun: false }]
+          const lights = [{ dir: F.sunDir, weight: F.sunWeight, sun: true }, ...(withMoon ? [{ dir: F.moonDir, weight: F.moonWeight, sun: false }] : [])]
             .map((l) => ({ ...l, p: hg(dot(dir, l.dir), DUST_G) }));
+          // the lights at the dust's height, once per pixel: on a flat ground their cosines are the same along the ray,
+          // and the dust's 2 km of height move the tables' radius by nothing that shows. The key light's direct part
+          // (shadowed per step) and the rest (the Moon's direct light, the sky's multiply scattered light)
+          const r = F.camKm.length().add(max(float(600).sub(cam.y), 0).div(1000)); // the haze march's radius, 600 m up
+          let direct = vec3(0), rest = vec3(0);
+          for (const l of lights) {
+            const muS = l.dir.y;
+            const tl = texture(luts.transmittance.texture, A.transmittanceUv(r, muS)).level(0).rgb.mul(A.sunVisibility(r, muS));
+            const msl = texture(luts.ms.texture, A.msUv(r, muS)).level(0).rgb.mul(1 / MS_STORAGE_SCALE).mul(F.cloudMs);
+            if (l.sun) direct = tl.mul(l.p).mul(l.weight); else rest = rest.add(tl.mul(l.p).mul(l.weight));
+            rest = rest.add(msl.mul(l.weight));
+          }
+          const directSsa = direct.mul(ssa).toVar(), restSsa = rest.mul(ssa).toVar();
           const span = t1.sub(t0);
-          for (let k = 0; k < N; k++) {
+          // a shader loop, its body compiled once (unrolled, 24 copies of the field, the lookup and the lights made a
+          // shader that cost 85 ms a frame on the reference M4; 8 copies 3 ms)
+          Loop({ start: int(0), end: int(N) }, ({ i }) => {
             // quadratic spacing from the entry: steps of span (2k + 1) / N^2
-            const ta = t0.add(span.mul((k * k) / (N * N))), tb = t0.add(span.mul(((k + 1) * (k + 1)) / (N * N)));
+            const k = float(i);
+            const ta = t0.add(span.mul(k.mul(k).div(N * N))), tb = t0.add(span.mul(k.add(1).mul(k.add(1)).div(N * N)));
             const t = ta.add(tb).mul(0.5), dt = tb.sub(ta);
             const P = cam.add(dir.mul(t));
             const ds = field.sample(P);
             const sig = ds.x.mul(0.001); // per metre
-            const a = float(1).sub(exp(sig.mul(dt).negate()));
-            // integrateNode's dust term at this point (its radius on the atmosphere's planet, as the haze march's; the
-            // lights' cosines as on a flat ground, over the 16 km marched): the key light through the clouds and the
-            // dust above it, the multiply scattered sky light dimmed by the clouds
-            const r = F.camKm.length().add(P.y.sub(cam.y).div(1000)); // the haze march's radius: the ground's altitude in it
-            const shadow = cloudShadow ? cloudShadow(P) : float(1);
-            let J = vec3(0);
-            for (const l of lights) {
-              const muS = l.dir.y;
-              const tl = texture(luts.transmittance.texture, A.transmittanceUv(r, muS)).level(0).rgb.mul(A.sunVisibility(r, muS));
-              const direct = tl.mul(l.p).mul(l.sun ? shadow : float(1));
-              const msl = texture(luts.ms.texture, A.msUv(r, muS)).level(0).rgb.mul(1 / MS_STORAGE_SCALE).mul(F.cloudMs);
-              J = J.add(direct.add(msl).mul(l.weight));
-            }
-            J = J.mul(ssa).mul(exp(vec3(...DUST_DIFFUSE).mul(ds.y).negate())); // reddened by the dust overhead
-            tIn.assign(select(a.greaterThan(1e-4), min(tIn, ta), tIn));
-            L.addAssign(T.mul(a).mul(J));
-            T.mulAssign(float(1).sub(a));
-          }
+            // (no work where there is no dust: above the wall's top within its bound)
+            If(sig.greaterThan(1e-9), () => {
+              const a = float(1).sub(exp(sig.mul(dt).negate()));
+              // integrateNode's dust term at this point: the key light through the clouds and the dust above it, the
+              // rest as it is, reddened by the dust overhead
+              const shadow = cloudShadow ? cloudShadow(P) : float(1);
+              const J = directSsa.mul(shadow).add(restSsa).mul(exp(vec3(...DUST_DIFFUSE).mul(ds.y).negate()));
+              tIn.assign(min(tIn, ta));
+              L.addAssign(T.mul(a).mul(J));
+              T.mulAssign(float(1).sub(a));
+            });
+            // the dust in front is opaque: nothing behind it shows
+            If(T.lessThan(0.005), () => { Break(); });
+          });
           const alpha = float(1).sub(T);
           If(alpha.greaterThan(1e-4), () => {
             // the haze in front of the dust, read at the end of the last froxel slice before the ray meets it (the
