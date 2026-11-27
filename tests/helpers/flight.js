@@ -160,6 +160,9 @@ export function watchConsole(page) {
   const problems = [];
   page.on('console', (m) => {
     if (/\/flights\/[\w-]+\.jpg$/.test(m.location()?.url || '')) return;
+    // the browser's line when the app asks for a WebGPU adapter where there is none (SwiftShader: the app then takes
+    // WebGL2), as Drive's helper ignores it
+    if (m.type() === 'warning' && /^No available adapters\.$/.test(m.text())) return;
     if ((m.type() === 'error' || m.type() === 'warning') && !/GL Driver Message|powerPreference|ERR_NAME_NOT_RESOLVED/.test(m.text())) problems.push(`[${m.type()}] ${m.text()}`);
   });
   page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));

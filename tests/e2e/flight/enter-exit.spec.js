@@ -10,7 +10,11 @@ for (const backend of ['webgpu', 'webgl2']) {
   test(`${backend}: enter, play, scrub both ways, pause, leave, and the map is as it was`, async ({ page }) => {
     const problems = watchConsole(page);
     await openFlight(page, `city=lv&backend=${backend === 'webgl2' ? 'webgl' : backend}`); // the address says webgl
-    expect(await page.evaluate(() => window.__skyline.perf.gpu().backend)).toBe(backend);
+    // a WebGPU case where the browser has no WebGPU adapter (the software projects): the app draws with WebGL2, and
+    // there is nothing of WebGPU's to test (as qualityChange.spec.js)
+    const got = await page.evaluate(() => window.__skyline.perf.gpu().backend);
+    test.skip(backend === 'webgpu' && got !== 'webgpu', `the browser draws with ${got}, not webgpu`);
+    expect(got).toBe(backend);
     // the level chosen, not 'auto', as in orbit.spec.js: on a busy machine the governor lowers the render scale to 0.9
     // during the flight and the idle map never draws the ten fast frames that raise it, so the map came back with
     // 14.8 % of its pixels changed (2 of 4 runs at a load of 21 to 25, 25 Nov 2026; renderScale 0.9 in both, 1 in the
