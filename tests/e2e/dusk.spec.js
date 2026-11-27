@@ -11,10 +11,16 @@ const atSun = (page, alt) => page.evaluate(async (alt) => {
   const s = window.__skyline;
   s.attractions.freeze(47);
   s.env.enterClock();
-  s.clock.set(s.env.ephemeris.timeOfSunAltitude(alt, Date.UTC(2026, 5, 21, 12), 'setting'));
+  const t = s.env.ephemeris.timeOfSunAltitude(alt, Date.UTC(2026, 5, 21, 12), 'setting');
+  s.clock.set(t);
   s.invalidate();
-  await new Promise((d) => setTimeout(d, 800));
+  // the frame that draws the staged time: the light (the sky's tables, the sky cube glass reflects, the exposure) is set
+  // in the loop's frame, and the probes render with whatever light the last frame set. A fixed 800 ms was not always a
+  // frame on a loaded machine: the west mirror then read the boot's afternoon sky in the cube, 7,978 cd/m2 against the
+  // sunset's 3,684 (2.17 times; the sky branch's run read 2.15), reproduced by probing before that frame (26 Nov 2026)
   while (s.flying()) await new Promise((d) => setTimeout(d, 100));
+  await s.loop.settle();
+  if (Math.abs(s.env.state.timeMs - t) > 60_000) throw new Error(`the staged time is not drawn: ${s.env.state.timeMs} for ${t}`);
 }, alt);
 
 test('the lit windows grow from -2 to -5 to -9 degrees', async ({ page }) => {

@@ -79,6 +79,8 @@ describe('exposure', () => {
 // Decision 13 (the stability pass): in Eye mode the exposure is the prior's alone; the meter exists only in Camera mode.
 describe('createExposure', async () => {
   const { createExposure } = await import('../../../src/render/exposure.js');
+  const { scotopic } = await import('../../../src/render/darkEnd.js');
+  const eye = (ev, comp) => scotopic(exposureFor(ev, 'eye', comp)).exposure; // phase 4: under the eye's scotopic ceiling
   const { Texture } = await import('three');
   const fake = () => {
     const calls = { reads: 0, invalidate: 0 };
@@ -95,18 +97,18 @@ describe('createExposure', async () => {
     for (let i = 0; i < 5; i++) {
       x.update({ nowMs: i * 16 });
       x.afterRender();
-      expect(u.value).toBe(exposureFor(14, 'eye', 0.5));
+      expect(u.value).toBe(eye(14, 0.5));
       expect(x.demand()).toBe('idle');
     }
     x.snap(true); // a new view
     x.update({ nowMs: 100 });
-    expect(u.value).toBe(exposureFor(14, 'eye', 0.5));
+    expect(u.value).toBe(eye(14, 0.5));
     prior = 2; // the light changed: at once, no adaptation
     x.update({ nowMs: 116 });
-    expect(u.value).toBe(exposureFor(2, 'eye', 0.5));
+    expect(u.value).toBe(eye(2, 0.5));
     x.setCompensation(1);
     x.update({ nowMs: 132 });
-    expect(u.value).toBe(exposureFor(2, 'eye', 1.5));
+    expect(u.value).toBe(eye(2, 1.5));
     expect(x.demand()).toBe('idle');
     expect(calls.reads).toBe(0);
     expect(calls.invalidate).toBe(0);
@@ -124,7 +126,7 @@ describe('createExposure', async () => {
     x.setMode('eye');
     expect(x.metering).toBe(false);
     x.update({ nowMs: 32 });
-    expect(u.value).toBe(exposureFor(10, 'eye'));
+    expect(u.value).toBe(eye(10, 0));
     expect(x.demand()).toBe('idle');
   });
   it('without a pipeline (the classic renderer) Camera mode cannot meter and exposes at the prior', () => {
