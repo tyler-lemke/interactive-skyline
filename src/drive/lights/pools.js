@@ -10,7 +10,8 @@
 // Programs: the two terms (ground, building) are made once per pool map and shared by every material they are added
 // to, so all the ground materials keep one program between them (surfaceLight.js, "Programs").
 
-import { uniform, texture, vec2, vec3, float, min, clamp, mix, smoothstep, select } from 'three/tsl';
+import { uniform, texture, vec2, vec3, vec4, float, min, clamp, mix, smoothstep, select, textureLoad, ivec2, screenCoordinate, positionGeometry } from 'three/tsl';
+import * as THREE from 'three/webgpu';
 import { POOL_TILE_PX } from './poolTile.js';
 import { addSurfaceTerm } from './surfaceLight.js';
 import { RING, poolWindow, createPoolRing } from './poolRing.js';
@@ -30,6 +31,7 @@ export function createPools({ renderer, pack, createWorker, workers = 2, tilePx 
   const uSpec = uniform(r.spec).setName('uLampPoolSpec');
   const uW = r.weights.map((w, i) => uniform(w).setName(`uLampPoolW${i}`));
   const ring = texture(r.ring);
+  let readback = null;
 
   /** The pool's lux on a surface, for 'ground' or 'building'. */
   const luxOf = (surface) => ({ positionWorld, normalWorld }) => {
@@ -58,6 +60,25 @@ export function createPools({ renderer, pack, createWorker, workers = 2, tilePx 
     setWeights: r.setWeights,
     /** The lux the shown map holds per channel at map (x, y) (poolRing.js), or null. */
     channelsAt: r.channelsAt,
+    /** Tests: the ring texture as the GPU holds it (its tiles are copied there with copyTextureToTexture), read back. */
+    async ringPixels() {
+      const w = r.ring.image.width, h = r.ring.image.height;
+      if (!readback) {
+        const m = new THREE.MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
+        m.vertexNode = vec4(positionGeometry.xy, 0, 1);
+        m.fragmentNode = textureLoad(texture(r.ring), ivec2(screenCoordinate.xy));
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
+        mesh.frustumCulled = false;
+        readback = { mesh, target: new THREE.RenderTarget(w, h, { type: THREE.FloatType, depthBuffer: false }), camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+        // compiled before the first draw: a pipeline still compiling draws nothing (the first read came back all zero)
+        if (renderer.compileAsync) await renderer.compileAsync(readback.mesh, readback.camera);
+      }
+      const previous = renderer.getRenderTarget();
+      renderer.setRenderTarget(readback.target);
+      renderer.render(readback.mesh, readback.camera);
+      renderer.setRenderTarget(previous);
+      return renderer.readRenderTargetPixelsAsync(readback.target, 0, 0, w, h);
+    },
     whenSettled: r.whenSettled,
     stats: r.stats,
     dispose: r.dispose,
