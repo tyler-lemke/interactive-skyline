@@ -26,7 +26,15 @@ export const HEAD_M = 2500, TAIL_M = 12000;
 /** The lobes: their size along the front and how far they push the edge (metres); the head's height varies by this share. */
 export const LOBE_M = 1800, LOBE_PUSH_M = 260, HEIGHT_LOBE = 0.25;
 /** The billows inside: their size (metres) and the density's range about its mean. */
-export const BILLOW_M = 700, BILLOW_RANGE = 0.5;
+export const BILLOW_M = 500, BILLOW_RANGE = 0.8;
+/**
+ * The face's relief: it bulges by up to FACE_PUSH_M in billows FACE_M across that change with height, and the head's
+ * top is broken into billows TOP_M across by TOP_BILLOW of its height (a haboob's cauliflower face, seen from a few
+ * kilometres; the shadow map's 78 m texels carry their shading).
+ */
+export const FACE_PUSH_M = 260, FACE_M = 320, TOP_M = 350, TOP_BILLOW = 0.25;
+/** The density's height profile: densest at the foot, FOOT_REST of it high in the head, the top's edge over TOP_EDGE of the height. */
+export const FOOT_REST = 0.55, FOOT_SCALE = 0.35, TOP_EDGE = 0.12;
 /** How fast the lobes and billows change in the front's own frame (noise units a second). */
 export const EVOLVE_PER_S = 0.004;
 /**
@@ -69,8 +77,8 @@ export function wallOf(sample, seed = 1) {
   return { dirX: Math.sin(b), dirZ: -Math.cos(b), frontM, heightM: d.heightM, speedMs: d.speedMs, betaPerM, strength: d.strength ?? 1, seed: (seed % 997) * 7.31 };
 }
 
-/** The front's frame at a place: { behindM (metres behind the leading edge, lobes included), alongM, heightM (the head's top there) }. */
-export function frontFrame(w, x, z, tSec) {
+/** The front's frame at a place: { behindM (metres behind the leading edge, lobes and the face's billows included), alongM, heightM (the head's top there) }. */
+export function frontFrame(w, x, z, tSec, y = 0) {
   const cx = w.dirX * (w.frontM + ARC_RADIUS_M), cz = w.dirZ * (w.frontM + ARC_RADIUS_M);
   const qx = x - cx, qz = z - cz;
   const rho = Math.hypot(qx, qz);
@@ -80,20 +88,24 @@ export function frontFrame(w, x, z, tSec) {
   const ev = evolveOf(tSec);
   const lobe = noise2(along / LOBE_M + w.seed, ev) * 2 - 1;
   const lift = noise2(along / (LOBE_M * 0.6) + w.seed + 17.3, ev * 0.7) * 2 - 1;
-  const behindM = behind + LOBE_PUSH_M * lobe;
+  const face = noise2(along / FACE_M + w.seed + 5.1, Math.max(y, 0) / FACE_M + ev) * 2 - 1;
+  const behindM = behind + LOBE_PUSH_M * lobe + FACE_PUSH_M * face;
   const head = 0.6 + 0.4 * Math.exp(-Math.max(behindM, 0) / HEAD_M);
-  return { behindM, alongM: along, heightM: w.heightM * head * (1 + HEIGHT_LOBE * lift) };
+  const billow = noise2(along / TOP_M + w.seed + 9.7, behindM / TOP_M + ev) * 2 - 1;
+  return { behindM, alongM: along, heightM: w.heightM * head * (1 + HEIGHT_LOBE * lift) * (1 + TOP_BILLOW * billow) };
 }
+/** The density's height profile at height y under a top (0..1): densest at the foot, a sharp top. */
+export const heightProfile = (y, top) => (FOOT_REST + (1 - FOOT_REST) * Math.exp(-y / (FOOT_SCALE * top))) * (1 - smoothstep((1 - TOP_EDGE) * top, top, y));
 
 /** The dust's added extinction (per metre) at a place and moment; 0 outside the wall. */
 export function dustExtinctionAt(w, x, y, z, tSec) {
   if (!w || !(w.betaPerM > 0) || !(w.strength > 0)) return 0;
-  const f = frontFrame(w, x, z, tSec);
+  const f = frontFrame(w, x, z, tSec, y);
   const edge = smoothstep(-LEAD_M, LEAD_M, f.behindM);
   if (edge <= 0) return 0;
   const tail = Math.exp(-Math.max(f.behindM - HEAD_M, 0) / TAIL_M);
   const top = Math.max(f.heightM, 1);
-  const vert = 1 - smoothstep(0.55 * top, top, Math.max(y, 0));
+  const vert = heightProfile(Math.max(y, 0), top);
   if (vert <= 0) return 0;
   const ev = evolveOf(tSec);
   const billow = 1 - BILLOW_RANGE / 2 + BILLOW_RANGE * noise2(f.alongM / BILLOW_M + w.seed * 0.5, (f.behindM + y * 1.4) / BILLOW_M + ev);
@@ -103,7 +115,7 @@ export function dustExtinctionAt(w, x, y, z, tSec) {
 /** The optical depth of the dust from a place toward a direction (unit), to the wall's top: `steps` midpoints. */
 export function dustDepthToward(w, x, y, z, dx, dy, dz, tSec, steps = 16) {
   if (!w || !(w.betaPerM > 0)) return 0;
-  const top = w.heightM * (1 + HEIGHT_LOBE); // the highest a lobed head reaches
+  const top = w.heightM * (1 + HEIGHT_LOBE) * (1 + TOP_BILLOW); // the highest a lobed, billowed head reaches
   if (y >= top) return 0;
   const len = dy > 0.02 ? (top - y) / dy : 30000; // a ray near the horizontal: the nearest 30 km
   const dt = Math.min(len, 30000) / steps;

@@ -246,12 +246,6 @@ export function createCloudSystem(app) {
       for (const m of rain.streaks.meshes) m.visible = false;
       Promise.all(k.promises).then(() => { k.ready = true; app.invalidate(); });
     }
-    if (dust && dustCompile.priming) { // T7.6: the dust's sky pass, compiled in the background (as the rain's)
-      dustCompile.priming = false;
-      dustCompile.restore();
-      dust.sky.mesh.visible = false;
-      Promise.all(dustCompile.promises).then(() => { dustCompile.ready = true; app.invalidate(); });
-    }
     if (insideCompile.priming) {
       insideCompile.priming = false;
       insideCompile.restore();
@@ -278,7 +272,7 @@ export function createCloudSystem(app) {
   let dust = null, dustLoading = null, dustModule = null, dustOn = false;
   // ?dust=0 leaves it out (comparisons); clouds.dustAllowed switches it in one page (its cost, measured alternately)
   let dustWanted = typeof location === 'undefined' || new URLSearchParams(location.search).get('dust') !== '0';
-  const dustCompile = { promises: null, priming: false, restore: null, ready: false };
+  let dustStage = null, removeDustStage = null; // the drawing stage (src/weather/dust/sky.js), in the pipeline while there is a wall
   /** tests: the shafts' rain off (the sky pass and the haze's medium both), to compare a view with and without it */
   let rainOff = false;
   /**
@@ -427,41 +421,38 @@ export function createCloudSystem(app) {
       // object", the clouds never shown)
       const busy = (compile && !stats.compiled) || (rain && rain.compile.priming) || insideCompile.priming;
       if (dustOn && dustModule && !busy) {
-        dust = dustModule.createDust({ atm, cn, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, level: app.quality ? app.quality.level : 'high' });
-        scene.add(dust.sky.mesh);
+        dust = dustModule.createDust({ atm, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null });
         if (shadow) shadow.setDust(dust.field);
-        atm.froxels.setDustMedium(dust.field.sample);
         app.invalidate();
       }
       return;
     }
-    // a quality level with another number of steps: the sky pass made again (compiled in the background, as at first)
-    const level = app.quality ? app.quality.level : 'high';
-    const lowNow = level === 'low', lowWas = dust.sky.level === 'low';
-    if (lowNow !== lowWas && !dustCompile.priming) {
-      scene.remove(dust.sky.mesh); dust.sky.dispose();
-      dust.sky = dust.createSky(level); scene.add(dust.sky.mesh);
-      Object.assign(dustCompile, { promises: null, ready: false });
-    }
     const tSec = env.state ? env.state.timeMs / 1000 : 0;
     dust.field.update(dustOn ? wall : null, tSec);
     const ev = dust.field.U.ev.value;
-    atm.dustKey = dustOn ? `${wall.frontM.toFixed(1)}|${ev.toFixed(4)}|${wall.strength.toFixed(3)}` : '';
+    atm.dustKey = ''; // (the haze volume does not carry the dust: the stage draws it)
     if (shadow) {
       // the shadow map is redrawn as the front moves a quarter of a texel, or the lobes change
       const texel = shadow.config.extentM / shadow.config.size;
       // (the lobes' churn every 2.5 s of simulation time: a redraw of the whole map, which Low draws in software)
-      shadow.dustFrame(dustOn ? `${Math.round(wall.frontM / (texel / 4))}|${ev.toFixed(2)}|${wall.strength.toFixed(2)}` : '', wall ? wall.heightM * 1.25 : 0, groundM, field ? field.layers.length : 0);
+      shadow.dustFrame(dustOn ? `${Math.round(wall.frontM / (texel / 4))}|${ev.toFixed(2)}|${wall.strength.toFixed(2)}` : '', wall ? wall.heightM * 1.25 * 1.25 : 0, groundM, field ? field.layers.length : 0);
     }
-    const pipelines = renderer._pipelines;
-    const free = pipelines && pipelines.updateForRender === Object.getPrototypeOf(pipelines).updateForRender;
-    if (dustOn && !dustCompile.ready && !dustCompile.promises && free) {
-      const original = pipelines.updateForRender, promises = [];
-      pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
-      Object.assign(dustCompile, { promises, restore: () => { pipelines.updateForRender = original; }, priming: true });
-      dust.sky.mesh.visible = true;
-    } else if (!dustCompile.priming) dust.sky.update(dustOn && dustCompile.ready, app.look && app.look.current ? app.look.current.ambientLux : 0);
-    stats.dust = { on: dustOn, ready: dustCompile.ready, frontM: wall ? wall.frontM : null, visible: dust.sky.mesh.visible };
+    stats.dust = { on: dustOn, ready: !!removeDustStage, frontM: wall ? wall.frontM : null, visible: !!removeDustStage };
+  }
+  /**
+   * T7.6: the dust's drawing stage in the pipeline while there is a wall (made at the quality level's steps; added from
+   * the frame's update, before the frame, as the light shafts are), out of it otherwise.
+   */
+  function syncDustStage() {
+    if (!dust || !app.pipeline || !app.pipeline.addStage) return;
+    const level = app.quality ? app.quality.level : 'high';
+    const want = dustOn ? (level === 'low' ? 'low' : 'high') : null;
+    if (removeDustStage && (!want || dustStage.level !== want)) { removeDustStage(); removeDustStage = null; app.invalidate(); }
+    if (want && !removeDustStage) {
+      if (!dustStage || dustStage.level !== want) dustStage = dust.createStage(want);
+      removeDustStage = app.pipeline.addStage(dustStage.stage);
+      app.invalidate();
+    }
   }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
@@ -516,6 +507,7 @@ export function createCloudSystem(app) {
 
     /** Frame step 43. */
     update(frame) {
+      syncDustStage(); // T7.6
       const s = env.state;
       const cloudy = env.mode === 'clock' && !!s && s.weather.clouds.length > 0;
       if (cloudy && !ready) prepare();

@@ -9,6 +9,7 @@ import { Vector2 } from 'three';
 import { uniform, renderGroup, float, vec2, vec3, max, min, smoothstep, length, exp, atan, floor, fract, dot, mix, Fn, If } from 'three/tsl';
 import {
   ARC_RADIUS_M, LEAD_M, HEAD_M, TAIL_M, LOBE_M, LOBE_PUSH_M, HEIGHT_LOBE, BILLOW_M, BILLOW_RANGE, evolveOf,
+  FACE_PUSH_M, FACE_M, TOP_M, TOP_BILLOW, FOOT_REST, FOOT_SCALE, TOP_EDGE,
 } from '../dust.js';
 
 const rg = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
@@ -42,43 +43,46 @@ export function createDustField() {
     ev: rg(0, 'duEv'),
   };
   /** The front's frame at a world (x, z): { behind, along, top } (metres), as dust.js frontFrame. */
-  const frame = (xz) => {
+  const frame = (xz, y = float(0)) => {
     const c = U.dir.mul(U.frontM.add(ARC_RADIUS_M));
     const q = xz.sub(c);
     const behind0 = float(ARC_RADIUS_M).sub(length(q));
     const along = atan(q.x.mul(U.dir.y).sub(q.y.mul(U.dir.x)), dot(q, U.dir).negate()).mul(ARC_RADIUS_M);
     const lobe = noise2(vec2(along.div(LOBE_M).add(U.seed), U.ev)).mul(2).sub(1);
     const lift = noise2(vec2(along.div(LOBE_M * 0.6).add(U.seed).add(17.3), U.ev.mul(0.7))).mul(2).sub(1);
-    const behind = behind0.add(lobe.mul(LOBE_PUSH_M));
+    const face = noise2(vec2(along.div(FACE_M).add(U.seed).add(5.1), max(y, 0).div(FACE_M).add(U.ev))).mul(2).sub(1);
+    const behind = behind0.add(lobe.mul(LOBE_PUSH_M)).add(face.mul(FACE_PUSH_M));
     const head = exp(max(behind, 0).div(-HEAD_M)).mul(0.4).add(0.6);
-    return { behind, along, top: U.heightM.mul(head).mul(lift.mul(HEIGHT_LOBE).add(1)) };
+    const billow = noise2(vec2(along.div(TOP_M).add(U.seed).add(9.7), behind.div(TOP_M).add(U.ev))).mul(2).sub(1);
+    return { behind, along, top: U.heightM.mul(head).mul(lift.mul(HEIGHT_LOBE).add(1)).mul(billow.mul(TOP_BILLOW).add(1)) };
   };
   /**
    * The dust at a world position (x, z from the city's origin, y above its ground): vec2(its added extinction, km^-1;
-   * the dust's optical depth overhead, an estimate: the column's mean density up to the head's top, the profile's
-   * 0.78 of the bottom's, times the height left). The depth overhead reddens the light that reaches a point inside
+   * the dust's optical depth overhead, an estimate: the column's mean density up to the head's top, about 0.65 of the
+   * foot's under the height profile, times the height left). The depth overhead reddens the light that reaches a point inside
    * (src/sky/atmosphere/nodes.js DUST_DIFFUSE): deep in the wall it is orange.
    */
   const sample = (P) => Fn(() => {
     const out = vec2(0).toVar();
     If(U.on.greaterThan(0.5), () => {
-      const f = frame(P.xz);
+      const y = max(P.y, 0);
+      const f = frame(P.xz, y);
       const edge = smoothstep(-LEAD_M, LEAD_M, f.behind);
       const tail = exp(max(f.behind.sub(HEAD_M), 0).div(-TAIL_M));
       const top = max(f.top, 1);
-      const y = max(P.y, 0);
-      const vert = float(1).sub(smoothstep(top.mul(0.55), top, y));
+      // densest at the foot, a sharp top (dust.js heightProfile)
+      const vert = exp(y.div(top.mul(-FOOT_SCALE))).mul(1 - FOOT_REST).add(FOOT_REST).mul(float(1).sub(smoothstep(top.mul(1 - TOP_EDGE), top, y)));
       const billow = noise2(vec2(f.along.div(BILLOW_M).add(U.seed.mul(0.5)), f.behind.add(P.y.mul(1.4)).div(BILLOW_M).add(U.ev)))
         .mul(BILLOW_RANGE).add(1 - BILLOW_RANGE / 2);
       const column = U.betaKm.mul(edge).mul(tail);
-      out.assign(vec2(column.mul(vert).mul(billow), column.mul(0.78).mul(max(top.sub(y), 0)).div(1000)));
+      out.assign(vec2(column.mul(vert).mul(billow), column.mul(0.65).mul(max(top.sub(y), 0)).div(1000)));
     });
     return out;
   })();
   /** The dust's added extinction (km^-1) at a world position. */
   const sigmaKm = (P) => sample(P).x;
   /** The highest a lobed head reaches (metres above the ground): the passes stop there. */
-  const ceiling = () => U.heightM.mul(1 + HEIGHT_LOBE);
+  const ceiling = () => U.heightM.mul((1 + HEIGHT_LOBE) * (1 + TOP_BILLOW));
   return {
     U, sigmaKm, sample, frame, ceiling,
     /** This frame's wall (dust.js wallOf, or null) at simulation time `tSec`. */

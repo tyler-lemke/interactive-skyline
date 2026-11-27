@@ -3,7 +3,7 @@
 // backends:
 // - clear means free: with no wall nothing of the dust is loaded (C1), clouds or not;
 // - the front approaches at the configured speed (env.at() along the bearing, the field the GPU draws from), and it is
-//   drawn: the horizon toward it reddens as it comes (the frame as displayed);
+//   drawn: a dark band rises over the horizon toward it (the frame as displayed);
 // - inside, the visibility is the configured one within 30 % (the state at the camera, env.at()), and in the picture the
 //   ground 3.5 km away is gone while 300 m away it is seen;
 // - it casts a shadow: the ground just ahead of the wall, on the side away from a morning Sun, is darker with the wall
@@ -82,13 +82,13 @@ for (const backend of ['webgpu', 'webgl2']) {
   test(`${backend}: clear means free: no wall, nothing of the dust (with clouds too)`, async ({ page }) => {
     await open(page);
     const r = await page.evaluate(stageFn, { ms: DAY + 100000, weather: 'cumulus', ...VIEW });
-    const sky = await page.evaluate(() => !!window.__skyline.scene.getObjectByName('dust wall sky'));
+    const sky = await page.evaluate(() => !!(window.__skyline.clouds && window.__skyline.clouds.stats.dust));
     test.info().annotations.push({ type: 'cumulus', description: JSON.stringify({ dust: r.dust, sky }) });
     expect(r.dust, 'the dust chunk never loaded').toBe(null);
     expect(sky).toBe(false);
   });
 
-  test(`${backend}: the haboob approaches at 15 m/s and is drawn: the horizon toward it reddens as it comes`, async ({ page }) => {
+  test(`${backend}: the haboob approaches at 15 m/s and is drawn: a dark band rises over the horizon toward it`, async ({ page }) => {
     await open(page);
     // the band just over the horizon toward the bearing, in the frame as displayed
     const band = [[-0.6, -0.02, 0.6, 0.25]];
@@ -112,8 +112,10 @@ for (const backend of ['webgpu', 'webgl2']) {
     expect(edges[0].edge - edges[1].edge, 'the edge moves 900 m a minute (within the lobes\' churn)').toBeGreaterThan(650);
     expect(edges[0].edge - edges[1].edge).toBeLessThan(1150);
     expect(Math.abs(edges[0].edge - 4500), 'where the front is, within the lobes').toBeLessThan(500);
-    // drawn: redder toward the wall than before it was built
-    expect(n[0] / n[2], 'red over blue toward the wall').toBeGreaterThan((e[0] / e[2]) * 1.05);
+    // drawn: the wall rises over the horizon as a dark band (opaque, lit from beside and seen through 6.5 km of the air
+    // ahead of it, whose haze sets its colour at that range: measured 24 % darker, red over blue unchanged)
+    const lum = (m) => 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+    expect(lum(n) / lum(e), 'the band toward the wall darker than before it was built').toBeLessThan(0.9);
   });
 
   test(`${backend}: inside, the visibility is 1.2 km within 30 %: the ground 300 m away is seen, 3.5 km away it is gone`, async ({ page }) => {
@@ -142,7 +144,15 @@ for (const backend of ['webgpu', 'webgl2']) {
         const q = P.clone().project(cam);
         if (Math.abs(q.x) < 0.98 && Math.abs(q.y) < 0.98 && q.z < 1) { pts.push([q.x, q.y]); tags.push(tag); }
       }
-      const L = (await s.pipeline.probeMany([...pts, [0, 0.3], [-0.5, 0.3], [0.5, 0.3]])).map((x) => x.luminanceCdM2);
+      // in the frame as displayed (the dust is a stage after the scene pass, which probe() reads before)
+      const bmp = await createImageBitmap(await s.capture());
+      const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); ctx.drawImage(bmp, 0, 0);
+      const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const L = [...pts, [0, 0.3], [-0.5, 0.3], [0.5, 0.3]].map(([x, y]) => {
+        const d = ctx.getImageData(Math.round(((x + 1) / 2) * bmp.width) - 2, Math.round(((1 - y) / 2) * bmp.height) - 2, 5, 5).data;
+        let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+        return sum / 25;
+      });
       const sky = (L[pts.length] + L[pts.length + 1] + L[pts.length + 2]) / 3;
       const group = (tag) => { const k = tags.map((t, i) => (t === tag ? i : -1)).filter((i) => i >= 0); return { n: k.length, contrast: k.reduce((a, i) => a + Math.abs(L[i] / sky - 1), 0) / Math.max(k.length, 1) }; };
       return { near: group('near'), far: group('far'), sky };
