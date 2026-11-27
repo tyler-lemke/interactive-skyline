@@ -70,8 +70,11 @@ for (const backend of ['webgpu', 'webgl2']) {
     expect(flying).not.toEqual(before.world);
 
     // leave by the Map button
+    const leftAt = Date.now();
     await page.locator('#modes button[data-mode="map"]').click();
-    await page.waitForFunction(() => !window.__skyline.flight.active(), null, { timeout: 30_000 });
+    // leaving takes frames: 30 s on a GPU; on a software rasterizer, where it ran past 30 s in two runs, three minutes
+    await page.waitForFunction(() => !window.__skyline.flight.active(), null, { timeout: got === 'webgl2' && (await page.evaluate(() => window.__skyline.perf.gpu().software)) ? 180_000 : 30_000 });
+    test.info().annotations.push({ type: 'leaving (ms)', description: String(Date.now() - leftAt) });
     await mapAtRest(page);
     const after = await mapState(page);
     // the camera's matrices and everything else, to 1e-9 of their size (the map's damping still settles in the last bit)
