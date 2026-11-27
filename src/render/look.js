@@ -18,6 +18,7 @@ import { createExposure, VIEW_EYE, LEGACY_EYE } from './exposure.js';
 import { shadowOptions } from './shadows.js';
 import { TERRAIN_BELOW_DEG } from '../sky/atmosphere/lightNode.js';
 import { exposure as exposureUniform, physical, legacyScale } from './materials/shared.js';
+import { DARK_END, darkEndStrength, nightWeight } from './darkEnd.js'; // phase 4
 import { colorTemperatureToLinearSrgb } from '../core/units.js';
 import { lum } from './pipeline.js';
 import { positionWorld, positionLocal, cameraPosition, cameraFar, normalize, modelWorldMatrixInverse, vec4 } from 'three/tsl';
@@ -154,6 +155,8 @@ export function createLook(app, { display = displayFromSearch(globalThis.locatio
       else { const cf = s.lights.cityFactor ?? 1; current.cityLux *= cf; current.emissionLux *= cf; }
       // the eye's adaptation to the light's colour (decision 36)
       current.whiteBalance = adaptColour ? adaptation(L) : [1, 1, 1];
+      // phase 4: the night's dark end follows how night-like the light is (src/render/darkEnd.js)
+      darkEndStrength.value = DARK_END.on ? nightWeight(current.priorEv ?? 15) : 0;
       if (pipeline && pipeline.setWhiteBalance) pipeline.setWhiteBalance(current.whiteBalance);
       // the view prior (the phase 3 review): what a level view holds, from the light alone
       current.skyHorizonCdM2 = L.skyHorizonCdM2;

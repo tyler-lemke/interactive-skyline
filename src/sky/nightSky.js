@@ -99,6 +99,7 @@ export function createNightSky(app) {
     const t = s.timeMs;
     if (!st.benchHooked && app.quality) { st.benchHooked = true; benchWait().then(() => { st.benchOver = true; askFrame(); }); }
     const w = weightsOf(s);
+    if (city.requested && !cityPromise && st.benchOver && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) attachCityNowOnce();
     const dayFade = smooth01((NIGHT_PREP_BELOW_DEG - s.sun.trueAltDeg) / GLOW_RAMP_DEG); // 0 by day
     skyglow.setWeights(w[0] * dayFade, w[1] * dayFade, w[2] * dayFade);
     ground.weights.value.set(w[0], w[1]);
@@ -143,12 +144,14 @@ export function createNightSky(app) {
   const NL = { createNightLights: null }; // the night-lights module, loaded with the city's lights
   let cityAttached; const cityAttachedP = new Promise((r) => { cityAttached = r; }); // whenever the city is attached
   /**
-   * Ask for the city's lights (main.js, once the buildings exist): made once the boot's benchmark has run (or at once
-   * when ready() is awaited), and the worker's volume after them.
+   * Ask for the city's lights (main.js, once the buildings exist): made when the night first comes near (the Sun under
+   * NIGHT_PREP_BELOW_DEG, after the boot's benchmark), or at once when ready() is awaited, and the worker's volume after
+   * them. Daylight fetches, decodes and uploads nothing of the night's (the follow-up of phase 4: by day the boot made
+   * 15 more requests in Las Vegas and held 8 more textures than before the night).
    */
   function attachCity() {
     city.requested = true;
-    benchWait().then(() => attachCityNowOnce()).then((ok) => { if (ok) skyglow.start(); });
+    invalidate(); // the next frame decides
   }
   function attachCityNowOnce() {
     if (cityPromise) return cityPromise;
@@ -457,27 +460,35 @@ export function createNightSky(app) {
     return own / z.cdM2;
   }
 
+  let beamP = null;
+  /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
+  async function attachBeamNow(attractions) {
+    await cityAttachedP; // with the city's lights (attachCity)
+    await attractions.ready;
+    if (!city.beamSpec) return null;
+    const extra = attractions.find(city.beamSpec.extra);
+    if (!extra) return null;
+    const { createBeam } = await import('./beam.js'); // with the night, not at boot
+    beam = createBeam({ atm, scene, peakCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, heightM: city.beamSpec.heightM });
+    const owner = app.tall.find((t) => t.data.id === city.beamSpec.buildingId) || null;
+    beam.attach(extra, owner);
+    registry.register({ id: city.beamSpec.id, buildingId: city.beamSpec.buildingId, name: city.beamSpec.name, position: [extra.position.x, extra.position.y, extra.position.z],
+      intensityCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, distribution: 'beam', halfAngleRad: beam.sigma * 2, inSatellite: false });
+    askFrame();
+    return beam;
+  }
+
   const api = {
     skyglow, stars, milky, registry, ground, nightlights: nightlightsApi, spec,
     get beam() { return beam; },
     get city() { return city; },
     attachCity,
     /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
-    async attachBeam(attractions) {
-      if (!attractions) return null;
-      await cityAttachedP; // by day after the boot (attachCity)
-      await attractions.ready;
-      if (!city.beamSpec) return null;
-      const extra = attractions.find(city.beamSpec.extra);
-      if (!extra) return null;
-      const { createBeam } = await import('./beam.js'); // with the night, not at boot
-      beam = createBeam({ atm, scene, peakCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, heightM: city.beamSpec.heightM });
-      const owner = app.tall.find((t) => t.data.id === city.beamSpec.buildingId) || null;
-      beam.attach(extra, owner);
-      registry.register({ id: city.beamSpec.id, buildingId: city.beamSpec.buildingId, name: city.beamSpec.name, position: [extra.position.x, extra.position.y, extra.position.z],
-        intensityCd: city.beamSpec.peakCd, lumens: city.beamSpec.lumens, distribution: 'beam', halfAngleRad: beam.sigma * 2, inSatellite: false });
-      askFrame();
-      return beam;
+    attachBeam(attractions) {
+      // ready() waits for this: the beam's mesh and program arrive late, and only in Las Vegas (a budget scene read one
+      // geometry and one program more about one run in thirty when they landed after "ready")
+      beamP = attachBeamNow(attractions);
+      return beamP;
     },
     cityTerms,
     readout,
@@ -527,11 +538,19 @@ export function createNightSky(app) {
      * stars are loaded at night (tests and screenshots wait on it after staging a scene).
      */
     async ready() {
-      if (city.requested || cityPromise) await attachCityNowOnce();
-      if (city.bake) await city.bake;
-      // a frame first, so the switch-on states of the scene just staged reach the weights
+      const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // a frame first, so the light and the switch-on states of the scene just staged reach the state and the weights
       invalidate();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await frames2();
+      // by day nothing of the night's is made (attachCity): the city's lights only when the night is near
+      const near = () => { const s0 = env.state; return !!s0 && s0.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG; };
+      if (cityPromise || (city.requested && near())) {
+        await attachCityNowOnce();
+        if (city.bake) await city.bake;
+        if (beamP) await beamP; // the beam's mesh (Las Vegas): the frame below draws and compiles it
+        invalidate();
+        await frames2();
+      }
       const s = env.state;
       if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) { const p = stars.load(scene); await p; }
       if (skyglow.visible()) {

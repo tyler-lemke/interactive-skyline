@@ -8,7 +8,7 @@
 // the grid's value, even. Two channels, street lamps (r) and everything else (g).
 // (Phase 4's first version shaped the cell from the photo's colour in the shader, through the photo's own mipmaps: far
 // away the averaged colour's pattern fell short of the pattern's average, and the ground check read 0.81.)
-import { DataTexture, RGBAFormat, RGFormat, HalfFloatType, FloatType, LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, Vector2, Vector4 } from 'three';
+import { DataTexture, RGBAFormat, RGFormat, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, Vector2, Vector4 } from 'three';
 import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, clamp, select, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { toHalf } from './skyglow.js';
@@ -17,10 +17,8 @@ const u = (v, name) => uniform(v).setGroup(renderGroup).setName(name);
 
 export { detailPattern, PATTERN_POWER } from './groundMap.js';
 
-// placeholders with the filters of the textures that replace them (a node's sampler keeps its first texture's filters)
-const black = (() => { const t = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType); t.minFilter = t.magFilter = LinearFilter; t.needsUpdate = true; return t; })();
-const blackMap = (() => { const t = new DataTexture(new Uint16Array(2), 1, 1, RGFormat, HalfFloatType); t.minFilter = LinearMipmapLinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
-const white = (() => { const t = new DataTexture(new Float32Array([1, 1, 1, 1]), 1, 1, RGBAFormat, FloatType); t.needsUpdate = true; return t; })();
+import { LINEAR_CLAMP, MIP_CLAMP } from './nightPlaceholders.js'; // shared with the rest of the night (daylight binds none of its own)
+const black = LINEAR_CLAMP, blackMap = MIP_CLAMP, white = LINEAR_CLAMP; // (the mask is read only while one is set)
 
 /** Shared by every ground material: one texture node each, values swapped without a new shader. */
 export const ground = {

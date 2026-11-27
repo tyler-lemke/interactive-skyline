@@ -55,7 +55,7 @@ function upsampleMaterial(small, here, texel) {
  * @param {number} resolutionScale  the first mip's size as a fraction of the frame (0.5 High, 0.25 Low)
  * @returns {{ node, run(renderer), dispose() }}  `node` is the blurred frame, sampled at the screen's uv
  */
-export function createBloom(source, resolutionScale = 0.5) {
+export function createBloom(source, resolutionScale = 0.5, mips = MIPS) {
   const target = () => new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
   const down = Array.from({ length: MIPS }, target);
   const up = Array.from({ length: MIPS - 1 }, target);
@@ -65,6 +65,11 @@ export function createBloom(source, resolutionScale = 0.5) {
   const downQuads = down.map((_, i) => new QuadMesh(downsampleMaterial(i === 0 ? source : down[i - 1].texture, i === 0 ? srcTexel : texels[i - 1], i === 0)));
   // up[i] = down[i] + tent(up[i + 1] or down[last])
   const upQuads = up.map((_, i) => new QuadMesh(upsampleMaterial(i === MIPS - 2 ? down[MIPS - 1].texture : up[i + 1].texture, down[i].texture, texels[i + 1])));
+  // [atmosphere-2] fewer levels (setMips): the chain's last up pass reads the last level used instead of the next up
+  // level, through a quad of its own with its own fixed textures (no texture is swapped in a built material)
+  const lastQuads = up.map((_, i) => new QuadMesh(upsampleMaterial(down[i + 1].texture, down[i].texture, texels[i + 1])));
+  let used = Math.min(MIPS, Math.max(2, mips));
+  const levels = uniform(used);
   const size = new Vector2();
   let w = 0, h = 0;
 
@@ -87,21 +92,24 @@ export function createBloom(source, resolutionScale = 0.5) {
 
   return {
     // five levels added together: divide by five for a blurred copy with the frame's total light
-    node: vec4(texture(up[0].texture, uv()).rgb.div(MIPS), 1),
+    node: vec4(texture(up[0].texture, uv()).rgb.div(levels), 1),
     run(renderer) {
       resize(renderer);
       const previous = renderer.getRenderTarget();
-      for (let i = 0; i < MIPS; i++) { renderer.setRenderTarget(down[i]); downQuads[i].render(renderer); }
-      for (let i = MIPS - 2; i >= 0; i--) { renderer.setRenderTarget(up[i]); upQuads[i].render(renderer); }
+      for (let i = 0; i < used; i++) { renderer.setRenderTarget(down[i]); downQuads[i].render(renderer); }
+      for (let i = used - 2; i >= 0; i--) { renderer.setRenderTarget(up[i]); (i === used - 2 ? lastQuads[i] : upQuads[i]).render(renderer); }
       renderer.setRenderTarget(previous);
     },
+    /** [atmosphere-2] How many levels the chain runs (2 to 5): fewer levels, a smaller halo for less work. */
+    setMips(m) { used = Math.min(MIPS, Math.max(2, m)); levels.value = used; },
+    get mips() { return used; },
     /** Another resolution (a quality level): the levels are resized on the next run; the node stays the same. */
     setScale(s) { if (s !== resolutionScale) { resolutionScale = s; w = h = 0; } },
     /** The levels' sizes, largest first (tests). */
     get levels() { return down.map((t) => [t.width, t.height]); },
     dispose() {
       for (const t of [...down, ...up]) t.dispose();
-      for (const q of [...downQuads, ...upQuads]) q.material.dispose();
+      for (const q of [...downQuads, ...upQuads, ...lastQuads]) q.material.dispose();
     },
   };
 }
