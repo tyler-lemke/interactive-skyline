@@ -21,11 +21,12 @@ describe('the dust wall (T7.6)', () => {
   it('the haboob\'s front starts 6 km out every half hour and approaches at 15 m/s', () => {
     expect(haboobFront(T0).frontM).toBeCloseTo(HABOOB.startM, 6);
     expect(haboobFront(T0 + 120000).frontM).toBeCloseTo(HABOOB.startM - 15 * 120, 6);
-    // the edge drawn (lobes and all) moves with it: 900 m a minute, within the lobes' slow change
+    // the edge drawn (lobes and all) moves with it: 900 m a minute, within what the lobes' churn moves it in a minute
+    // (0.24 noise units: up to about 200 m of their 260 m push)
     const e1 = edgeAlongBearing(wallAt(120), T0 / 1000 + 120), e2 = edgeAlongBearing(wallAt(180), T0 / 1000 + 180);
     expect(Number.isFinite(e1)).toBe(true);
-    expect(e1 - e2).toBeGreaterThan(900 - 60);
-    expect(e1 - e2).toBeLessThan(900 + 60);
+    expect(e1 - e2).toBeGreaterThan(900 - 250);
+    expect(e1 - e2).toBeLessThan(900 + 250);
     // and is where the front is, within the lobes' push and the edge's half-width
     expect(Math.abs(e1 - wallAt(120).frontM)).toBeLessThan(LOBE_PUSH_M + LEAD_M);
   });

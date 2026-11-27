@@ -230,7 +230,10 @@ function withDust(c, dust, sun, moon) {
   // the diffuse light now (the clear sky's colour at the current level: the clouds' terms may have changed it)
   const skyLum = Math.max(lumRgb(c.skyRgb), 1e-12);
   const skyNow = c.skyRgb.map((x) => (x * c.skyLux) / skyLum);
-  const diffuse = skyNow.map((x, i) => (x + lS[i] + lM[i]) * through[i]);
+  // what the beam lost comes down here as diffuse light only as far as the dust is overhead: in the shadow of a wall
+  // seen from outside it (no dust above), the light it took is scattered there, not here
+  const overhead = 1 - Math.exp(-tauUp);
+  const diffuse = skyNow.map((x, i) => (x + (lS[i] + lM[i]) * overhead) * through[i]);
   const ratio = diffuse.map((x, i) => x / Math.max(skyNow[i], 1e-12));
   const rl = lumRgb(diffuse) / Math.max(c.skyLux, 1e-12);
   const beam = (d, Tb) => {

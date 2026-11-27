@@ -276,6 +276,8 @@ export function createCloudSystem(app) {
   let rain = null, rainKey = '';
   // phase 7 (T7.6): the dust wall's GPU parts (src/weather/dust/, their own chunk), loaded the first frame with a wall
   let dust = null, dustLoading = null, dustOn = false;
+  // ?dust=0 leaves it out (comparisons); clouds.dustAllowed switches it in one page (its cost, measured alternately)
+  let dustWanted = typeof location === 'undefined' || new URLSearchParams(location.search).get('dust') !== '0';
   const dustCompile = { promises: null, priming: false, restore: null, ready: false };
   /** tests: the shafts' rain off (the sky pass and the haze's medium both), to compare a view with and without it */
   let rainOff = false;
@@ -415,7 +417,7 @@ export function createCloudSystem(app) {
   function updateDust() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
     const wall = st && st.dustWallAt ? st.dustWallAt(env.state.timeMs) : null;
-    dustOn = !!wall && wall.betaPerM > 0 && wall.strength > 0;
+    dustOn = dustWanted && !!wall && wall.betaPerM > 0 && wall.strength > 0;
     if (!dust) {
       atm.dustKey = '';
       if (dustOn && !dustLoading) {
@@ -500,6 +502,9 @@ export function createCloudSystem(app) {
     get rainOff() { return rainOff; },
     set rainOff(v) { rainOff = !!v; app.invalidate(); },
     /** T6.7: whether the light shafts pass may run (measurements toggle it in one page), and whether it is in the pipeline. */
+    /** T7.6: the dust wall drawn (true) or left out (false: comparisons); stats.dust says whether it is on. */
+    get dustAllowed() { return dustWanted; },
+    set dustAllowed(v) { dustWanted = !!v; app.invalidate(); },
     get shaftsAllowed() { return shaftsWanted; },
     set shaftsAllowed(v) { shaftsWanted = !!v; app.invalidate(); },
     get shaftsOn() { return !!removeShafts; },
