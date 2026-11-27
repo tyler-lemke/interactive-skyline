@@ -21,6 +21,11 @@ const software = () => /software/.test(test.info().project.name);
 // a software rasterizer: a cloudy frame of Las Vegas takes 6 to 8 s there (5 to 9 clear, at load 13 to 15), and each of
 // these tests waits for the clouds to compile, fade in and settle more than once: five of them ran out of 300 s
 test.beforeEach(() => { if (software()) test.setTimeout(900_000); });
+// each settle's time and, if it was still waiting, on what
+test.afterEach(async ({ page }) => {
+  const log = await page.evaluate(() => (window.__cl ? window.__cl.log : null)).catch(() => null);
+  if (log) test.info().annotations.push({ type: 'settles', description: JSON.stringify(log) });
+});
 const updating = () => test.info().config.updateSnapshots === 'all' || test.info().config.updateSnapshots === 'changed';
 
 /** In the page: helpers on window.__cl (freeze a scene, wait for the clouds, aim the camera, probe). */
@@ -28,11 +33,14 @@ async function helpers(page) {
   await page.evaluate(() => {
     const s = window.__skyline;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const log = [];
     window.__cl = {
-      sleep,
+      sleep, log,
       /** until the clouds (if the weather has any) are compiled and faded in and the loop is idle */
       async settle(timeoutMs = 240000) {
         const t0 = performance.now();
+        const entry = { at: Math.round(t0), weather: s.env.state && s.env.state.weather ? s.env.state.weather.clouds.map((c) => c.genus).join('+') || 'clear' : null, ms: null, waiting: null };
+        log.push(entry);
         s.invalidate();
         // the frame the invalidation asks for runs first (the state may already look settled before it)
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -41,11 +49,15 @@ async function helpers(page) {
           const cloudy = s.env.mode === 'clock' && s.env.state.weather.clouds.length > 0;
           if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1 && c.settled())) && s.loop.tier === 'idle') {
             // phase 4: the night's lights, its sky-glow volume (the city's light on a cloud base) and the camera's tables
-            if (s.night && s.night.ready) { await s.night.ready(); s.invalidate(); await s.loop.settle(); }
+            if (s.night && s.night.ready) { entry.waiting = 'night'; await s.night.ready(); s.invalidate(); await s.loop.settle(); }
+            entry.ms = Math.round(performance.now() - t0); entry.waiting = null;
             return true;
           }
+          // what it waits for (annotated after the test: a software rasterizer's time goes somewhere)
+          entry.waiting = !(s.env.mode !== 'clock' || s.weather) ? 'weather' : cloudy && !(c && c.stats.compiled) ? 'compile' : cloudy && c.fade < 1 ? `fade ${c.fade.toFixed(2)}` : cloudy && !c.settled() ? 'clouds settling' : `loop ${s.loop.tier}`;
           await sleep(100);
         }
+        entry.ms = Math.round(performance.now() - t0);
         return false;
       },
       /** the camera at pos looking at target, the explore camera's controls and limits stood down */
