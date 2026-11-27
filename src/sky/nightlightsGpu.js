@@ -9,7 +9,7 @@
 // (Phase 4's first version shaped the cell from the photo's colour in the shader, through the photo's own mipmaps: far
 // away the averaged colour's pattern fell short of the pattern's average, and the ground check read 0.81.)
 import { DataTexture, RGBAFormat, RGFormat, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, Vector2, Vector4 } from 'three';
-import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, clamp, select, Fn, If } from 'three/tsl';
+import { uniform, renderGroup, texture, positionWorld, vec2, vec3, float, clamp, select, mix, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { toHalf } from './skyglow.js';
 
@@ -36,6 +36,12 @@ export const ground = {
   map: texture(blackMap),
   mapRect: u(new Vector4(0, 0, 1, 1), 'nlMapRect'),
   mapOn: u(0, 'nlMapOn'),
+  /**
+   * how far the fine map has come in over the grid, 0 to 1 (1 unless src/sky/nightSky.js is easing its first arrival:
+   * landing from its worker while the lights are on, it replaced the grid in one frame and the picture stepped by a
+   * quarter in Salt Lake City and tripled in Las Vegas)
+   */
+  mapIn: u(1, 'nlMapIn'),
 };
 
 /** World position -> the grid's UV (row 0 south; world z = -north). */
@@ -63,7 +69,7 @@ function groundEmissionLit(mapNode, { street = vec3(1.3, 0.95, 0.62), rest = vec
   // the fine map with its mipmaps (the level from the fragment's own derivatives: a cell's mean is kept at every level),
   // else the grid; both read, then chosen (a sample with implicit derivatives may not sit inside a per-fragment branch)
   const fine = ground.map.sample(clamp(mu, 0, 1)).rg, coarse = ground.emission.sample(clamp(uv, 0, 1)).level(0).rg;
-  const e = select(inMap, fine, coarse);
+  const e = mix(coarse, fine, select(inMap, ground.mapIn, float(0)));
   const mask = float(1).toVar();
   If(ground.maskOn.greaterThan(0), () => { mask.assign(ground.mask.sample(clamp(uv, 0, 1)).level(0).r); });
   const L = street.mul(e.x.mul(ground.weights.x)).add(rest.mul(e.y.mul(ground.weights.y)));

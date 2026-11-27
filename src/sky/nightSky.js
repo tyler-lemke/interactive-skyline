@@ -38,6 +38,14 @@ const smooth01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * 
  * quality a tier (the shadows' journey check, after the join).
  */
 export const NIGHT_PREP_BELOW_DEG = 8;
+/**
+ * What lands from a worker while the city's lights are on comes in over this long (the ground's fine map over the grid,
+ * the sky glow from nothing). Shown at once, each stepped the picture in one frame: jumping from day to night the fine
+ * map's arrival was +25 % of the frame's mean in Salt Lake City and +214 % in Las Vegas, the sky glow's +14 % and
+ * +53 % (26 November 2026; under load the map landed in the middle of T1.4's dusk scrub, 7.7 % against its 3 %).
+ * Landing by day, unseen, they are simply in.
+ */
+export const ARRIVE_MS = 600;
 const GLOW_RAMP_DEG = 4;
 const MOON_TINT = MOON_RGB.map((x, i) => x / (SUN_LUX_RGB[i] / SUN_TOA_LUX));
 
@@ -93,16 +101,37 @@ export function createNightSky(app) {
     const cf = s.lights.cityFactor ?? 1;
     return [cf * s.lights.street, cf * s.lights.street * restHourCurve(st.hour), cf * s.lights.windows];
   }
-  function frame() {
+  // the arrivals' ramps (ARRIVE_MS): t0 null until the first frame after landing; -1 = landed unseen, fully in
+  const arrive = { mapT0: null, glowT0: null, glowIn: 1, hold: false };
+  const ramp = (t0, nowMs) => (t0 === -1 ? 1 : smooth01((nowMs - t0) / ARRIVE_MS));
+  /** Whether something that landed is still coming in (the loop keeps drawing; ready() and Drive's settle wait). */
+  const arriving = () => (city.mapLanded && ground.mapIn.value < 1) || (skyglow.landed && arrive.glowIn < 1);
+  function frame(f) {
     const s = env.state;
     if (!s) return;
     const t = s.timeMs;
+    const nowMs = f && Number.isFinite(f.nowMs) ? f.nowMs : performance.now();
     if (!st.benchHooked && app.quality) { st.benchHooked = true; benchWait().then(() => { st.benchOver = true; askFrame(); }); }
     const w = weightsOf(s);
     if (city.requested && !cityPromise && st.benchOver && s.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG) attachCityNowOnce();
     const dayFade = smooth01((NIGHT_PREP_BELOW_DEG - s.sun.trueAltDeg) / GLOW_RAMP_DEG); // 0 by day
-    skyglow.setWeights(w[0] * dayFade, w[1] * dayFade, w[2] * dayFade);
+    // the sky glow comes in from its landing (never quite from 0: with every weight 0 the glow counts as off, and what
+    // waits for a visible glow would stop waiting for one frame). Until it lands the weights are whole: they start it
+    if (skyglow.landed && (arrive.glowT0 === null || arrive.glowIn < 1)) {
+      if (arrive.hold) arrive.glowIn = 0.02; // (a test holds what landed at its start)
+      else {
+        if (arrive.glowT0 === null) arrive.glowT0 = (w[0] + w[1] + w[2]) * dayFade > 1e-6 ? nowMs : -1;
+        arrive.glowIn = Math.max(0.02, ramp(arrive.glowT0, nowMs));
+      }
+    }
+    const gi = skyglow.landed ? arrive.glowIn : 1;
+    skyglow.setWeights(w[0] * dayFade * gi, w[1] * dayFade * gi, w[2] * dayFade * gi);
     ground.weights.value.set(w[0], w[1]);
+    // and the ground's fine map over the grid (bakeGround starts it at 0 when the lights are on)
+    if (city.mapLanded && ground.mapIn.value < 1 && !arrive.hold) {
+      if (arrive.mapT0 === null) arrive.mapT0 = nowMs;
+      ground.mapIn.value = ramp(arrive.mapT0, nowMs);
+    }
     if (t !== st.eqjKey) { st.eqjKey = t; st.eqj = env.ephemeris.eqjToScene ? env.ephemeris.eqjToScene(t) : null; }
     const night = s.sun.trueAltDeg < STARS_BELOW_DEG;
     if (night && !stars.loaded && st.benchOver) stars.load(scene).then((ok) => { if (ok) invalidate(); });
@@ -129,7 +158,8 @@ export function createNightSky(app) {
   // no vote for frames of its own: a result from the worker asks for one frame when it lands (frames drawn while waiting
   // made Drive's same-pose frames differ: the atmosphere's lazy table rebuilds depend on which frames were drawn);
   // tests and tools wait with ready()
-  loop.add({ update: frame }, 45);
+  // (but for an arrival's ramp: thirty frames a second for ARRIVE_MS, once)
+  loop.add({ update: frame, demand: () => (arriving() ? 'animated' : 'idle') }, 45);
   // work that will ask for its frame when it lands (the worker's rebuild, the ground's bake, the night's modules and
   // files): loop.settle() waits for it (src/render/frameLoop.js pending), so a test that settles and then counts frames
   // or takes a picture does not race it; no frame is asked for while it waits
@@ -305,6 +335,12 @@ export function createNightSky(app) {
       groundWorker.postMessage(msg, photo ? [photo.bitmap] : []);
     });
     if (!res || res.id !== bakeId) return false;
+    if (!city.mapLanded) {
+      // the first fine map: over the grid in ARRIVE_MS when the ground's light is on, at once when it is not
+      city.mapLanded = true;
+      const s0 = env.state, on = !!s0 && (s0.lights.cityFactor ?? 1) * s0.lights.street > 1e-6;
+      ground.mapIn.value = on ? 0 : 1;
+    }
     setGroundMap(res);
     city.mapMs = res.ms;
     askFrame();
@@ -478,8 +514,23 @@ export function createNightSky(app) {
     return beam;
   }
 
+  /** Resolves once nothing that landed is still coming in (a frame notices a landing, the ramp runs ARRIVE_MS). */
+  async function arrived() {
+    const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    invalidate();
+    await frames2();
+    for (let i = 0; i < 600 && arriving(); i++) { invalidate(); await frames2(); }
+  }
+
   const api = {
     skyglow, stars, milky, registry, ground, nightlights: nightlightsApi, spec,
+    /** How far the ground's fine map and the sky glow have come in since they landed (0 to 1; tests). */
+    get arrival() {
+      return { map: city.mapLanded ? ground.mapIn.value : 0, glow: skyglow.landed && (arrive.glowT0 !== null || arrive.hold) ? arrive.glowIn : 0,
+        mapLanded: !!city.mapLanded, glowLanded: skyglow.landed, arriving: arriving() };
+    },
+    /** Tests: hold what lands at the start of its ramp (true), then let it come in (false). */
+    holdArrivals(on) { arrive.hold = !!on; invalidate(); },
     get beam() { return beam; },
     get city() { return city; },
     attachCity,
@@ -527,6 +578,7 @@ export function createNightSky(app) {
             if (milky.loading) await milky.loading;
             if (!more) break;
           }
+          await arrived(); // and what landed has come in (ARRIVE_MS)
         },
         stats: () => skyglow.stats,
       };
@@ -558,6 +610,7 @@ export function createNightSky(app) {
         await skyglow.settled();
         if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());
       }
+      await arrived();
       return true;
     },
   };

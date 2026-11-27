@@ -119,6 +119,14 @@ for (const city of CITIES) {
         const day = Date.UTC(2026, 6, 14, 12);
         const from = s.env.ephemeris.timeOfSunAltitude(10, day, 'setting'), to = s.env.ephemeris.timeOfSunAltitude(-18, day, 'setting');
         s.env.enterClock();
+        // the night's data first (the city's lights, the ground's fine map, the sky glow): they land from workers at any
+        // moment and then come in over more than a frame, and on a busy machine the map landed in the middle of the
+        // scrub (7.7 % at frame 245, 26 November 2026). This test is about the light as the Sun goes down; the
+        // arrivals have their own (night.spec.js, "what lands at night comes in, it does not step")
+        s.clock.set(to);
+        if (s.night) await s.night.ready();
+        s.clock.set(from);
+        await s.loop.settle();
         // the frame as drawn, through the app's capture (both backends: WebGPU has no gl.readPixels, and neither backend
         // keeps its drawing buffer)
         const mean = async () => {
