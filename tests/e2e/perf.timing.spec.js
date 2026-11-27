@@ -20,6 +20,8 @@ let file, baseline, software, recording, busy = '';
 
 // Cross-origin isolation (on the page only, by the test) raises performance.now() from 0.1 ms to 5 us resolution.
 test.beforeEach(async ({ page }) => {
+  // a software rasterizer: a frame takes seconds (fewer frames are measured there, and even so a scene takes minutes)
+  if (software) test.setTimeout(900_000);
   await page.route((url) => url.pathname === '/', async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, headers: { ...response.headers(), 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } });
@@ -27,6 +29,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.beforeAll(async ({ browser }) => {
+  // a boot on a busy software rasterizer outlasts the default two minutes (a worker restarted after a failure runs this
+  // again: at load 18 it timed out, and every later test was skipped)
+  test.setTimeout(300_000);
   const page = await browser.newPage();
   await page.goto(`/?city=slc&${Q}`);
   await page.waitForFunction(() => window.__skyline && window.__skyline.perf, null, { timeout: 90_000 });
@@ -68,14 +73,18 @@ for (const scene of SCENES) {
     // around a frame timed alone follow the GPU's clock on ANGLE Metal, and on the new renderer they read about four
     // times its throughput (68 against 16 ms, measured 22 November 2026; docs/plans/notes/01-phase2-spike.md).
     // The median and the 95th percentile are over the batches' mean frame times.
-    const { times, isolated } = await page.evaluate(async () => {
+    // On a software rasterizer, a 3-frame warm-up and 5 batches of 4 (23 frames): the GPU's 280 frames take 15 to 35
+    // minutes a scene there (3 to 8 s a frame at 1280 x 800), against a two-minute test. Its method has its own name,
+    // so a baseline measured the other way is not compared with it.
+    const [warmN, warmSkip, batches, perBatch] = software ? [3, 1, 5, 4] : [30, 10, 20, 12];
+    const { times, isolated } = await page.evaluate(async ([warmN, warmSkip, batches, perBatch]) => {
       const out = [];
-      await window.__skyline.perf.throughput(30, 10);
-      for (let i = 0; i < 20; i++) out.push((await window.__skyline.perf.throughput(12, 0)).msPerFrame);
+      await window.__skyline.perf.throughput(warmN, warmSkip);
+      for (let i = 0; i < batches; i++) out.push((await window.__skyline.perf.throughput(perBatch, 0)).msPerFrame);
       return { times: out, isolated: crossOriginIsolated };
-    });
+    }, [warmN, warmSkip, batches, perBatch]);
     expect(isolated, 'the page is cross-origin isolated (fine timers)').toBe(true);
-    const m = { median: round(median(times), 3), p95: round(quantile(times, 0.95), 3), method: 'throughput' };
+    const m = { median: round(median(times), 3), p95: round(quantile(times, 0.95), 3), method: software ? 'throughput-5x4' : 'throughput' };
     test.info().annotations.push({ type: 'frame', description: JSON.stringify(m) });
     if (recording) return writeJsonAt(file, ['frame', sceneName(scene)], m);
     const base = baseline.frame?.[sceneName(scene)] || {};

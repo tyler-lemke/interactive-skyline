@@ -82,12 +82,14 @@ test('the setSeat hook changes the seat, and the shade hook closes the window\'s
   expect(await page.evaluate(() => window.__skyline.flight.setSeat('16A'))).toBe('16A');
   expect(await addressSeat(page)).toBe('16A');
   await expect(page.locator('#flightbar .seat')).toContainText('16A');
-  // the shade slides while the clock plays; asked for, the target is set at once
+  // the shade slides while the clock plays (0.8 a second of frames); asked for, the target is set at once. Waited for
+  // up to a minute rather than 1.5 s of the wall clock: on a software rasterizer a frame takes seconds, and 1.5 s held
+  // no frame at all (the shade read 0)
   const shade = await page.evaluate(async () => {
-    const f = window.__skyline.flight;
+    const f = window.__skyline.flight, t0 = performance.now();
     f.shade(0.5);
     f.play();
-    await new Promise((r) => setTimeout(r, 1500));
+    while (Math.abs(f.stats().shade - 0.5) > 1e-3 && performance.now() - t0 < 60000) await new Promise((r) => setTimeout(r, 100));
     f.pause();
     return f.stats().shade;
   });
