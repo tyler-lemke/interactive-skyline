@@ -46,7 +46,8 @@ export interface WeatherSample {
   clouds: CloudLayer[];
   precip: { rateMmH: number; kind: 'none' | 'drizzle' | 'rain' | 'snow' | 'virga' | 'hail'; convective: boolean; virgaBaseM: number | null };
   storm: { thunder: boolean; flashRatePerMin: number; cells: number; capeJKg: number | null };
-  dustWall: { active: boolean; bearingDeg: number; distanceM: number; speedMs: number; heightM: number } | null;
+  dustWall: { active: boolean; bearingDeg: number; distanceM: number; speedMs: number; heightM: number;
+              frontM?: number; visibilityM?: number; strength?: number } | null;   // T7.6: signed front, inside visibility, build-up
   wxCodes: string[];
 }
 
@@ -289,6 +290,7 @@ export interface EnvState {
   rain: { rateMmH: number; fallSpeedMs: number; streakM: number };   // at the camera
   wetness: { film: number; puddles: number };   // 0..1 at the camera
   lightning: { flash: number; last: Strike | null };                 // flash = current 0..1 envelope of the brightest active flash
+  dust: { extinctionPerM: number; visibilityM: number } | null;      // T7.6: the dust wall's added extinction at the viewer (src/weather/dust.js)
 }
 export interface LightBody { dir: Vector3; azDeg: number; altDeg: number; illuminanceLux: number; color: Color;
                       angularRadiusRad: number; aboveHorizon: boolean }

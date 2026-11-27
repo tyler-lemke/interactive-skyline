@@ -276,6 +276,11 @@ export function createCloudSystem(app) {
   // phase 7: rain below the bases (src/weather/rain/): the field the haze march and the sky pass read, made the first
   // time the storms' state has any rain, so a dry sky, cloudy or not, makes and compiles none of it
   let rain = null, rainKey = '';
+  // phase 7 (T7.6): the dust wall's GPU parts (src/weather/dust/, their own chunk), loaded the first frame with a wall
+  let dust = null, dustLoading = null, dustModule = null, dustOn = false;
+  // ?dust=0 leaves it out (comparisons); clouds.dustAllowed switches it in one page (its cost, measured alternately)
+  let dustWanted = typeof location === 'undefined' || new URLSearchParams(location.search).get('dust') !== '0';
+  let dustStage = null, removeDustStage = null; // the drawing stage (src/weather/dust/sky.js), in the pipeline while there is a wall
   /** tests: the shafts' rain off (the sky pass and the haze's medium both), to compare a view with and without it */
   let rainOff = false;
   /**
@@ -407,6 +412,58 @@ export function createCloudSystem(app) {
     if (wantStreaks && (!rain.streaks || !rain.streaks.compile.ready || rain.drawn.streaks < 2 || rain.skipped.streaks)) return true;
     return false;
   }
+  /**
+   * T7.6: the dust wall for this frame, from the storms' CPU wall (src/weather/dust.js): the field's uniforms, the haze
+   * volume's and the shadow map's keys (they change as the front moves, not while the clock is paused), the sky pass.
+   */
+  function updateDust() {
+    const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
+    const wall = st && st.dustWallAt ? st.dustWallAt(env.state.timeMs) : null;
+    dustOn = dustWanted && !!wall && wall.betaPerM > 0 && wall.strength > 0;
+    if (!dust) {
+      atm.dustKey = '';
+      if (dustOn && !dustLoading) dustLoading = import('../dust/index.js').then((m) => { dustModule = m; app.invalidate(); });
+      // installed only once no compile runs in the background (the clouds' staged one, the rain's, the inside meshes'):
+      // its parts rebuild the shadow map's pass and the haze march's, and a material disposed while its program was
+      // still linking in parallel (the WebGL2 backend) left that compile unfinished for good ("attempt to use a deleted
+      // object", the clouds never shown)
+      // (S15: and not in a frame the rain's drops or the wet variants (src/weather/rain/wetVariants.js) build their programs)
+      const busy = (compile && !stats.compiled) || (rain && rain.compile.priming) || insideCompile.priming
+        || (rain && rain.streaks && rain.streaks.compile.priming) || !!(app.wetVariants && app.wetVariants.pending());
+      if (dustOn && dustModule && !busy) {
+        dust = dustModule.createDust({ atm, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, lookup: app.cloudShadow || null });
+        if (shadow) shadow.setDust(dust.field);
+        app.invalidate();
+      }
+      return;
+    }
+    const tSec = env.state ? env.state.timeMs / 1000 : 0;
+    dust.field.update(dustOn ? wall : null, tSec);
+    const ev = dust.field.U.ev.value;
+    atm.dustKey = ''; // (the haze volume does not carry the dust: the stage draws it)
+    if (shadow) {
+      // the shadow map is redrawn as the front moves a quarter of a texel, or the lobes change
+      const texel = shadow.config.extentM / shadow.config.size;
+      // (the lobes' churn every 2.5 s of simulation time: a redraw of the whole map, which Low draws in software)
+      shadow.dustFrame(dustOn ? `${Math.round(wall.frontM / (texel / 4))}|${ev.toFixed(2)}|${wall.strength.toFixed(2)}` : '', wall ? wall.heightM * 1.25 * 1.25 : 0, groundM, field ? field.layers.length : 0);
+    }
+    stats.dust = { on: dustOn, ready: !!removeDustStage, frontM: wall ? wall.frontM : null, visible: !!removeDustStage };
+  }
+  /**
+   * T7.6: the dust's drawing stage in the pipeline while there is a wall (made at the quality level's steps; added from
+   * the frame's update, before the frame, as the light shafts are), out of it otherwise.
+   */
+  function syncDustStage() {
+    if (!dust || !app.pipeline || !app.pipeline.addStage) return;
+    const level = app.quality ? app.quality.level : 'high';
+    const want = dustOn ? (level === 'low' ? 'low' : 'high') : null;
+    if (removeDustStage && (!want || dustStage.level !== want)) { removeDustStage(); removeDustStage = null; app.invalidate(); }
+    if (want && !removeDustStage) {
+      if (!dustStage || dustStage.level !== want) dustStage = dust.createStage(want);
+      removeDustStage = app.pipeline.addStage(dustStage.stage);
+      app.invalidate();
+    }
+  }
   /** The rain's state for this frame, from the storms' (src/weather/storms.js); returns the haze volume's key part. */
   function updateRain() {
     const st = app.storms && env.mode === 'clock' && env.state ? app.storms : null;
@@ -451,6 +508,9 @@ export function createCloudSystem(app) {
     get rainOff() { return rainOff; },
     set rainOff(v) { rainOff = !!v; app.invalidate(); },
     /** T6.7: whether the light shafts pass may run (measurements toggle it in one page), and whether it is in the pipeline. */
+    /** T7.6: the dust wall drawn (true) or left out (false: comparisons); stats.dust says whether it is on. */
+    get dustAllowed() { return dustWanted; },
+    set dustAllowed(v) { dustWanted = !!v; app.invalidate(); },
     get shaftsAllowed() { return shaftsWanted; },
     set shaftsAllowed(v) { shaftsWanted = !!v; app.invalidate(); },
     get shaftsOn() { return !!removeShafts; },
@@ -458,6 +518,7 @@ export function createCloudSystem(app) {
 
     /** Frame step 43. */
     update(frame) {
+      syncDustStage(); // T7.6
       const s = env.state;
       const cloudy = env.mode === 'clock' && !!s && s.weather.clouds.length > 0;
       if (cloudy && !ready) prepare();
@@ -478,13 +539,13 @@ export function createCloudSystem(app) {
         if (fade > 0 && stats.firstShownAt === null) stats.firstShownAt = now;
       }
       U.fade.value = fade;
-      if (shadow) shadow.on = fade > 0;
+      if (shadow) shadow.on = fade > 0 || dustOn; // T7.6: the dust's shadow is in the map too
       if (fade <= 0 && !want) {
         if (app.look && app.look.skyLight) app.look.skyLight.setClouds(null);
         atm.cloudLight = 1;
         if (cubeShells && atm.cubeExtra.key) { for (const m of cubeShells.meshes) m.visible = false; atm.cubeExtra.key = ''; }
         atm.cloudKey = '';
-        if (shadow) shadow.on = false;
+        if (shadow) shadow.on = dustOn; // T7.6: the dust keeps the map on
         if (stats.compiled) for (const m of [...shells.meshes, ...(cirrus ? cirrus.meshes : [])]) m.visible = false;
         lightShafts(false);
         if (stats.compiled || !cloudy) return;
@@ -512,6 +573,7 @@ export function createCloudSystem(app) {
     prepareCamera(camera) {
       let hazeKeyed = false;
       if (!field || !shells) return;
+      updateDust(); // T7.6 (with clouds or without)
       // not compiled yet and cloudy: this frame starts the pipelines (the clouds at zero opacity)
       const compiling = !!compile && compile.hooked;
       if (!compiling && fade <= 0 && !want) return;

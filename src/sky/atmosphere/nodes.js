@@ -122,7 +122,21 @@ export function atmosphereNodes(U) {
  * it), `shadow` (fn(sampleIndexT: node, positionKm: node) -> float node, the light's visibility at a sample, e.g. the
  * far terrain shadow; key light only), `msScale` (float node: the multiple-scattering term's scale; phase 6's clouds). Returns { L, T, f } nodes (vec3).
  */
-export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null, medium = null, mediumLight = null }) {
+/**
+ * Phase 7 (T7.6): the dust wall's optics. Its extinction is grey (coarse particles: an Angstrom exponent near 0); its
+ * single-scattering albedo falls toward the blue (src/weather/medium.js SSA_440_DUST 0.88 at 440 nm, about 0.93 at 550,
+ * near 0.97 in the red: the tan of a dust storm, blue absorbed), its phase forward-peaked (G_DUST 0.70).
+ */
+// (0.93 and 0.88 are section 7.5's, src/weather/medium.js SSA and SSA_440_DUST; the red's 0.97 is an assumption:
+// section 7.5 gives none, and desert dust is nearly conservative there)
+export const DUST_SSA_RGB = [0.97, 0.93, 0.88], DUST_G = 0.70;
+/**
+ * What reaches a point inside the dust of the light falling on it, per unit of the depth overhead: the two-stream
+ * diffusion exponent sqrt(3 (1 - omega) (1 - omega g)), per channel (0.17, 0.27, 0.37): what the dust absorbs on the
+ * many paths in, more in the blue. src/sky/lighting.js uses the same for the sky's light at the viewer.
+ */
+export const DUST_DIFFUSE = DUST_SSA_RGB.map((w) => Math.sqrt(3 * (1 - w) * (1 - w * DUST_G)));
+export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null, samples = 30, tMax = null, iso = false, ground = true, shadow = null, msScale = null, medium = null, mediumLight = null, dust = null }) {
   const r0 = pos.length();
   const mu0 = dot(pos, dir).div(r0);
   const hitsGround = A.intersectsGround(r0, mu0);
@@ -141,7 +155,8 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
   const phases = lights.map((l) => {
     const nu = dot(dir, l.dir);
     const hg = (g) => float((1 - g * g) / (4 * Math.PI)).div(pow(max(float(1 + g * g).sub(nu.mul(2 * g)), 1e-4), 1.5)); // phase 7
-    return iso ? { pr: float(1 / (4 * Math.PI)), pm: float(1 / (4 * Math.PI)), pRain: float(1 / (4 * Math.PI)) } : { pr: A.rayleighPhase(nu), pm: A.miePhase(nu), pRain: medium ? hg(0.85) : null };
+    return iso ? { pr: float(1 / (4 * Math.PI)), pm: float(1 / (4 * Math.PI)), pRain: float(1 / (4 * Math.PI)), pDust: float(1 / (4 * Math.PI)) }
+      : { pr: A.rayleighPhase(nu), pm: A.miePhase(nu), pRain: medium ? hg(0.85) : null, pDust: dust ? hg(DUST_G) : null };
   });
   Loop({ start: int(0), end: int(samples) }, ({ i }) => {
     // quadratic spacing for rays that leave the atmosphere (the dense air is where they start), even spacing for rays
@@ -159,14 +174,21 @@ export function integrateNode(A, U, { pos, dir, lights, transmittance, ms = null
     // phase 7: rain (medium(t, P) -> km^-1, grey, conservative): its extinction joins the air's, its scattering the
     // haze's, forward-peaked (Henyey-Greenstein g 0.85: large drops diffract most of their light forward)
     const rain = medium ? medium(t, P) : null;
-    const ext = rain ? A.extinctionAt(r).add(vec3(rain)) : A.extinctionAt(r);
-    const scat = rain ? ray.add(mie).add(vec3(rain)) : ray.add(mie);
+    // phase 7 (T7.6): the dust wall (dust(t, P) -> vec2(km^-1 at 550 nm, the depth overhead)): grey extinction,
+    // scattering by its albedo, the light reaching it reddened by the dust above (DUST_DIFFUSE)
+    const dustS = dust ? dust(t, P) : null;
+    const dustK = dustS ? dustS.x : null;
+    const dustScat = dustK ? vec3(...DUST_SSA_RGB).mul(dustK).mul(exp(vec3(...DUST_DIFFUSE).mul(dustS.y).negate())) : null;
+    let ext = rain ? A.extinctionAt(r).add(vec3(rain)) : A.extinctionAt(r);
+    let scat = rain ? ray.add(mie).add(vec3(rain)) : ray.add(mie);
+    if (dustK) { ext = ext.add(vec3(dustK)); scat = scat.add(dustScat); }
     let S = vec3(0);
     lights.forEach((l, k) => {
       const muS = dot(up, l.dir);
       const tl = texture(transmittance, A.transmittanceUv(r, muS)).level(0).rgb.mul(A.sunVisibility(r, muS));
       let direct = tl.mul(ray.mul(phases[k].pr).add(mie.mul(phases[k].pm)));
       if (rain) direct = direct.add(tl.mul(rain).mul(phases[k].pRain)); // phase 7
+      if (dustK) direct = direct.add(tl.mul(dustScat).mul(phases[k].pDust)); // phase 7 (T7.6)
       if (shadow && k === 0) direct = direct.mul(shadow(t, P));
       let term = direct;
       if (ms) term = term.add(texture(ms, A.msUv(r, muS)).level(0).rgb.mul(scat).mul(1 / MS_STORAGE_SCALE).mul(msScale || 1)); // phase 6: msScale, the clouds' dimming of the sky's light

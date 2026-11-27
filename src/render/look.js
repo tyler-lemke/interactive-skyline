@@ -50,8 +50,9 @@ export const DAYLIGHT_ADAPTATION = 0.8;
 export const ADAPT_SUN_DEG = Object.freeze([-2, 10]);
 export function adaptation(L, degree = DAYLIGHT_ADAPTATION) {
   // under clouds the sky's light is the light they pass on (diffuseRgb), not the clear sky's blue behind them: adapted
-  // to that blue, a grey overcast was warmed to sand (the rain preset at 13:00: blue's gain 0.75)
-  const sun = L.sunDirect && L.sunDirect.rgb ? L.sunDirect.rgb : [0, 0, 0], sky = L.diffuseRgb || L.skyRgb || [0, 0, 0];
+  // to that blue, a grey overcast was warmed to sand (the rain preset at 13:00: blue's gain 0.75); through a dust wall,
+  // the daylight it dims (phase 7, T7.6: src/sky/lighting.js withDust keeps the light before the dust)
+  const sun = L.adaptSunRgb || (L.sunDirect && L.sunDirect.rgb ? L.sunDirect.rgb : [0, 0, 0]), sky = L.diffuseRgb || L.skyRgb || [0, 0, 0];
   const alt = L.key && Number.isFinite(L.key.altDeg) ? L.key.altDeg : -90;
   const s = Math.max(0, Math.sin((alt * Math.PI) / 180));
   const e = [0, 1, 2].map((c) => sun[c] * s + sky[c]);

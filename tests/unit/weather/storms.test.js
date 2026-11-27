@@ -22,7 +22,9 @@ describe('storms over the environment', () => {
   });
   it('clear: dry, no flash', () => {
     const s = createStorms({ weatherAt: frozen('clear'), sunAltAt, groundM: GROUND, zone: ZONE });
-    expect(s.stateAt(T)).toEqual({ rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null } });
+    // (T7.6: the dust wall at the viewer, none, and the visibility there, the sample's)
+    expect(s.stateAt(T)).toEqual({ rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null },
+      dust: null, visibilityM: presetSample('clear', T, 620).visibilityM });
     expect(s.lightning.strikesBetween(T, T + 600000)).toEqual([]);
   });
   it('the monsoon: the station in rain, flashes in its cells, the same after a scrub', () => {

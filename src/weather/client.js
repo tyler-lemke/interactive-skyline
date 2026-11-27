@@ -42,6 +42,7 @@ export function startWeather(app) {
   // phase 7: the wet surfaces' field about the camera (src/weather/rain/wet.js), before the frame draws
   // the lit materials' wet variants, made and built at the first rain (clear means free)
   const wetVariants = createWetVariants(app);
+  app.wetVariants = wetVariants; // (the dust waits for it: src/weather/clouds/system.js updateDust)
   if (app.loop && app.loop.pending) app.loop.pending(wetVariants.pending);
   const wet = createWetUpdater(app, storms, wetVariants);
   env.on('weather', () => { storms.reset(); wet.invalidate(); });
