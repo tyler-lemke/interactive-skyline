@@ -39,6 +39,7 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
   let target = make(cfg.size);
   const map = lookup.map;
   map.value = target.texture;
+  if (lookup.swapped) lookup.swapped(); // the lit materials drawn with the placeholder bound rebind it (steady.js)
 
   /** Distance along a ray from radius r (zenith cosine mu) out to the sphere of radius Rs > r, in the stable form. */
   const toSphere = (r, mu, Rs) => {
@@ -101,7 +102,7 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
       const rebuildPass = next.steps !== cfg.steps;
       cfg = next;
       S.extent.value = cfg.extentM;
-      if (target.width !== cfg.size) { target.dispose(); target = make(cfg.size); map.value = target.texture; }
+      if (target.width !== cfg.size) { target.dispose(); target = make(cfg.size); map.value = target.texture; if (lookup.swapped) lookup.swapped(); }
       if (rebuildPass) { quad.material.dispose(); quad = makePass(cfg.steps); }
       last.key = '';
     },
@@ -143,7 +144,7 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
       summary.forEach((l, i) => { if (i < 4) m[i] = -Math.log(Math.max(1 - l.cover * (1 - Math.exp((-DIRECT_SCALE * l.tau) / Math.max(mu, 0.02))), 1e-4)) / DIRECT_SCALE; });
       S.mean.value.set(...m);
     },
-    dispose() { target.dispose(); quad.material.dispose(); map.value = lookup.blank; S.on.value = 0; S.drawn.value = 0; },
+    dispose() { target.dispose(); quad.material.dispose(); map.value = lookup.blank; if (lookup.swapped) lookup.swapped(); S.on.value = 0; S.drawn.value = 0; },
     /** Use the map (1) or not (0: no cloud; the lookup is skipped). */
     set on(v) { S.on.value = v ? 1 : 0; },
   };
