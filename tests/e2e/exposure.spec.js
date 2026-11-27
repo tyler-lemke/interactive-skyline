@@ -43,7 +43,9 @@ test('scrubbing noon to midnight to noon: no frame jumps in brightness', async (
   for (let i = 0; i <= 2 * N; i++) {
     const k = i <= N ? i : 2 * N - i;
     await page.evaluate((t) => { const s = window.__skyline; s.clock.set(t); s.invalidate(); }, start + k * STEP);
-    await frames(page, 2);
+    // one frame brings the state and the exposure to the new time (Eye mode lands on the prior at once); the capture
+    // draws the frame it reads (src/render/capture.js). Two frames and the capture's made three renders a step
+    await frames(page, 1);
     luma.push(await meanLuma(page));
   }
   await page.evaluate(() => window.__skyline.tiles.hold(false));
