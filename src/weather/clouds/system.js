@@ -176,9 +176,10 @@ export function createCloudSystem(app) {
   const shaftsAllowed = typeof location === 'undefined' || new URLSearchParams(location.search).get('shafts') !== '0';
   const shafts = shaftsAllowed && app.cloudShadow && app.pipeline && app.pipeline.addStage && renderer.reversedDepthBuffer
     ? createShafts({ atm, cloud: app.cloudShadow.node, cloudMean: app.cloudShadow.meanNode, terrain: app.env.nodes.terrainShadow || null }) : null;
-  let removeShafts = null;
+  let removeShafts = null, shaftsWanted = true;
   function lightShafts(on) {
     if (!shafts) return;
+    on = on && shaftsWanted;
     if (on && !removeShafts) { removeShafts = app.pipeline.addStage(shafts.stage); atm.froxels.uniforms.shafts.value = 1; app.invalidate(); }
     else if (!on && removeShafts) { removeShafts(); removeShafts = null; atm.froxels.uniforms.shafts.value = 0; app.invalidate(); }
     if (on) {
@@ -251,6 +252,10 @@ export function createCloudSystem(app) {
     get shadow() { return shadow; },
     get shells() { return shells; },
     get states() { return states; },
+    /** T6.7: whether the light shafts pass may run (measurements toggle it in one page), and whether it is in the pipeline. */
+    get shaftsAllowed() { return shaftsWanted; },
+    set shaftsAllowed(v) { shaftsWanted = !!v; app.invalidate(); },
+    get shaftsOn() { return !!removeShafts; },
     prepare,
 
     /** Frame step 43. */

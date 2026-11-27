@@ -2,7 +2,7 @@
 // against the sky as well as over the ground. In the cloud system's own chunk, so a clear sky imports, compiles and
 // allocates none of it (C1); added to the pipeline only on High and Ultra, with broken cloud and the Sun up (system.js).
 //
-// At half resolution each pixel's view ray is marched through the lit boundary layer (to the scene's depth, or to the
+// At a quarter of the resolution each pixel's view ray is marched through the lit boundary layer (to the scene's depth, or to the
 // layer's top: the aerosol's, or the lowest cloud base if lower), and at each step the Sun's single-scattered light is
 // weighed with the cloud shadow and the far terrain shadow there, as the haze volume does (src/sky/atmosphere/froxels.js;
 // the same scattering, phase functions and transmittance). The haze volume carries the clouds' area mean while this pass
@@ -10,7 +10,7 @@
 // through that mean, step by step: lit shafts come out brighter than the mean, shadowed air darker, against the sky as
 // over the ground, and the picture keeps its average.
 //
-// Still and stable: the steps are at fixed fractions of each ray (no per-frame or per-pixel noise), the half-resolution
+// Still and stable: the steps are at fixed fractions of each ray (no per-frame or per-pixel noise), the quarter-resolution
 // result is put back by the depth of the four nearest texels (no halo or crawl against towers), and it is drawn only in
 // the frames the loop draws. The exposure is untouched: Eye mode reads no picture, Camera mode's meter reads the scene
 // pass before this stage.
@@ -19,16 +19,23 @@ import {
   getViewPosition, screenSize, floor, fract, mix, rtt,
 } from 'three/tsl';
 
+// measurement overrides (?shSteps= ?shScale= ?shMaxKm= ?shTerrain=0), for choosing the defaults within the budget
+const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+const num = (k, d) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
 /** Steps along each ray: fixed fractions of it. */
-export const SHAFT_STEPS = 32;
+export const SHAFT_STEPS = num('shSteps', 16);
 /** The march stops here (km) whatever the layer: beyond it the volume's mean stands. */
-export const SHAFT_MAX_KM = 40;
+export const SHAFT_MAX_KM = num('shMaxKm', 40);
+/** The march's resolution, a share of the canvas's. */
+export const SHAFT_SCALE = num('shScale', 0.25);
+const TERRAIN = q.get('shTerrain') !== '0';
 
 /**
  * `atm`: the atmosphere (its A, U, luts and froxels); `cloud`, `cloudMean`: node functions of a world position (the
  * cloud shadow lookup's node and meanNode); `terrain`: the far terrain shadow's (env.nodes.terrainShadow), or null.
  */
-export function createShafts({ atm, cloud, cloudMean, terrain = null }) {
+export function createShafts({ atm, cloud, cloudMean, terrain: terrainIn = null }) {
+  const terrain = TERRAIN ? terrainIn : null;
   const { A, U, luts } = atm;
   const F = atm.froxels.uniforms;
   const S = {
@@ -80,17 +87,17 @@ export function createShafts({ atm, cloud, cloudMean, terrain = null }) {
   })();
 
   let half = null;
-  /** The pipeline stage (src/render/pipeline.js): the half-resolution march put back by depth into the scene's colour. */
+  /** The pipeline stage (src/render/pipeline.js): the quarter-resolution march put back by depth into the scene's colour. */
   const stage = {
     at: 'afterScene',
     readsDepth: true, // on WebGPU the multisampled depth is then kept (src/render/pipeline.js bufferPolicy)
     node: ({ color, depth }) => {
-      half = rtt(march(depth), null, null, { resolutionScale: 0.5 });
+      half = rtt(march(depth), null, null, { resolutionScale: SHAFT_SCALE });
       return Fn(() => {
         const st = uv();
         const d = depth.sample(st).r;
-        // the four half-resolution texels around this pixel, each weighed by how near its depth is to this pixel's
-        const size = floor(screenSize.mul(0.5)); // the half-resolution target's (rtt's resolutionScale)
+        // the four quarter-resolution texels around this pixel, each weighed by how near its depth is to this pixel's
+        const size = floor(screenSize.mul(SHAFT_SCALE)); // the march's target's (rtt's resolutionScale)
         const p = st.mul(size).sub(0.5), base = floor(p), f = fract(p);
         const acc = vec4(0).toVar();
         for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
