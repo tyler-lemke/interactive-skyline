@@ -16,6 +16,19 @@
 // nothing it depends on moved skip it.
 import { RenderObjectRefreshType } from 'three/webgpu';
 
+/**
+ * The epoch (bumpSteady): a texture node a steady material reads given a new `value` (a texture swapped, not rewritten)
+ * is none of the things the observer watches, so an object drawn with the old texture bound kept it, with the camera
+ * still, until something else refreshed it (the cloud shadow map replacing its placeholder when the clouds load: a
+ * highlighted tower under the rain read as unshadowed, 8,727 cd/m2 for 1,874, until a repaint or a camera move). Each
+ * object refreshes in full once after the epoch moves; between moves it costs one comparison an object a frame.
+ */
+let epoch = 0;
+/** A texture node that steady (lit) materials read has a new `value`: every steady object refreshes in full once. */
+export function bumpSteady() { epoch++; }
+/** The current epoch (tests). */
+export const steadyEpoch = () => epoch;
+
 /** Context entries the renderer's high-precision matrices add, and the observer treats as unwatchable. */
 const HIGH_PRECISION = ['modelViewMatrix', 'modelNormalViewMatrix'];
 const OTHER_CONTEXT = ['getAO', 'getShadow', 'getGI'];
@@ -30,15 +43,18 @@ export function steadyRefresh(observer, builder) {
   if (!observer.hasNode || observer.hasAnimation || OTHER_CONTEXT.some((k) => c[k])) return observer;
   const highPrecision = HIGH_PRECISION.some((k) => c[k]);
   observer.hasNode = false;
-  if (!highPrecision) return observer;
-  const views = new WeakMap(); // render object -> the view matrix it was last refreshed with
+  const seen = new WeakMap(); // render object -> the epoch it was last refreshed in full at
+  const views = highPrecision ? new WeakMap() : null; // render object -> the view matrix it was last refreshed with
   const needsRefresh = observer.needsRefresh.bind(observer);
   observer.needsRefresh = (renderObject, nodeFrame) => {
     let refresh = needsRefresh(renderObject, nodeFrame);
-    const view = renderObject.camera.matrixWorldInverse;
-    const last = views.get(renderObject);
-    if (!last) { views.set(renderObject, view.clone()); refresh = RenderObjectRefreshType.FULL; }
-    else if (!last.equals(view)) { last.copy(view); refresh = RenderObjectRefreshType.FULL; }
+    if (seen.get(renderObject) !== epoch) { seen.set(renderObject, epoch); refresh = RenderObjectRefreshType.FULL; }
+    if (views) {
+      const view = renderObject.camera.matrixWorldInverse;
+      const last = views.get(renderObject);
+      if (!last) { views.set(renderObject, view.clone()); refresh = RenderObjectRefreshType.FULL; }
+      else if (!last.equals(view)) { last.copy(view); refresh = RenderObjectRefreshType.FULL; }
+    }
     return refresh;
   };
   return observer;
