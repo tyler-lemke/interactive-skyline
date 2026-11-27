@@ -18,6 +18,14 @@ import { boot, frames } from '../helpers/app.js';
 
 test.describe.configure({ timeout: 300_000 });
 const software = () => /software/.test(test.info().project.name);
+// a software rasterizer: a cloudy frame of Las Vegas takes 6 to 8 s there (5 to 9 clear, at load 13 to 15), and each of
+// these tests waits for the clouds to compile, fade in and settle more than once: five of them ran out of 300 s
+test.beforeEach(() => { if (software()) test.setTimeout(900_000); });
+// each settle's time and, if it was still waiting, on what
+test.afterEach(async ({ page }) => {
+  const log = await page.evaluate(() => (window.__cl ? window.__cl.log : null)).catch(() => null);
+  if (log) test.info().annotations.push({ type: 'settles', description: JSON.stringify(log) });
+});
 const updating = () => test.info().config.updateSnapshots === 'all' || test.info().config.updateSnapshots === 'changed';
 
 /** In the page: helpers on window.__cl (freeze a scene, wait for the clouds, aim the camera, probe). */
@@ -25,11 +33,14 @@ async function helpers(page) {
   await page.evaluate(() => {
     const s = window.__skyline;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const log = [];
     window.__cl = {
-      sleep,
+      sleep, log,
       /** until the clouds (if the weather has any) are compiled and faded in and the loop is idle */
       async settle(timeoutMs = 240000) {
         const t0 = performance.now();
+        const entry = { at: Math.round(t0), weather: s.env.state && s.env.state.weather ? s.env.state.weather.clouds.map((c) => c.genus).join('+') || 'clear' : null, ms: null, waiting: null };
+        log.push(entry);
         s.invalidate();
         // the frame the invalidation asks for runs first (the state may already look settled before it)
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -38,11 +49,15 @@ async function helpers(page) {
           const cloudy = s.env.mode === 'clock' && s.env.state.weather.clouds.length > 0;
           if ((s.env.mode !== 'clock' || s.weather) && (!cloudy || (c && c.stats.compiled && c.fade >= 1 && c.settled())) && s.loop.tier === 'idle') {
             // phase 4: the night's lights, its sky-glow volume (the city's light on a cloud base) and the camera's tables
-            if (s.night && s.night.ready) { await s.night.ready(); s.invalidate(); await s.loop.settle(); }
+            if (s.night && s.night.ready) { entry.waiting = 'night'; await s.night.ready(); s.invalidate(); await s.loop.settle(); }
+            entry.ms = Math.round(performance.now() - t0); entry.waiting = null;
             return true;
           }
+          // what it waits for (annotated after the test: a software rasterizer's time goes somewhere)
+          entry.waiting = !(s.env.mode !== 'clock' || s.weather) ? 'weather' : cloudy && !(c && c.stats.compiled) ? 'compile' : cloudy && c.fade < 1 ? `fade ${c.fade.toFixed(2)}` : cloudy && !c.settled() ? 'clouds settling' : `loop ${s.loop.tier}`;
           await sleep(100);
         }
+        entry.ms = Math.round(performance.now() - t0);
         return false;
       },
       /** the camera at pos looking at target, the explore camera's controls and limits stood down */
@@ -109,10 +124,9 @@ test('overcast at noon: 5 to 25 klx on the ground and no Sun disc (T6.2)', async
   console.log('overcast noon', JSON.stringify(r));
   expect(r.overLux).toBeGreaterThan(5000);
   expect(r.overLux).toBeLessThan(25000);
-  // the precondition (the probe does hit the Sun's disc in a clear sky): on SwiftShader the disc does not reach the
-  // probed pixel (15,600 cd/m2 read there, 2e9 on the GPU), so it is checked on the GPU only
-  if (software()) test.info().annotations.push({ type: 'software', description: `clear Sun read ${r.clearSun.toFixed(0)} cd/m2` });
-  else expect(r.clearSun, 'the clear Sun is a disc of 1e8 cd/m2 or more').toBeGreaterThan(1e7);
+  // the precondition: the probe does hit the Sun's disc in a clear sky (SwiftShader drew no disc until the discs were
+  // found by chords, src/sky/atmosphere/skyNode.js; it read 15,600 cd/m2 there, 2e9 on the GPU)
+  expect(r.clearSun, 'the clear Sun is a disc of 1e8 cd/m2 or more').toBeGreaterThan(1e7);
   expect(r.overSun, 'no Sun disc through the overcast').toBeLessThan(5e4);
 });
 
@@ -157,14 +171,15 @@ test('broken cumulus: the cloud shadow covers the cover within 0.1, the GPU map 
     s.env.freeze({ time: '2026-06-21T13:45:00-07:00' });
     await cl.settle();
     const after = c.field.layers[0].displacement.slice();
-    return { cover, cpuShare: shaded / n, mapShare: mapShaded / mapN, worst, within: within / Math.max(compared, 1), compared, moved: Math.hypot(after[0] - before[0], after[1] - before[1]) };
+    return { cover, cpuShare: shaded / n, mapShare: mapShaded / mapN, worst, within: within / Math.max(compared, 1), compared, moved: Math.hypot(after[0] - before[0], after[1] - before[1]), level: s.quality.level };
   });
   console.log('cumulus shadow', JSON.stringify(r));
   expect(Math.abs(r.cpuShare - r.cover)).toBeLessThan(0.1);
   expect(Math.abs(r.mapShare - r.cover)).toBeLessThan(0.1);
   expect(r.compared).toBeGreaterThan(20);
-  // the map takes 8 steps (High), the CPU 64, at texel centres the GPU filters between: most texels within 20 %
-  expect(r.within, 'GPU optical depth against the CPU field, share within 20 %').toBeGreaterThan(0.8);
+  // the map takes 8 steps (High), the CPU 64, at texel centres the GPU filters between: most texels within 20 %. Low
+  // takes 4 (shadowMap.js SHADOW_MAP, for software rendering): 74.7 % within 20 % on SwiftShader, 27 November 2026
+  expect(r.within, 'GPU optical depth against the CPU field, share within 20 %').toBeGreaterThan(r.level === 'low' ? 0.7 : 0.8);
   expect(r.moved).toBeGreaterThan(5000);
 });
 
@@ -298,7 +313,8 @@ test('inside a deck: env.at() says so, and a descent through it has no jump (T6.
 });
 
 test('still: paused, nothing is drawn; playing at real time, the ambient tier', async ({ page }) => {
-  test.skip(software(), 'frame counting needs frames in milliseconds');
+  // (on a software rasterizer too: paused draws nothing and the clouds vote ambient there as well; the playing count is
+  // an upper bound, which slow frames meet)
   await boot(page, 'lv');
   await helpers(page);
   const r = await page.evaluate(async () => {
