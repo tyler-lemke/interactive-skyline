@@ -9,6 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { SCENES, CITIES, sceneName, boot, stage } from '../helpers/app.js';
+import { isolateFor } from '../helpers/isolation.js';
 import { PERF_DIR, UPDATING, GATES, FRAME_SLACK_MS, readJson, writeJsonAt, machineId, quantile, median, round, EDIT_LATENCY } from '../helpers/perf.js';
 
 // Phase 2: the timing tier runs the new renderer on its WebGL2 backend, the backend the ship gate is defined on (the
@@ -19,13 +20,12 @@ const Q = 'backend=webgl&nobench=1&q=high';
 let file, baseline, software, recording, busy = '';
 
 // Cross-origin isolation (on the page only, by the test) raises performance.now() from 0.1 ms to 5 us resolution.
-test.beforeEach(async ({ page }) => {
+// The document and the dedicated workers' scripts (tests/helpers/isolation.js): isolated on the document alone, the page
+// could not load a worker, and every test here measured the main thread's fallback (until the night's eighth pass).
+test.beforeEach(async ({ page }, testInfo) => {
   // a software rasterizer: a frame takes seconds (fewer frames are measured there, and even so a scene takes minutes)
   if (software) test.setTimeout(900_000);
-  await page.route((url) => url.pathname === '/', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } });
-  });
+  await isolateFor(page, testInfo);
 });
 
 test.beforeAll(async ({ browser }) => {
@@ -217,13 +217,6 @@ const NIGHT_ARRIVAL_TASK_MS = 100;
 test('the night\'s arrival: playing at 60 times across sunset, no main-thread task over the limit', async ({ page }) => {
   test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
   test.setTimeout(420_000); // three and a half minutes of the clock at 60 times, and the boot
-  // the page is cross-origin isolated (beforeEach, on the document only): a dedicated worker's script must then carry
-  // COEP too, or it does not load, and the sky glow's volume falls back to the main thread (2.1 to 2.9 s in one task,
-  // measured: the night's eighth pass). The night's workers get the header here; the other timing tests are as they were
-  await page.route((url) => /worker/i.test(url.pathname) && url.pathname.endsWith('.js'), async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), 'cross-origin-embedder-policy': 'require-corp' } });
-  });
   await boot(page, 'lv', Q);
   const r = await page.evaluate(async () => {
     const s = window.__skyline, sleep = (ms) => new Promise((res) => setTimeout(res, ms));

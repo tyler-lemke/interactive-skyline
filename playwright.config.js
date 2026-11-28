@@ -86,7 +86,7 @@ export default defineConfig({
     {
       // this machine's GPU, headless (on macOS through Metal); timing only, one worker
       name: 'gpu',
-      testMatch: /perf\.timing\.spec\.js/,
+      testMatch: /perf\.timing\.spec\.js|00-timing-workers\.check\.js/,
       retries: 2, // a noisy measurement passes when taken again; a real slowdown does not (helpers/perf.js, GATES)
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: GPU } },
@@ -94,7 +94,7 @@ export default defineConfig({
     {
       // the classic renderer against the new one, interleaved in one run, on this machine's GPU (pnpm test:perf:ab)
       name: 'gpu-ab',
-      testMatch: /perf\.ab\.spec\.js|bench\.spec\.js|webgpu\.spec\.js/,
+      testMatch: /perf\.ab\.spec\.js|bench\.spec\.js|webgpu\.spec\.js|00-timing-workers\.check\.js/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: [...GPU, ...WEBGPU] } },
     },
@@ -111,7 +111,7 @@ export default defineConfig({
     {
       // the timing suite on SwiftShader: recorded, and gated only at 2x
       name: 'software-timing',
-      testMatch: /perf\.timing\.spec\.js/,
+      testMatch: /perf\.timing\.spec\.js|00-timing-workers\.check\.js/,
       retries: 2, // a noisy measurement passes when taken again; a real slowdown does not (helpers/perf.js, GATES)
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: SOFTWARE } },
@@ -141,7 +141,7 @@ export default defineConfig({
       // the drive's own per-frame JavaScript, on this machine's GPU like the other timing (pnpm test:perf:drive):
       // on SwiftShader a settled cabin frame draws the world four times and the test does not finish
       name: 'drive-timing',
-      testMatch: /\.perf\.spec\.js$/,
+      testMatch: /\.perf\.spec\.js$|00-timing-workers\.check\.js$/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: GPU } },
     },
@@ -165,7 +165,7 @@ export default defineConfig({
     {
       // Fly's own per-frame JavaScript, a frame's counts and the flight chunk's size, on this machine's GPU, alone
       name: 'flight-timing',
-      testMatch: /e2e\/flight\/timing\.gpu\.spec\.js$/,
+      testMatch: /e2e\/flight\/timing\.gpu\.spec\.js$|00-timing-workers\.check\.js$/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: [...GPU, ...WEBGPU] } },
     },
