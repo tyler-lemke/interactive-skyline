@@ -216,6 +216,7 @@ test('Camera mode: exposure settles after a pan from the Strip to the dark west'
 const NIGHT_ARRIVAL_TASK_MS = 100;
 test('the night\'s arrival: playing at 60 times across sunset, no main-thread task over the limit', async ({ page }) => {
   test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
+  test.setTimeout(420_000); // three and a half minutes of the clock at 60 times, and the boot
   await boot(page, 'lv', Q);
   const r = await page.evaluate(async () => {
     const s = window.__skyline, sleep = (ms) => new Promise((res) => setTimeout(res, ms));
