@@ -13,7 +13,9 @@ Nothing starts the tests on a push or a pull request. The `ci` workflow (`.githu
 | `pnpm test:e2e:drive` | the drive's browser specs alone, on the GPU | 4 to 5 minutes |
 | `pnpm test:perf:drive` | the drive's own JavaScript per frame | under a minute |
 | `pnpm test:e2e:drive:software` | the drive in software rendering, with its goldens | about 30 minutes |
-| `pnpm test:e2e` | the map in software rendering: goldens, hooks, budgets | hours on a busy machine |
+| `pnpm test:e2e` | the map in software rendering: its goldens and the checks written for a software rasterizer | about 10 minutes |
+| `pnpm test:e2e:software:full` | every map spec in software rendering; on request | about 5 hours |
+| `pnpm test:plan` | which of these a change needs, from what changed (`tools/test-plan.mjs`) | seconds |
 
 Start the browser commands from a normal shell. From a sandboxed shell on macOS the browser silently gets software rendering, and the GPU projects then fail at once.
 

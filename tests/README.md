@@ -6,8 +6,10 @@ Tests run locally. Nothing starts them on a push or a pull request: the `ci` wor
 |---|---|---|
 | `pnpm test:unit` | Vitest: `src/core`, extrusion, the sky data readers and their committed files, cities.json shape, source hygiene, the landmark tool, upper bounds on hot code; the drive's frame, terrain and patches, road net, routes, journey, rig and cabin, signs, corridor, traffic, lights (beam, retroreflection, lamps, pools), screens, weather and UI formatting; the data credits (`credits.test.js`) | locally |
 | `pnpm test:py` | pytest (through [uv](https://docs.astral.sh/uv/), Python 3.12, `tests/python/requirements.txt`) on every data pipeline in `scripts/`, in one folder, `tests/python/`: plan 01's parsers, encoders and committed sky, star, lamp, night-light and aerosol outputs against their sidecars; the drive's Python twins (frame, heights, ground, roads, interchanges, layers, roadside, barriers, routes, terrain patch, traffic, valley traffic, corridor and its overrides, billboards, lamp packing, beam maps). Never the network. About 90 s (the first run also builds the environment) | locally |
-| `pnpm test:e2e` | Playwright on SwiftShader, the map's project (`webgl2-software`, below): goldens, the `window.__skyline` contract, the buildless boot, the deterministic performance budgets | locally |
-| `pnpm test:e2e:gpu` | the functional browser specs on this machine's GPU: the map's (`gpu-functional`) and the drive's (`drive-gpu`), everything but the goldens, which are compared only on SwiftShader. The quick local run; not a substitute for `pnpm test:e2e` before a merge | locally only |
+| `pnpm test:e2e` | Playwright on SwiftShader, the map's project (`webgl2-software`, below): the goldens, the checks written for a software rasterizer, the benchmark's choice there. About 10 minutes | locally |
+| `pnpm test:e2e:software:full` | every map spec on SwiftShader (`software-full`): about 5 hours on two workers. On request: `pnpm test:plan` says when a change needs it | locally |
+| `pnpm test:plan` | reads what changed (against the default branch, or `--base <ref>`, or `--files a b c`) and says which suites that needs, each with its command, a rough time and the files that brought it in (`tools/test-plan.mjs`; `--run` runs them in order) | locally |
+| `pnpm test:e2e:gpu` | the functional browser specs on this machine's GPU: the map's (`gpu-functional`) and the drive's (`drive-gpu`), everything but the goldens, which are compared only on SwiftShader (`pnpm test:e2e`). About 45 minutes | locally only |
 | `pnpm test:e2e:drive` | Drive mode on this machine's GPU (`drive-gpu`), on the WebGPU backend: every drive spec, no goldens. About 20 minutes | locally only |
 | `pnpm test:e2e:drive:software` | Drive mode on SwiftShader (`drive-software`), the WebGL2 backend: the goldens, every route, the logarithmic depth buffer. About 30 minutes on a quiet machine (below) | locally |
 | `pnpm test` | `test:unit`, then `test:e2e` | |
@@ -27,7 +29,8 @@ Every run builds the current checkout first, into `SKYLINE_DIST` (default `dist`
 
 | Project | Specs | Where, and notes |
 |---|---|---|
-| `webgl2-software` | the map's: `baseline` (goldens), `hooks`, `interactions`, `buildless`, `perf.budgets`, and the other map specs | SwiftShader, 1280 x 800. locally |
+| `webgl2-software` | what only a software rasterizer can say: `baseline` (the goldens, recorded on it), `softwareRenderer` (the checks written for it), `bench` (the benchmark's choice there). 12 tests | SwiftShader, 1280 x 800. locally, about 10 minutes |
+| `software-full` | every map spec, as `webgl2-software` ran them until 28 November 2026 (296 tests; a boot alone takes 45 s there and a frame 2 to 5 s) | SwiftShader. On request (`pnpm test:e2e:software:full`), about 5 hours |
 | `gpu-functional` | the map's functional specs (all but goldens, timing and the drive's) | this machine's GPU, WebGL2 backend. Locally |
 | `drive-gpu` | every drive spec: `drive.spec.js` (motion, seeking, the reveal, an address, hiding a building, Map and back), `routes.spec.js` (each route opened cold, route switching and GPU memory), `drive-ui.spec.js` (route bar, picker, popovers, links, the phone layout), `drive-cabin.spec.js` (the cabin's depth, instruments, inputs, mirrors, rain on the glass), `drive-quality.spec.js` (the quality level held while driving), `drive-depth.spec.js` (a logarithmic depth buffer) | this machine's GPU, WebGPU backend (`drive-depth` asks for WebGL2). No goldens. Locally |
 | `drive-software` | `drive.spec.js` (with its canvas goldens), `routes.spec.js`, `drive-depth.spec.js` | SwiftShader, the WebGL2 backend. Locally (about 30 minutes: 6, 17 and 7); `drive-depth` is also a job of the `ci` workflow, for when that is started by hand. See below for what is left to the GPU and why |
@@ -40,18 +43,24 @@ agent's shell, for one) gets no GPU and falls back to SwiftShader without a word
 what it claims. The drive's projects check the backend they got (`metadata.backend` in the config,
 `tests/helpers/drive.js` `expectBackend`) and fail at once if it is the wrong one.
 
-### Before a pull request
+### What to run, and when
 
-On a quiet machine, from a shell that can reach the GPU (times on an Apple M4, 10 cores):
+`pnpm test:plan` answers this for the change in hand: it follows the source's own imports from the map's, Drive's and Fly's entry points, so a module only Drive reaches needs Drive's suites and one the map reaches needs every mode's. The tiers it chooses from (times on an Apple M4, 10 cores, a quiet machine, from a shell that can reach the GPU):
 
-| Command | About |
-|---|---|
-| `pnpm test:unit` | under a minute |
-| `pnpm test:py` | 1.5 minutes (the first run also builds its Python environment) |
-| `pnpm test:e2e:gpu` | the map's functional specs, then every drive spec (about 20 minutes of it) |
-| `pnpm test:perf:drive` | under a minute |
-| `pnpm test:e2e` | the map on SwiftShader: hours on a busy machine (see `gpu-functional` above) |
-| `pnpm test:e2e:drive:software` | 30 minutes; needed when the drive's picture changes (its goldens) |
+| Tier | Commands | About | When |
+|---|---|---|---|
+| Always | `pnpm test:unit` | 30 s | any change to source, data or tests |
+| | `pnpm test:py` | 1.5 minutes (the first run also builds its Python environment) | Python, data and models |
+| A regular run | `pnpm test:e2e:gpu` | 45 minutes | what the map reaches (most of `src/sky`, `src/weather`, `src/render`, `src/env`): the map's and Drive's functional specs on the GPU |
+| | `pnpm test:flight:gpu` | 7 minutes | Fly, and what the map reaches |
+| | `pnpm test:e2e` | 10 minutes | the map's goldens on SwiftShader |
+| | `pnpm test:e2e:drive:software` | 70 minutes | Drive's goldens on SwiftShader: what Drive reaches, and what the map reaches |
+| | `pnpm test:perf:ab`, `pnpm test:perf`, `pnpm test:perf:drive`, `pnpm test:perf:flight` | 20 minutes together, nothing else running | what the map, Drive or Fly reaches |
+| On request | `pnpm test:e2e:software:full`, `pnpm test:e2e:flight`, `pnpm test:webgpu`, `pnpm test:perf:software` | 5 hours, 82, 16 and 24 minutes | how the renderer or its backend is chosen (`src/render/renderer.js`, `setupQuality.js`), a dependency's version |
+
+Why the software matrix is on request (the owner's decision, 28 November 2026): on SwiftShader every test pays 45 s for its boot and 2 to 5 s a frame, and in the last full run every failure seen only there was a test's assumption about how fast frames arrive, not a fault in the app. What a software rasterizer alone can say (the goldens, its own checks) stays in every regular run. The GPU's Drive project runs the WebGPU backend, so it does not prove the WebGL2 fallback that `drive-software` and `software-full` draw with: that is what the on-request tier is for.
+
+A pull request lists what ran on its head commit, and what did not and why (`CLAUDE.md`). Wall-clock limits live in the timing projects only (`perf.timing.spec.js`, `*.perf.spec.js`), which want a quiet machine; a functional spec counts what was built, drawn or asked for.
 
 ## Golden images
 

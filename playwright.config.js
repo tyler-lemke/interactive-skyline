@@ -2,6 +2,10 @@
 //
 // Projects
 //   webgl2-software  Chromium on SwiftShader (software WebGL2). Deterministic enough for goldens; the one CI runs.
+//                    What only a software rasterizer can say, in about ten minutes (pnpm test:e2e): the map's
+//                    reference pictures, the checks written for it, the benchmark's choice there.
+//   software-full    Every map spec on SwiftShader, about five hours on two workers (pnpm test:e2e:software:full).
+//                    On request: `node tools/test-plan.mjs` says when a change needs it.
 //   gpu              Chromium on this machine's GPU. Local only: timing budgets (pnpm test:perf).
 //   gpu-functional   The map's functional specs on this machine's GPU. Local only: a fast run of everything but the goldens.
 //   software-timing  The timing suite on SwiftShader, gated at 2x (pnpm test:perf:software).
@@ -14,7 +18,9 @@
 //   flight-gpu       The same specs, and the ones named *.gpu.spec.js, on this machine's GPU (pnpm test:flight:gpu).
 //
 // Several runs at once in one checkout (the plans are built by agents working side by side): give each its own
-// build folder and port, SKYLINE_DIST=dist-<name> SKYLINE_PORT=<port>.
+// build folder, port and results folder, SKYLINE_DIST=dist-<name> SKYLINE_PORT=<port> and --output=test-results-<name>
+// (a run empties its results folder when it starts: a second run started on the default one deleted the traces of
+// the tests the first had under way, and they failed on closing, 28 November 2026).
 //
 // The GPU projects need a browser that can reach the GPU: on macOS one started from a sandboxed process (an agent's
 // shell, for one) silently gets SwiftShader instead. The drive's projects check their backend (tests/helpers/drive.js).
@@ -61,11 +67,26 @@ export default defineConfig({
   },
   projects: [
     {
+      // What only a software rasterizer can say: the map's reference pictures (recorded on it, per platform), the checks
+      // written for it (softwareRenderer.spec.js), and the fill-rate benchmark's choice there (bench.spec.js runs here,
+      // briefly, on purpose). Until 28 November 2026 this project ran every map spec: 293 tests, five hours on two
+      // workers, a boot alone 45 s and a frame 2 to 5 s. Those run on the GPU (gpu-functional) and, on request, here
+      // (software-full, below).
       name: 'webgl2-software',
-      // bloom.bench is a GPU timing comparison (gpu-ab's); bench.spec.js runs here, briefly, on purpose
-      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js|bloom\.bench\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/, /e2e\/flight\//],
+      testMatch: /(baseline|softwareRenderer|bench)\.spec\.js$/,
+      testIgnore: /bloom\.bench\.spec\.js$/,
       // software frames take seconds, and under load from other work a test can run out of time: one more try, and
       // the report then lists it as flaky. A wrong image or count fails both tries.
+      retries: 1,
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
+        launchOptions: { args: SOFTWARE } },
+    },
+    {
+      // Every map spec on SwiftShader, as webgl2-software ran them until 28 November 2026 (pnpm test:e2e:software:full).
+      // For a change to how the renderer or its backend is chosen, or to a dependency (tools/test-plan.mjs names them).
+      // bloom.bench is a GPU timing comparison (gpu-ab's).
+      name: 'software-full',
+      testIgnore: [/perf\.(timing|ab)\.spec\.js|webgpu\.spec\.js|bloom\.bench\.spec\.js/, /\.perf\.spec\.js$/, /(drive[\w.-]*|routes)\.spec\.js$/, /e2e\/flight\//],
       retries: 1,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
         launchOptions: { args: SOFTWARE } },

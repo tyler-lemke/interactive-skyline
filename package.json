@@ -12,6 +12,8 @@
     "test:live": "vitest run --config tests/live/vitest.config.js",
     "test:py": "uv run --python 3.12 --with-requirements tests/python/requirements.txt pytest -q tests/python",
     "test:e2e": "playwright test --project=webgl2-software",
+    "test:e2e:software:full": "playwright test --project=software-full",
+    "test:plan": "node tools/test-plan.mjs",
     "test:e2e:drive": "playwright test --project=drive-gpu",
     "test:e2e:drive:software": "playwright test --project=drive-software",
     "test:e2e:gpu": "playwright test --project=gpu-functional --project=drive-gpu",

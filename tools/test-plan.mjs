@@ -62,8 +62,7 @@ export const SUITES = [
     whenNeeded: OPT_IN() },
 ];
 function OPT_IN() {
-  return 'how the renderer and its backends are chosen, the Playwright configuration, the test helpers, and ' +
-    'dependency versions (opt-in)';
+  return 'how the renderer and its backends are chosen, and dependency versions (opt-in)';
 }
 
 const SHARED = ['unit', 'map-gpu', 'drive-gpu', 'fly-gpu', 'map-software', 'drive-software',
@@ -104,10 +103,13 @@ export const RULES = [
   // backend in every mode, on the GPU and in software.
   { match: ['src/render/renderer.js', 'src/render/setupQuality.js'], suites: FULL,
     why: 'chooses the renderer, its backend and the quality level: every backend on every project' },
-  // Which specs each project runs, and how its browser starts.
-  { match: ['playwright.config.js'], suites: FULL, why: 'decides what every Playwright project runs and how' },
-  // Shared by the browser specs of every project.
-  { match: ['tests/helpers/**'], suites: FULL, why: 'a helper of the browser specs of every project' },
+  // Which specs each project runs, how its browser starts, and what every browser spec is written with. The projects
+  // of a regular run use the same configuration and helpers on the GPU and on SwiftShader (the reference pictures), so
+  // they show a mistake in either; the opt-in matrix would repeat that for seven hours (the owner's call, 28 November
+  // 2026: full runs for what only they can show). Run it by hand after a change to the software projects' own flags
+  // or timeouts.
+  { match: ['playwright.config.js'], suites: SHARED, why: 'decides what every Playwright project runs and how' },
+  { match: ['tests/helpers/**'], suites: SHARED, why: 'a helper of the browser specs of every project' },
   // A dependency (three, Vite, Playwright and its browser) or Node itself can change behaviour anywhere.
   { match: ['pnpm-lock.yaml', '.nvmrc'], suites: FULL, why: 'a dependency or Node version' },
   { match: ['package.json'], how: 'packageJson', why: 'package.json' },
@@ -339,9 +341,13 @@ function packageVerdict(ctx) {
     .filter((n) => (current.scripts || {})[n] !== (base.scripts || {})[n]);
   const parts = [];
   for (const n of names) {
-    const ids = ctx.suites.filter((s) => s.script === n).map((s) => s.id);
+    // a regular suite whose command changed is run; an opt-in one (hours on SwiftShader) is not planned for its
+    // command's sake: its listing shows the command starts
+    const mine = ctx.suites.filter((s) => s.script === n);
+    const ids = mine.filter((s) => !s.optIn).map((s) => s.id);
     if (ids.length) parts.push({ suites: ids, why: `its package.json script "${n}" changed` });
-    else ctx.notes.add(`package.json script "${n}" changed; no planned suite runs it (run it by hand if it matters)`);
+    for (const o of mine.filter((s) => s.optIn)) ctx.notes.add(`package.json script "${n}" changed: an opt-in suite, not planned for that alone; \`${o.command} --list\` shows it starts`);
+    if (!mine.length) ctx.notes.add(`package.json script "${n}" changed; no planned suite runs it (run it by hand if it matters)`);
   }
   return parts.length ? parts : [{ suites: [], why: `only scripts no suite runs changed (${names.join(', ')})` }];
 }

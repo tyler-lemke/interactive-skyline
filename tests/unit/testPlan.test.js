@@ -63,10 +63,10 @@ describe('the acceptance cases', () => {
     expect(p.decisions[0].parts[0].via).toMatch(/^src\/main\.js → .*src\/sky\/atmosphere\/froxels\.js$/);
   });
 
-  it('7. how the renderer is chosen, the Playwright configuration, the helpers, a dependency: the full matrix too', () => {
-    for (const f of ['src/render/renderer.js', 'src/render/setupQuality.js', 'playwright.config.js', 'tests/helpers/app.js', 'pnpm-lock.yaml']) {
-      same(plan(f), FULL);
-    }
+  it('7. how the renderer is chosen, a dependency: the full matrix too; the Playwright configuration and the helpers: a regular run', () => {
+    for (const f of ['src/render/renderer.js', 'src/render/setupQuality.js', 'pnpm-lock.yaml']) same(plan(f), FULL);
+    // (the regular run's projects use the same configuration and helpers on the GPU and on SwiftShader)
+    for (const f of ['playwright.config.js', 'tests/helpers/app.js']) same(plan(f), SHARED);
     const pkg = repo.packageJson.current;
     const withBase = (current) => planTests(['package.json'], { ...repo, packageJson: { current, base: pkg } });
     same(withBase({ ...pkg, dependencies: { ...pkg.dependencies, three: '0.188.0' } }), FULL);
@@ -77,6 +77,10 @@ describe('the acceptance cases', () => {
     expect(other.plan).toEqual([]);
     expect(other.notes.join(' ')).toMatch(/"bench" changed/);
     // no base to compare with: a dependency may have changed
+    // an opt-in suite's own script: a note, not five hours on SwiftShader
+    const optIn = withBase({ ...pkg, scripts: { ...pkg.scripts, 'test:e2e:software:full': 'playwright test --project=software-full --workers=1' } });
+    expect(optIn.plan.map((e) => e.id)).not.toContain('full-software');
+    expect(optIn.notes.join(' ')).toMatch(/test:e2e:software:full.*opt-in/);
     const unknown = planTests(['package.json'], { ...repo, packageJson: { current: pkg, base: undefined } });
     same(unknown, FULL);
     expect(unknown.plan.every((e) => e.caution)).toBe(true);
@@ -190,7 +194,7 @@ describe('the rest of the rules', () => {
   });
 
   it('warns when a suite\'s script is missing from package.json', () => {
-    const p = planTests(['playwright.config.js'], { ...repo, scripts: { ...repo.scripts, 'test:webgpu': undefined } });
+    const p = planTests(['pnpm-lock.yaml'], { ...repo, scripts: { ...repo.scripts, 'test:webgpu': undefined } });
     expect(p.warnings.join(' ')).toMatch(/no script "test:webgpu"/);
   });
 });
