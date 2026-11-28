@@ -34,6 +34,14 @@ describe('parseMetar', () => {
       { cover: 'BKN', baseAglM: 25000 * FT_M, type: null },
     ]);
     expect(o.remarks).toMatchObject({ virga: true, cb: true, ltg: true, tsBegin: true });
+    // phase 7 (T7.7): the thunderstorm's begin and end minutes: each group, chained, run on into the rain's group
+    expect(o.remarks.tsMarks).toEqual([{ kind: 'E', hh: null, mm: 54 }, { kind: 'B', hh: null, mm: 53 }]);
+    expect(parseMetar('KLAS 230138Z 33012KT 10SM TS BKN080CB 35/12 A2985 RMK AO2 TSB13E38 P0000').remarks.tsMarks)
+      .toEqual([{ kind: 'B', hh: null, mm: 13 }, { kind: 'E', hh: null, mm: 38 }]);
+    expect(parseMetar('KLAS 242021Z 16006KT 10SM -RA BKN100CB 31/20 A2994 RMK AO2 TSE19RAB08 P0000').remarks.tsMarks)
+      .toEqual([{ kind: 'E', hh: null, mm: 19 }]);
+    expect(parseMetar('KLAS 240056Z 16006KT 10SM BKN100 31/20 A2994 RMK AO2 TSB2350E0012').remarks.tsMarks)
+      .toEqual([{ kind: 'B', hh: 23, mm: 50 }, { kind: 'E', hh: 0, mm: 12 }]);
     expect(o.tempC).toBeCloseTo(35, 9);
     expect(o.dewPointC).toBeCloseTo(13.9, 9);
   });

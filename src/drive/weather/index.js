@@ -158,6 +158,8 @@ export async function createWeatherPart(ctx) {
     name: 'weather',
     /** env.weather's state now. */
     state: () => state,
+    /** Tests: the wet road's uniforms (wetRoad.js): wetness per kind, the mirrored sky. */
+    wetUniforms: () => wet.uniforms,
     /** Test hook: a rain rate in mm/h (any; 0 is Clear). Goes through the visit's choice, so the popover follows. */
     setRain(mmPerHour) { chooseRain(Number(mmPerHour)); return state; },
     /** A preset by id ('clear', 'light', 'moderate', 'heavy'). */
@@ -165,7 +167,7 @@ export async function createWeatherPart(ctx) {
     /** Resolves when the last choice is in the weather (plan 01's weather loads on demand). */
     whenApplied: () => Promise.resolve(weather.whenApplied?.()).then(() => { state = weather.state(); return state; }),
     /** Settled once the weather asked for is in force (plan 01's loads on demand): the session waits for it before a shot. */
-    whenSettled: () => part.whenApplied().then(() => app.atmosphere?.whenCpuReady?.()), // and the light for its medium
+    whenSettled: () => part.whenApplied(),
     /** The rain relative to the car (rainMirror.js relativeRain), for the windshield: velocity in the car's frame. */
     rainRelative: () => (pose ? relativeRain(state, pose) : null),
     /** The wet term's uniforms (wetRoad.js), for tests and probes. */

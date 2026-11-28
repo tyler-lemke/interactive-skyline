@@ -119,6 +119,9 @@ export function createCloudNodes() {
     moonOn: rg(0, 'clMoonOn'),
     /** the two maps' means (A, B): the fine samples' value where they are skipped */
     mapMean: rg(new Vector2(0.5, 0.5), 'clMapMean'),
+    /** phase 7: the two brightest flashes now: each one's place (world, y above the ground) and intensity now (cd) */
+    flash: rg(new Vector4(0, 0, 0, 0), 'clFlash'),
+    flash2: rg(new Vector4(0, 0, 0, 0), 'clFlash2'),
     /** High's search steps per slab at most (the stacked slabs share one budget: system.js) */
     hitCap: rg(8, 'clHitCap'),
     /** the fade in and out (0..1), so a newly compiled renderer never pops in */

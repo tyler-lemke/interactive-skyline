@@ -9,6 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { SCENES, CITIES, sceneName, boot, stage } from '../helpers/app.js';
+import { isolateFor } from '../helpers/isolation.js';
 import { PERF_DIR, UPDATING, GATES, FRAME_SLACK_MS, readJson, writeJsonAt, machineId, quantile, median, round, EDIT_LATENCY } from '../helpers/perf.js';
 
 // Phase 2: the timing tier runs the new renderer on its WebGL2 backend, the backend the ship gate is defined on (the
@@ -19,13 +20,12 @@ const Q = 'backend=webgl&nobench=1&q=high';
 let file, baseline, software, recording, busy = '';
 
 // Cross-origin isolation (on the page only, by the test) raises performance.now() from 0.1 ms to 5 us resolution.
-test.beforeEach(async ({ page }) => {
+// The document and the dedicated workers' scripts (tests/helpers/isolation.js): isolated on the document alone, the page
+// could not load a worker, and every test here measured the main thread's fallback (until the night's eighth pass).
+test.beforeEach(async ({ page }, testInfo) => {
   // a software rasterizer: a frame takes seconds (fewer frames are measured there, and even so a scene takes minutes)
   if (software) test.setTimeout(900_000);
-  await page.route((url) => url.pathname === '/', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } });
-  });
+  await isolateFor(page, testInfo);
 });
 
 test.beforeAll(async ({ browser }) => {
@@ -206,4 +206,66 @@ test('Camera mode: exposure settles after a pan from the Strip to the dark west'
   test.info().annotations.push({ type: 'exposure-pan', description: JSON.stringify(r) });
   console.log(JSON.stringify(r));
   expect(software || r.ms < 4000, `settled in ${Math.round(r.ms)} ms (${JSON.stringify(r)})`).toBeTruthy();
+});
+
+// The night's arrival (plan 01, the night's eighth pass, decision 76): playing at 60 times across sunset (+10 to -20
+// degrees, Las Vegas), the longest main-thread task from +9 degrees on, where the night's systems start (the city's
+// lights, the ground's map, the stars, the sky glow's first tables, the beam). Wall time: here, under a timing hold, not
+// in the functional specs (a busy machine stretched a first-rain gate's 144 ms to 1,228). What is built and uploaded in
+// those frames is counted in nightArrival.spec.js. On a real GPU only.
+const NIGHT_ARRIVAL_TASK_MS = 100;
+test('the night\'s arrival: playing at 60 times across sunset, no main-thread task over the limit', async ({ page }) => {
+  test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
+  test.setTimeout(420_000); // three and a half minutes of the clock at 60 times, and the boot
+  await boot(page, 'lv', Q);
+  const r = await page.evaluate(async () => {
+    const s = window.__skyline, sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+    const frames = async (n) => { for (let i = 0; i < n; i++) { s.invalidate(); await new Promise((res) => requestAnimationFrame(res)); } };
+    s.attractions.freeze(47);
+    s.env.freeze({ time: '2026-07-14T19:00:00-07:00', weather: 'clear', seed: 1 });
+    await frames(5); await s.loop.settle(); await sleep(3000); await s.loop.settle();
+    s.env.unfreeze(); s.clock.pause(); s.clock.set(Date.parse('2026-07-14T19:00:00-07:00'));
+    await frames(5); await s.loop.settle(); await sleep(3000); await s.loop.settle();
+    const tasks = [], gaps = [];
+    let from = Infinity, last = null, going = true;
+    const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.startTime >= from) tasks.push({ ms: e.duration, alt: s.env.state.sun.trueAltDeg }); });
+    po.observe({ type: 'longtask', buffered: false });
+    const tick = () => { const now = performance.now(); if (last !== null && now >= from) gaps.push(now - last); last = now; if (going) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    s.clock.setRate(60); s.clock.play();
+    while (s.env.state.sun.trueAltDeg > 9) await new Promise((res) => requestAnimationFrame(res));
+    from = performance.now();
+    while (s.env.state.sun.trueAltDeg > -20) await new Promise((res) => requestAnimationFrame(res));
+    s.clock.pause(); going = false; await sleep(300); po.disconnect();
+    tasks.sort((a, b) => b.ms - a.ms); gaps.sort((a, b) => b - a);
+    return { frames: gaps.length, worstTasks: tasks.slice(0, 5).map((t) => ({ ms: Math.round(t.ms), alt: +t.alt.toFixed(1) })), worstGaps: gaps.slice(0, 5).map(Math.round) };
+  });
+  test.info().annotations.push({ type: 'night arrival at 60x', description: JSON.stringify(r) });
+  const worst = r.worstTasks.length ? r.worstTasks[0].ms : 0;
+  expect(worst, `the longest main-thread task across sunset: ${worst} ms${busy}`).toBeLessThanOrEqual(NIGHT_ARRIVAL_TASK_MS);
+});
+
+// The frame of a weather preset switch (clear to rain, with weather loaded, in the clock state): under 250 ms (phase 6's
+// rule for a weather change). The atmosphere's CPU reference was rebuilt in that frame, 196 to 232 ms; it follows from a
+// worker now (src/sky/atmosphere/cpu.worker.js). Gated here, on this machine's GPU under a timing hold, not in the
+// functional projects, where a shared machine's load sets the time (weather.spec.js asserts what is built in the frame).
+test('a weather preset switch\'s frame', async ({ page }) => {
+  const { routeWeather } = await import('../helpers/weatherRoutes.js');
+  const { loadFixture } = await import('../helpers/weatherFixtures.js');
+  await routeWeather(page, { fixtures: loadFixture('slc', '2023-02-22') });
+  await boot(page, 'slc', { query: Q, weather: false });
+  await page.evaluate(() => window.__skyline.loadWeather());
+  await page.waitForFunction(() => window.__skyline.weather);
+  const ms = await page.evaluate(async () => {
+    const s = window.__skyline, raf = () => new Promise((d) => requestAnimationFrame(d)), out = [];
+    s.env.enterClock(); s.clock.set(Date.parse('2023-02-22T19:00:00Z'));
+    for (const [a, b] of [['clear', 'rain'], ['rain', 'clear'], ['clear', 'overcast'], ['overcast', 'haboob']]) {
+      s.env.freeze({ weather: a }); await s.loop.settle();
+      const t0 = performance.now(); s.env.freeze({ weather: b }); await raf(); out.push(Math.round(performance.now() - t0));
+      await s.loop.settle();
+    }
+    return out;
+  });
+  test.info().annotations.push({ type: 'preset switch frames (ms)', description: JSON.stringify(ms) });
+  for (const m of ms) expect(m, `a preset switch's frame (limit 250 ms)${busy}`).toBeLessThan(250);
 });

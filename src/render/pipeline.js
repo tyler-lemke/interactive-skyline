@@ -12,8 +12,8 @@
 // Stage `beforeScene` render callbacks run before the scene pass. The classic renderer (?renderer=legacy) has no
 // pipeline: createPipeline() returns a stand-in whose render() is renderer.render(scene, camera).
 import { RenderPipeline, RenderTarget, QuadMesh, MeshBasicNodeMaterial, FloatType, RGBAFormat, NearestFilter, NodeUpdateType,
-  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, Vector3 } from 'three/webgpu';
-import { pass, uniform, vec2, vec4, float, texture, mix, renderOutput, saturation, luminance } from 'three/tsl';
+  NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, Vector3, HalfFloatType } from 'three/webgpu';
+import { pass, uniform, vec2, vec4, float, texture, mix, renderOutput, saturation, luminance, rtt } from 'three/tsl';
 import { createBloom } from './bloom.js';
 import { darkEndNode } from './darkEnd.js'; // phase 4
 
@@ -123,13 +123,15 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     target.dispose();
   }
 
+  let staged = null, stagedProbe = null; // phase 7 (T7.4)
   function build() {
     // a new MSAA count: the target is made again (the WebGL2 backend kept the old framebuffer and drew black)
     if (renderer.samples !== builtSamples) scenePass.renderTarget.dispose();
     builtSamples = renderer.samples;
     keepBuffers();
     let color = sceneColor;
-    const inputs = () => ({ color, depth: sceneDepth, bloom: bloom ? bloom.node : vec4(0) });
+    // bloomAt (phase 7, T7.4): the blurred frame at a given uv, for stages after the bloom (null without it)
+    const inputs = () => ({ color, depth: sceneDepth, bloom: bloom ? bloom.node : vec4(0), bloomAt: bloom ? bloom.sample : null });
     const nodeStages = (at) => { for (const s of stages) if (s.at === at && s.node) color = s.node(inputs()); };
     nodeStages('afterScene');
     nodeStages('afterWorld');
@@ -142,6 +144,8 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
       color = vec4(mix(color.rgb, bloom.node.rgb, bloomStrength), color.a);
     } else if (bloom) { bloom.dispose(); bloom = null; }
     nodeStages('afterBloom');
+    // phase 7 (T7.4): what probe(..., { stages: true }) reads, the light after every stage before the display's own steps
+    staged = color; if (stagedProbe) { stagedProbe.material.dispose(); stagedProbe = null; }
     color = vec4(color.rgb.mul(whiteBalance), color.a);
     // phase 4: the night's dark end (src/render/darkEnd.js): what lies far under middle grey is lifted at night
     color = vec4(darkEndNode(color.rgb, { aces: settings.toneMapping === 'aces' }), color.a);
@@ -189,7 +193,7 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
     /** The active view: shadows, atmosphere and exposure follow it. */
     setCamera(c) { scenePass.camera = c; output.needsUpdate = true; },
     /**
-     * Add work to the frame (section 11.8): { id, at, render?(renderer, frame, target), node?({ color, depth, bloom }) }.
+     * Add work to the frame (section 11.8): { id, at, render?(renderer, frame, target), node?({ color, depth, bloom, bloomAt }) }.
      * Returns a function that removes it.
      */
     addStage(stage) {
@@ -243,32 +247,45 @@ export function createPipeline({ renderer, scene, camera, legacy = false, exposu
      * The scene-referred light at a point of the screen (NDC, -1..1), before exposure: { luminanceCdM2, rgb }. Draws
      * a frame first, then copies the pixel to a float target and reads it back.
      */
-    async probe(ndcX, ndcY) {
-      pipeline.render();
-      probeUv.value.set((ndcX + 1) / 2, (1 - ndcY) / 2); // texture rows run from the top of the frame
-      const target = renderer.getRenderTarget();
-      renderer.setRenderTarget(probeTarget);
-      probeQuad.render(renderer);
-      renderer.setRenderTarget(target);
-      const px = await renderer.readRenderTargetPixelsAsync(probeTarget, 0, 0, 1, 1);
-      const k = 1 / (exposure.value || 1);
-      const rgb = [px[0] * k, px[1] * k, px[2] * k];
-      return { luminanceCdM2: lum(...rgb), rgb };
+    async probe(ndcX, ndcY, o = {}) {
+      return (await pipeline.probeMany([[ndcX, ndcY]], o))[0];
     },
-    /** probe() at several points of one frame: [{ luminanceCdM2, rgb }] in the order given ([[ndcX, ndcY], ...]). */
-    async probeMany(points) {
+    /**
+     * probe() at several points of one frame: [{ luminanceCdM2, rgb }] in the order given ([[ndcX, ndcY], ...]).
+     * `o.stages` (phase 7, T7.4): the light after the stages that work in it (through 'afterBloom': the bloom mixed in,
+     * before the white balance and the tone mapping) instead of the scene pass's.
+     */
+    async probeMany(points, o = {}) {
       pipeline.render();
+      let quad = probeQuad;
+      if (o.stages) {
+        // the staged light drawn at the frame's size (its nodes sample at the screen's uv), then sampled at the point
+        if (!stagedProbe) {
+          const t = rtt(staged, null, null, { type: HalfFloatType });
+          const material = new MeshBasicNodeMaterial();
+          material.fragmentNode = vec4(t.sample(probeUv).rgb, float(1));
+          // the stages' own render targets (the reflections' trace, the shafts' march) were drawn by this frame: held
+          // while probing (drawn again from inside this target they came out black)
+          const held = [];
+          staged.traverse((n) => { if (n.isRTTNode) held.push(n); });
+          stagedProbe = { material, quad: new QuadMesh(material), held };
+        }
+        quad = stagedProbe.quad;
+      }
+      const auto = o.stages ? stagedProbe.held.map((n) => n.autoUpdate) : [];
+      if (o.stages) for (const n of stagedProbe.held) n.autoUpdate = false;
       const target = renderer.getRenderTarget(), out = [];
       const k = 1 / (exposure.value || 1);
       for (const [x, y] of points) {
-        probeUv.value.set((x + 1) / 2, (1 - y) / 2);
+        probeUv.value.set((x + 1) / 2, (1 - y) / 2); // texture rows run from the top of the frame
         renderer.setRenderTarget(probeTarget);
-        probeQuad.render(renderer);
+        quad.render(renderer);
         renderer.setRenderTarget(target);
         const px = await renderer.readRenderTargetPixelsAsync(probeTarget, 0, 0, 1, 1);
         const rgb = [px[0] * k, px[1] * k, px[2] * k];
         out.push({ luminanceCdM2: lum(...rgb), rgb });
       }
+      if (o.stages) stagedProbe.held.forEach((n, i) => { n.autoUpdate = auto[i]; });
       return out;
     },
     dispose() { output.dispose(); if (bloom) bloom.dispose(); probeTarget.dispose(); probeMaterial.dispose(); },

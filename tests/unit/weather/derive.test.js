@@ -100,7 +100,8 @@ describe('the medium', () => {
   });
 
   it('humid air scatters more forward; dust is grey and absorbs blue', () => {
-    const dry = presetSample('clear', 0, 620), humid = presetSample('rain', 0, 620), dusty = presetSample('haboob', 0, 620);
+    // (the dusty preset: the haboob's sample is the air ahead of its front since T7.6, the wall carrying its dust)
+    const dry = presetSample('clear', 0, 620), humid = presetSample('rain', 0, 620), dusty = presetSample('dusty', 0, 620);
     const m = (s) => atmosphereMedium(s, { elevationM: 620 });
     expect(m(dry).asymmetryG).toBeCloseTo(0.76 - 0.06 * ((1.4 - 1.3) / 1.2), 6);
     expect(m(humid).asymmetryG).toBeCloseTo(0.82, 6);

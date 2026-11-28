@@ -50,7 +50,14 @@ async function arc(page, { cloudy }) {
       const p = c.position.clone().add(d.multiplyScalar(1e5)).project(c);
       pts.push([p.x, p.y]);
     }
-    const bmp = await createImageBitmap(await s.capture());
+    // the recorder (a capture once came out empty on WebGL2: NaN along the arc, 27 November 2026): the loop's frames and
+    // invalidations around the capture, and what the capture's own draw drew; reported when the arc reads 0 or NaN
+    s.loop.record(true);
+    const before = { frames: s.perf.frames(), compiling: s.renderer.info.programs ? s.renderer.info.programs.length : null };
+    const blob = await s.capture();
+    const drew = { drawCalls: s.renderer.info.render.drawCalls, calls: s.renderer.info.render.calls, triangles: s.renderer.info.render.triangles };
+    const rec = s.loop.record(false);
+    const bmp = await createImageBitmap(blob);
     const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d");
     ctx.drawImage(bmp, 0, 0);
     const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -61,7 +68,14 @@ async function arc(page, { cloudy }) {
       for (let i = 0; i < d.length; i += 4) sum += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
       return sum / 25;
     });
-    return { L, exposure: s.uniforms.exposure.value, loaded: !!s.clouds, shafts: s.atmosphere.froxels.uniforms.shafts.value, aod: s.env.state.weather.aerosol.aod550 };
+    let recorder = null;
+    if (!L.every((v) => v > 0)) {
+      const all = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+      let black = 0;
+      for (let i = 0; i < all.length; i += 4) if (all[i] + all[i + 1] + all[i + 2] === 0) black++;
+      recorder = { black, pixels: all.length / 4, before, drew, loopFrames: s.perf.frames() - before.frames, rec };
+    }
+    return { L, recorder, exposure: s.uniforms.exposure.value, loaded: !!s.clouds, shafts: s.atmosphere.froxels.uniforms.shafts.value, aod: s.env.state.weather.aerosol.aod550 };
   }, { cloudy, R: ARC_DEG });
 }
 
@@ -75,6 +89,13 @@ for (const backend of ['webgpu', 'webgl2']) {
       test.skip((await page.evaluate(() => window.__skyline.perf.gpu().backend)) !== backend, `the browser draws with another backend than ${backend}`);
       out[name] = await arc(page, { cloudy });
       await page.close();
+    }
+    for (const name of ['on', 'off']) {
+      if (out[name].recorder) {
+        const what = JSON.stringify(out[name].recorder, null, 1);
+        console.log(`empty capture (${name}):\n${what}`);
+        test.info().annotations.push({ type: `empty capture (${name})`, description: what });
+      }
     }
     const ratio = out.on.L.map((v, i) => v / out.off.L[i]);
     return { ...out, ratio, lo: Math.min(...ratio), hi: Math.max(...ratio) };

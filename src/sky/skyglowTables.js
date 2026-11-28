@@ -179,6 +179,25 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
   const skyQuad = new QuadMesh(skyMaterial), hazeQuad = new QuadMesh(hazeMaterial);
 
   let lastKey = '', phaseG = NaN;
+  // the two passes' programs, started without blocking the first time the tables are drawn (the technique of
+  // src/render/warmup.js and the stars'): built in that frame they took it 30 to 36 ms each on the WebGL2 backend (the
+  // night's eighth pass). Not in a frame another part has hooked (the clouds', the stars'): the next one
+  let built = false, building = null;
+  function prime() {
+    const P = renderer._pipelines;
+    if (!P || !P.getForRender) { built = true; return true; }
+    if (building) return false;
+    const plain = Object.getPrototypeOf(P).updateForRender;
+    if (P.updateForRender !== plain) return false;
+    const promises = [], prev = renderer.getRenderTarget();
+    P.updateForRender = (renderObject) => P.getForRender(renderObject, promises);
+    try {
+      renderer.setRenderTarget(skyRT); skyQuad.render(renderer);
+      renderer.setRenderTarget(hazeRT); hazeQuad.render(renderer);
+    } finally { P.updateForRender = plain; renderer.setRenderTarget(prev); }
+    building = Promise.all(promises).then(() => { built = true; building = null; });
+    return false;
+  }
   const tables = {
     skyTexture: skyRT.texture,
     hazeTexture: hazeRT.texture,
@@ -193,6 +212,10 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       const key = `${p[0]},${p[1]},${p[2]}|${volumeVersion}|${medium.ray},${medium.mieSca},${medium.mieExt},${medium.mieH},${medium.mieTop},${medium.bgSca},${medium.g}`;
       if (key === lastKey) return false;
       if (medium.g !== phaseG) {
+        // the phase table comes from the sky glow's worker with its first result for this medium (G.seedPhaseTable):
+        // made here it took the frame that first drew the tables 40 to 85 ms (the night's eighth pass). Until it is in,
+        // a first table waits (skipped: drawn at a later frame); a new medium's waits with the last tables shown
+        if (!G.hasPhaseTable(medium.g) && typeof Worker !== 'undefined') { tables.skipped = true; return false; }
         phaseG = medium.g;
         const pt = G.phaseTable(medium.g), d = phaseTex.image.data;
         for (let a = 0; a < PT_G; a++) for (let b = 0; b < PT_MU; b++) {
@@ -213,6 +236,7 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       // the key is kept only once both made a draw call, else the tables are drawn again at the next frame (an empty
       // table kept under its key left the dome and the haze without the city's glow until the camera moved: High in
       // the rain preset at night, 0.00006 against 0.78 cd/m2 three degrees up)
+      if (!built && !prime()) { tables.skipped = true; return false; }
       const before = renderer.info.render.drawCalls;
       renderer.setRenderTarget(skyRT); skyQuad.render(renderer);
       renderer.setRenderTarget(hazeRT); hazeQuad.render(renderer);
@@ -223,6 +247,11 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       tables.passes++;
       return true;
     },
+    /**
+     * Start the passes' programs now, outside any frame (their node graphs are built here, synchronously: 50 to 60 ms
+     * that the first night frame paid on top of its render; the night's eighth pass). False if they could not start.
+     */
+    prime: () => built || !!building || prime(),
     dispose() { skyRT.dispose(); hazeRT.dispose(); phaseTex.dispose(); skyMaterial.dispose(); hazeMaterial.dispose(); },
   };
   return tables;

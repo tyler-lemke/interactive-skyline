@@ -52,6 +52,29 @@ describe('the user choice', () => {
   });
 });
 
+describe('a hold (Drive)', () => {
+  it('the render scale the governor lowered during a hold is handed back when it ends', () => {
+    const scales = [];
+    const q = createQuality({ backend: 'webgl2', detected: { level: 'high', reasons: [] }, apply: (p, s) => scales.push(s) });
+    q.hold(true);
+    // slow frames for three seconds: the scale comes down, the level is held
+    for (let t = 0; t < 3000; t += 16.7) q.frame(t, 40);
+    expect(q.level).toBe('high');
+    expect(q.renderScale).toBeLessThan(1);
+    q.hold(false);
+    expect(q.renderScale).toBe(1);
+    expect(scales.at(-1)).toBe(1);
+    // and the governor starts from it: slow frames on the map lower it again
+    for (let t = 3000; t < 6000; t += 16.7) q.frame(t, 40);
+    expect(q.renderScale).toBeLessThan(1);
+  });
+  it('a chosen level is not touched, and a scale already at the entry\'s stays', () => {
+    const q = createQuality({ backend: 'webgl2', detected: { level: 'high', reasons: [] }, choice: 'high' });
+    q.hold(true); q.hold(false);
+    expect(q.renderScale).toBe(1);
+  });
+});
+
 describe('the governor', () => {
   const run = (g, fromMs, toMs, frameMs, events) => {
     for (let t = fromMs; t < toMs; t += 16.7) { const r = g.feed(t, frameMs); if (r) events.push({ t: Math.round(t), ...r }); }

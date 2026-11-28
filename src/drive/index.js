@@ -39,7 +39,7 @@ function contextOf(app, { terrainData }) {
   return {
     city, cityId, DATA: `/data/${cityId}`, scene, camera, controls, renderer, canvas, settings, invalidate, tall,
     /** plan 01's contract (section 11): the clock, the timeline, the environment, quality, the pipeline, the loop */
-    plan01: { clock: app.clock, timeline: app.timeline, env: app.env, quality: app.quality, pipeline: app.pipeline, loop: app.loop, weather: () => app.loadWeather?.() ?? null }, // weather: plan 01's weather service, loaded on demand (the drive's weather, decision 9)
+    plan01: { clock: app.clock, timeline: app.timeline, env: app.env, quality: app.quality, pipeline: app.pipeline, loop: app.loop, weather: () => app.loadWeather?.() ?? null, atmosphereReady: () => app.atmosphere?.whenCpuReady?.() }, // weather: plan 01's weather service, loaded on demand (the drive's weather, decision 9)
     /** the app's event bus (src/app/events.js): 'buildings:changed' after a hide, show or move, 'buildings:rebuilt' */
     events,
     /** { active, focus, holding }: the seam main.js reads (see the top of this file) */
@@ -503,6 +503,8 @@ export function initDrive(app, loaded) {
     glance(name) { need().rig.glance(name); invalidate(); },
     /** The cabin part: { model, readout, mirrors, windshield, cabinScene, cabinCamera, ... }, or null without it. */
     cabin: () => (session ? session.part('cabin') : null),
+    /** A part by name (tests and tools: 'lamps', 'traffic', ...), or null. */
+    part: (name) => (session ? session.part(name) : null),
     /** The camera's offset from the path, in the path's frame (right, up, forward), metres. */
     eyeOffset() {
       const sn = need(), p = sn.pose, e = sn.poseNumbers().eye; // the eye for this pose and moment, as the next frame draws it

@@ -96,6 +96,36 @@ function reportsAround(obs, t) {
   return { before: b, after: a, nearest, prevDir };
 }
 
+/**
+ * Phase 7 (T7.7): whether a thunderstorm is at the station at t by the begin and end remarks of the reports within
+ * TS_MARK_WINDOW_MS of t (a report states the minute its storm began or ended: TSB12 in the 19:13 special, TSE19 in the
+ * 20:21 one), the latest event at or before t deciding (or, with none before, the next one after: an end means it was
+ * on). null when no report near t marks one: then the present weather decides, as before. The nearest report's present
+ * weather alone switched at the midpoint between reports, up to half an hour from the remark (24 July 2003: the storm
+ * ended at 19:52 by it, 20:19 by the remark).
+ */
+export const TS_MARK_WINDOW_MS = 2 * H;
+function markTime(o, mk) {
+  const d = new Date(o.t);
+  let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), mk.hh ?? d.getUTCHours(), mk.mm);
+  if (t > o.t + MIN) t -= mk.hh === null ? H : 24 * H; // a minute after the report: the hour (day) before
+  return t;
+}
+export function thunderAtStation(obs, t) {
+  if (!obs || !obs.length) return null;
+  let last = null, next = null;
+  for (const o of obs) {
+    if (Math.abs(o.t - t) > TS_MARK_WINDOW_MS || !o.remarks || !o.remarks.tsMarks || !o.remarks.tsMarks.length) continue;
+    for (const mk of o.remarks.tsMarks) {
+      const e = { kind: mk.kind, t: markTime(o, mk) };
+      if (e.t <= t) { if (!last || e.t > last.t) last = e; } else if (!next || e.t < next.t) next = e;
+    }
+  }
+  if (last) return last.kind === 'B';
+  if (next) return next.kind === 'E';
+  return null;
+}
+
 /** A field of the bracketing reports at t: interpolated when both have it, else the nearest's, else null. */
 function obsField(r, t, k, angle = false) {
   const { before: b, after: a, nearest } = r;
@@ -207,8 +237,12 @@ export function fuse(series, t, { groundM, climatology = null }) {
   // present weather and remarks of the nearest report
   const wx = rep ? rep.wx.join(' ') : '';
   const remarks = rep ? rep.remarks : {};
-  const tsHere = /(^|\s)[-+]?TS/.test(wx);
-  let flash = /(^|\s)\+TS/.test(wx) ? 20 : tsHere ? 6 : /VCTS/.test(wx) || remarks.ltg || remarks.ts ? 1 : 0;
+  // a thunderstorm at the station: by the begin and end remarks near t when there are any (phase 7, T7.7), else by the
+  // nearest report's present weather (+TS: heavy); a TS the remarks have ended is thunder nearby
+  const marked = r ? thunderAtStation(series.observations, t) : null;
+  const tsWx = /(^|\s)[-+]?TS/.test(wx);
+  const tsHere = marked ?? tsWx;
+  let flash = tsHere ? (/(^|\s)\+TS/.test(wx) ? 20 : 6) : /VCTS/.test(wx) || remarks.ltg || remarks.ts || tsWx ? 1 : 0;
   if (!rep && m) flash = m.weatherCode >= 95 ? 6 : (m.capeJKg ?? 0) > 800 && (m.precipMm ?? 0) > 0 ? 2 : 0;
   const thunder = flash > 0;
   const convective = /SH|TS/.test(wx) || !!remarks.tcu || !!remarks.cb || (!rep && (mv('showersMm', 0) > 0 || thunder));

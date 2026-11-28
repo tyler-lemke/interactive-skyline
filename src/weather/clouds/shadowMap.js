@@ -24,8 +24,19 @@ export const SHADOW_MAP = { low: { size: 512, extentM: 80000, steps: 4 }, high: 
 /**
  * @param {ReturnType<import('./nodes.js').createCloudNodes>} cn
  */
+/**
+ * Phase 7 (T7.6): the dust wall's share of the map. Its depth along the light, from the ground up to the dust's ceiling,
+ * goes into a channel of its own (the first a layer leaves free; with four layers, the lowest layer's), delta-scaled for
+ * its forward-peaked phase (1 - g^2, g = 0.70: what dust scatters forward stays in the beam) and stored, like the
+ * layers', for the lookup's DIRECT_SCALE.
+ */
+export const DUST_STEPS = { low: 4, high: 6, ultra: 8 };
+export const DUST_DELTA = 1 - 0.7 * 0.7;
+
 export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
   const { U } = cn;
+  let dust = null; // T7.6: the dust field (src/weather/dust/field.js), once a wall has come
+  const dustChannel = rg(0, 'csDustChannel');
   let cfg = SHADOW_MAP[level] || SHADOW_MAP.high;
   // the uniforms and the lookup are the boot module's (shadowLookup.js: env.nodes.cloudShadow), so materials compiled
   // before the clouds loaded read this map
@@ -74,11 +85,26 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
         });
         taus.push(select(L.on.greaterThan(0.5), tau.mul(dt).mul(L.sigma), float(0)));
       }
+      if (dust) {
+        // T7.6: the dust from this ground point up along the light to the dust's ceiling (a flat ground over the few
+        // kilometres that matter), in metres above the ground for the field
+        const n = DUST_STEPS[level] || DUST_STEPS.high;
+        const tTop = dust.ceiling().div(max(mu, 0.05));
+        const dtD = tTop.div(n);
+        const tauD = float(0).toVar();
+        Loop({ start: int(0), end: int(n) }, ({ i: j }) => {
+          const P = Q.add(S.light.mul(float(j).add(0.5).mul(dtD)));
+          tauD.addAssign(dust.sigmaKm(vec3(P.x, length(P).sub(S.groundR), P.z)));
+        });
+        const d = tauD.mul(dtD).mul(0.001 * DUST_DELTA / DIRECT_SCALE);
+        for (let k = 0; k < 4; k++) taus[k] = taus[k].add(select(dustChannel.equal(k), d, float(0)));
+      }
       return vec4(taus[0], taus[1], taus[2], taus[3]);
     })();
     return new QuadMesh(material);
   };
   let quad = makePass(cfg.steps);
+  const dustState = { channel: -1, key: '' };
 
   const depthsAt = lookup.depthsAt;
   const transmittanceAt = lookup.node;
@@ -96,6 +122,18 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
     get config() { return cfg; },
     /** Draw again on the next update (its pipeline was not ready when it last drew). */
     invalidate() { last.key = ''; },
+    /** T7.6: the dust field joins the map (its pass is rebuilt once); null leaves it out again. */
+    setDust(field) {
+      if (field === dust) return;
+      dust = field;
+      quad.material.dispose(); quad = makePass(cfg.steps);
+      last.key = '';
+    },
+    /** T7.6: this frame's dust (a key that changes as the front moves; its ceiling, metres above the ground; the ground). */
+    dustFrame(key, ceilingM, groundM, nLayers) {
+      Object.assign(dustState, { key, ceilingM, groundM });
+      dustState.channel = !key ? -1 : nLayers < 4 ? nLayers : 0; // the first free channel, else the lowest layer's
+    },
     setLevel(lv) {
       const next = SHADOW_MAP[lv] || SHADOW_MAP.high;
       if (next === cfg) return;
@@ -114,6 +152,17 @@ export function createCloudShadowMap(cn, { level = 'high', lookup } = {}) {
       // each layer's base and top (the share above a position), and on
       S.bases.value.set(...[0, 1, 2, 3].map((i) => (layers[i] ? layers[i].baseM : 0)));
       S.tops.value.set(...[0, 1, 2, 3].map((i) => (layers[i] ? layers[i].topM : 1)));
+      // T7.6: the dust's channel spans the ground to its ceiling (in a channel of its own; sharing the lowest layer's,
+      // that layer's span stands: below its base the whole depth counts, as it does for the ground)
+      const dc = dust && dustState.channel >= 0 ? dustState.channel : -1;
+      dustChannel.value = dc;
+      S.dustMask.value.set(dc === 0 ? 1 : 0, dc === 1 ? 1 : 0, dc === 2 ? 1 : 0, dc === 3 ? 1 : 0); // (meanNode reads the map there)
+      if (dc >= 0 && !layers[dc]) {
+        const b = S.bases.value.toArray(), t = S.tops.value.toArray();
+        b[dc] = dustState.groundM; t[dc] = dustState.groundM + dustState.ceilingM;
+        S.bases.value.fromArray(b); S.tops.value.fromArray(t);
+      }
+      if (dust) key = `${key}|${dustState.key}`;
       const texel = cfg.extentM / cfg.size, snap = texel * Math.round(cfg.size / 8);
       const cx = Math.round(camPos.x / snap) * snap, cz = Math.round(camPos.z / snap) * snap;
       const moved = !(last.centre.x === cx && last.centre.y === cz) || last.key !== key || last.light.angleTo(light) > 0.02 * Math.PI / 180

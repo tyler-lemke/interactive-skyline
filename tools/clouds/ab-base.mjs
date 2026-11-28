@@ -12,6 +12,8 @@ const { chromium } = require('@playwright/test');
 const args = process.argv.slice(2);
 const BOOT = args.includes('--boot');
 const [A, B, roundsArg = '4', backend = 'webgl'] = args.filter((a) => !a.startsWith('--'));
+// --queryB=k=v[&k=v]: extra query parameters for B only (a measurement override on one side, e.g. --queryB=wet=0)
+const queryB = (args.find((a) => a.startsWith('--queryB=')) || '').slice('--queryB='.length);
 const rounds = Number(roundsArg);
 const NO_WEATHER = '--host-resolver-rules=MAP *.open-meteo.com ~NOTFOUND, MAP aviationweather.gov ~NOTFOUND, MAP api.weather.gov ~NOTFOUND, MAP mesonet.agron.iastate.edu ~NOTFOUND';
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
@@ -20,10 +22,11 @@ const CITIES = { lv: ['east', 'strat', 'aerial'], slc: ['ensign', 'aerial'] };
 const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', '--enable-webgpu-developer-features', NO_WEATHER] });
 console.log(`load ${load()} backend ${backend}`);
 const query = `backend=${backend}&nobench=1&q=high`;
+const queryFor = (base) => (base === B && queryB ? `${query}&${queryB}` : query);
 
 async function open(base, city) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${base}/?city=${city}&${query}`, { timeout: 180000 });
+  await page.goto(`${base}/?city=${city}&${queryFor(base)}`, { timeout: 180000 });
   await page.waitForFunction(() => window.__skyline && window.__skyline.attractions, null, { timeout: 180000 });
   await page.evaluate(() => window.__skyline.attractions.ready);
   return page;
@@ -35,7 +38,7 @@ if (BOOT) {
     for (let r = 0; r < rounds; r++) {
       for (const [k, base] of r % 2 ? [['B', B], ['A', A]] : [['A', A], ['B', B]]) {
         const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-        await page.goto(`${base}/?city=${city}&${query}`, { timeout: 180000 });
+        await page.goto(`${base}/?city=${city}&${queryFor(base)}`, { timeout: 180000 });
         await page.waitForFunction(() => performance.getEntriesByName('skyline-frame').length > 0, null, { timeout: 180000 });
         t[k].push(await page.evaluate(() => performance.getEntriesByName('skyline-frame')[0].startTime));
         await page.close();

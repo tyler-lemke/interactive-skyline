@@ -544,6 +544,9 @@ export async function createSession(ctx, terrain, hooks, { route: firstRoute, ro
       if (!pose || !group.visible) await nextFrame(); // seek and show bring the parts up to date at once; otherwise a frame does
       await settledParts();
       if (plan01.env && plan01.env.cloudsSettled) await plan01.env.cloudsSettled(); // plan 01 phase 6: the weather's clouds are in, not fading
+      // and the atmosphere's CPU reference is the current medium's (it follows a medium change from a worker): the light
+      // and the exposure of the frame drawn below are the new medium's (a seek from day to night drew the old one's)
+      if (plan01.atmosphereReady) await plan01.atmosphereReady();
       const drawn = renderer.info.render.frame;
       invalidate();
       // a lost context stops three's animation loop: no frame will come, so say so rather than wait for ever

@@ -350,6 +350,18 @@ export async function createLampsPart(ctx) {
       poles.setVisible(enabled);
     },
     whenSettled: () => pools.whenSettled(),
+    /** Tests: the pool ring as the GPU holds it (pools.js ringPixels), and the sprites' four instance textures' data. */
+    poolRingPixels: () => pools.ringPixels(),
+    /** Tests: the sprite layer's per-frame uniforms (setFrame) and the pools' channel weights, as plain values. */
+    frameState() {
+      const out = { poolWeights: sliceW.map((w) => w.slice()) };
+      for (const [k, u] of Object.entries(layer.uniforms || {})) {
+        const v = u && (u.array || u.value);
+        out[k] = v == null ? null : Array.isArray(v) ? v.map((x) => (x && x.toArray ? x.toArray() : x)) : v.toArray ? v.toArray() : v;
+      }
+      return out;
+    },
+    instanceData: () => layer.data,
     /** For probes: the sprites' instance positions as drawn (x, y, z, flux per lamp; sprites.js's texel T0). */
     instancePositions: () => layer.data[0],
     /** For probes: the sprites drawn now, as { index: weight } (a thinned cell's drawn lamp carries the light of k). */

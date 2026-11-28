@@ -153,6 +153,12 @@ test('lv drive: opened from an address, goldens, and hiding the Sphere', async (
 test('lv drive: the mode switch, and leaving restores the map exactly', async ({ page }) => {
   const problems = watchConsole(page);
   await openCity(page, 'lv');
+  // the level chosen, not 'auto', as in Fly's enter-exit.spec.js: on a busy machine the governor lowered the render scale
+  // to 0.9 during the drive, and the map came back at 0.9 against 1 before it (every pixel: a smaller drawing buffer;
+  // 6 of 8 runs at a load of 19, 27 Nov 2026). Leaving Drive now hands the map back its scale (quality.hold), and this
+  // test compares the map with itself, so the governor is out of it
+  await page.evaluate(() => { const q = window.__skyline.quality; q.set(q.level); });
+  const scaleOf = () => page.evaluate(() => { const s = window.__skyline, c = s.renderer.domElement; return { level: s.quality.level, renderScale: s.quality.renderScale, buffer: [c.width, c.height] }; });
   // Plan 01's pinned look carries no atmospheric medium until its weather code has loaded, and the clear weather's medium
   // after (src/env/environment.js build()), which hazes the distance. Drive loads that code (it enters the clock state),
   // so load it first, as any visit to the clock state would, and compare the map with itself.
@@ -166,6 +172,7 @@ test('lv drive: the mode switch, and leaving restores the map exactly', async ({
   expect(await page.evaluate(() => !!window.__skyline.env.state?.medium), 'plan 01\'s weather loaded').toBe(true);
   const before = await page.evaluate(() => ({ stored: localStorage.getItem('slc-skyline-settings'), settings: { ...window.__skyline.settings } }));
   await keepPixels(page, 'map');
+  const scaleBefore = await scaleOf();
   await page.getByRole('button', { name: 'Drive', exact: true }).click();
   await drive(page, async () => {
     const d = window.__skyline.drive;
@@ -199,6 +206,9 @@ test('lv drive: the mode switch, and leaving restores the map exactly', async ({
     window.__skyline.attractions.freeze(at);
   }, SHOW_TIME);
   await keepPixels(page, 'back');
+  const scaleAfter = await scaleOf();
+  test.info().annotations.push({ type: 'scale (map, back)', description: JSON.stringify([scaleBefore, scaleAfter]) });
+  expect(scaleAfter).toEqual(scaleBefore);
   expect(await pixelsDiffer(page, 'map', 'back')).toBeLessThan(0.002);
   expect(problems).toEqual([]);
 });

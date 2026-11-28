@@ -65,14 +65,20 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   // build replaces the reference when it is the current medium's, or when the one in use is no closer (in a scrub,
   // each lands a frame or two behind); cpuPending() is true until the current medium's is in (loop.pending, settles).
   let cpuKey = paramsKey(params), worker = null, building = null, wanted = null, buildSeq = 0;
+  // the last few references by medium: going back to one already built (the map's clear air when Drive or a pinned look
+  // hands it back, a preset switched back) takes it in the same frame, with no build and no frame of the old light
+  const CPU_CACHE = 4, cpuCache = new Map([[cpuKey, cpu]]);
+  const remember = (k, c) => { cpuCache.delete(k); cpuCache.set(k, c); while (cpuCache.size > CPU_CACHE) cpuCache.delete(cpuCache.keys().next().value); };
   const cpuWaiters = [];
   const cpuSettled = () => { if (cpuKey === key && !building && !wanted) cpuWaiters.splice(0).forEach((fn) => fn()); };
   function buildCpu(p, k) {
+    const known = cpuCache.get(k);
+    if (known) { wanted = null; useCpu(known, k, 0); if (!building) cpuSettled(); return; }
     wanted = { p, k };
     if (!building) startCpuBuild();
   }
   function useCpu(next, k, ms) {
-    cpu = next; cpuKey = k;
+    cpu = next; cpuKey = k; remember(k, next);
     stats.cpu++; stats.cpuMs.push(Math.round(ms)); if (stats.cpuMs.length > 64) stats.cpuMs.shift();
     for (const fn of listeners) fn('cpu');
   }
@@ -87,6 +93,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       } catch { worker = false; }
     }
     if (worker === false) { // no workers (a test harness): as before, in the frame
+      stats.cpuSync++;
       const t0 = performance.now();
       useCpu(createAtmosphereCpu(job.p, CPU_TABLES), job.k, performance.now() - t0);
       startCpuBuild();
@@ -102,7 +109,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     if (job.k === key || cpuKey !== key) useCpu(createAtmosphereCpu(job.p, { ...CPU_TABLES, tables: { T, ms } }), job.k, elapsed);
     startCpuBuild();
   }
-  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0, cpuMs: [], cpuPosted: 0 };
+  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0, cpuMs: [], cpuPosted: 0, cpuSync: 1 }; // cpuSync: references built on the main thread (the boot's, a test's override, no worker)
   let tablesDirty = true, lastAsked, override = null, glowBase = 0;
   const listeners = new Set();
   const S = createSkyUniforms();
@@ -163,7 +170,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       // in the frame, as before: tests read the reference at once (the oracle's planet, the validation's media); a build
       // still on its way for an older medium is not used over it, and none waits behind it
       wanted = null;
-      cpu = createAtmosphereCpu(use, CPU_TABLES); cpuKey = key;
+      if (cpuCache.has(key)) cpu = cpuCache.get(key); else { cpu = createAtmosphereCpu(use, CPU_TABLES); stats.cpuSync++; }
+      cpuKey = key; remember(key, cpu);
       stats.cpu++;
     },
     /** True while the CPU reference is not yet the current medium's (cpu.worker.js builds it). */
@@ -232,6 +240,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * the key light by the clouds' mean beam transmission, decision C13) */
     keyLightCloudShadow: false,
     cloudKey: '',
+    /** phase 7 (T7.6): the dust wall's state that rebuilds the haze volume when the front moves (the cloud system's) */
+    dustKey: '',
     /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
     cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
@@ -356,7 +366,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     // shadowed per sample by the cloud shadow map (T6.7); the key changes as the clouds change or drift
     const cl = atm.cloudLight;
     froxels.uniforms.cloudMs.value = cl;
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}`
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}|${atm.dustKey}`
       + (artificial.key ? `|${artificial.key()}` : ''); // phase 4: the haze's artificial light is in the volume
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,

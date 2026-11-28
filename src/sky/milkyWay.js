@@ -13,7 +13,7 @@
 // sRGB-free square-root encoding, linear = texel^2. The level of detail is chosen from the pixel's angle, not from
 // screen derivatives, so the seam at RA 0 h draws no line and the texture never shimmers as the view turns.
 import { MIP_REPEAT } from './nightPlaceholders.js';
-import { Matrix3, TextureLoader, NoColorSpace, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping } from 'three';
+import { Matrix3, Texture, NoColorSpace, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, ClampToEdgeWrapping } from 'three';
 import { uniform, renderGroup, texture, vec2, vec3, float, atan, asin, clamp, fract, dot, max, log2, cameraProjectionMatrix, screenSize, Fn, If } from 'three/tsl';
 import { exposure } from '../render/materials/shared.js';
 import { S10_CDM2, STARLIGHT_S10, STARLIGHT_RGB } from './naturalSky.js';
@@ -64,7 +64,17 @@ export function createMilkyWay({ sky }) {
     /** Load the texture once ('2k' or '4k'); sky.json's scale comes with it. */
     load(size = '4k', base = '/data/sky/') {
       if (loading) return loading;
-      loading = fetch(`${base}sky.json`).then((r) => r.json()).then((meta) => new TextureLoader().loadAsync(`${base}${meta.milkyWay.files[size]}`).then((tex) => {
+      // decoded off the main thread (createImageBitmap from the file's bytes), flipped there as three would flip an image
+      // on upload: an <img> from TextureLoader was decoded in the frame that first uploaded it, inside the sky cube's
+      // draw, 170 to 195 ms on WebGPU (the night's eighth pass)
+      loading = fetch(`${base}sky.json`).then((r) => r.json()).then((meta) => fetch(`${base}${meta.milkyWay.files[size]}`).then((r) => {
+        if (!r.ok) throw new Error(`${r.status}`);
+        return r.blob();
+      }).then((blob) => createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((bitmap) => {
+        const tex = new Texture(bitmap);
+        tex.flipY = false; // flipped by the decode
+        tex.needsUpdate = true;
+        mw.texture = tex;
         tex.colorSpace = NoColorSpace;
         tex.wrapS = RepeatWrapping; tex.wrapT = ClampToEdgeWrapping;
         tex.minFilter = LinearMipmapLinearFilter; tex.magFilter = LinearFilter;

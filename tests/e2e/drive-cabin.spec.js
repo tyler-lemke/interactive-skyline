@@ -217,6 +217,17 @@ test('lv drive cabin: depth, motion, instruments, toggle, inputs', async ({ page
     let p = await pose(page);
     expect(p.yaw).toBeGreaterThan(3);
     expect(p.pitch).toBeGreaterThan(1);
+    // a drag whose pointer events arrive in one batch (a busy main thread delivers down, move and up together) turns
+    // the head as far: each handler acts at once (src/drive/input.js), the move carrying the whole distance
+    const batched = await page.evaluate(({ x, y }) => {
+      const s = window.__skyline, c = s.renderer.domElement, before = s.drive.pose();
+      const ev = (type, dx, dy) => new PointerEvent(type, { pointerId: 41, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x + dx, clientY: y + dy, bubbles: true, cancelable: true });
+      c.dispatchEvent(ev('pointerdown', 0, 0)); c.dispatchEvent(ev('pointermove', 60, 30)); c.dispatchEvent(ev('pointerup', 60, 30));
+      const after = s.drive.pose();
+      return { yaw: after.yaw - before.yaw, pitch: after.pitch - before.pitch };
+    }, sky);
+    expect(batched.yaw, 'yaw turned by a drag delivered in one batch').toBeGreaterThan(3);
+    expect(batched.pitch, 'pitch turned by a drag delivered in one batch').toBeGreaterThan(1);
     await page.mouse.wheel(0, -300);
     expect((await pose(page)).lens).toBeGreaterThan(28);
     await page.mouse.dblclick(sky.x, sky.y);
@@ -228,8 +239,19 @@ test('lv drive cabin: depth, motion, instruments, toggle, inputs', async ({ page
     await button.click();
     await expect(page.locator('#drive-view')).toBeVisible();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
+    // the glance read in the page at the click (a window listener, after the button's own): a glance lasts 1.65 s
+    // (vehicle/rig.js GLANCE_TIMES) and read from here after the click it had already eased back once on a busy machine
+    // (null for 'left': 1 run in 30 at load 22 to 45, two workers, 27 Nov 2026), as key 3's had (above)
+    await page.evaluate(() => {
+      globalThis.__clickGlance = null;
+      addEventListener('click', (ev) => {
+        if (ev.target.closest && ev.target.closest('#drive-view .glances [data-glance]')) globalThis.__clickGlance = { glance: window.__skyline.drive.pose().glance, at: performance.now() };
+      }, { once: true });
+    });
     await page.locator('#drive-view .glances [data-glance="left"]').click();
-    expect((await pose(page)).glance).toBe('left');
+    const clicked = await page.evaluate(() => ({ ...globalThis.__clickGlance, readAfterMs: Math.round(performance.now() - globalThis.__clickGlance.at) }));
+    test.info().annotations.push({ type: 'popover glance', description: JSON.stringify(clicked) });
+    expect(clicked.glance, `the glance at the click (read ${clicked.readAfterMs} ms after it)`).toBe('left');
     await page.locator('#drive-view label', { hasText: 'Clean' }).click();
     expect((await pose(page)).view).toBe('clean');
     await expect(page.locator('#drive-view .glances')).toBeHidden(); // no mirrors without a car
@@ -387,6 +409,92 @@ test('lv drive cabin: mirrors show the road behind on the correct side; settled 
 });
 
 // Rain on the windshield (plan 02, D8.2): drops, film and wipers are a pure function of simulation time, so the same
+
+/** In the page: a hash of every table the frame samples (the atmosphere's, the haze volume, the sky cube's faces, the cloud
+ * shadow map, the sky glow's and the ground light's textures), the cascades' fits, every visible object's matrix (and an
+ * instanced mesh's instances), the mirrors' and the rain layer's targets, the state's wetness and rain, the shared
+ * uniforms, and the exposure and white balance. */
+const tableHashes = (page) => page.evaluate(async () => {
+  const sk = window.__skyline, R = sk.renderer, H = {};
+  const fnv = (arr) => { const u = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let h = 2166136261; for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
+  const rt = async (t, face = 0) => { try { return fnv(await R.readRenderTargetPixelsAsync(t, 0, 0, t.width, t.height, 0, face)); } catch (e) { return 'unreadable'; } };
+  const dt = (tex) => (tex && tex.image && tex.image.data ? fnv(tex.image.data) : 'no data');
+  const A = sk.atmosphere;
+  if (A) {
+    H.transmittance = await rt(A.luts.transmittance); H.multiScatter = await rt(A.luts.ms);
+    for (let i = 0; i < A.luts.views.length; i++) H[`skyView${i}`] = await rt(A.luts.views[i]);
+    H.haze = await rt(A.froxels.target);
+  }
+  if (sk.uniforms.skyCubeTarget) for (let f = 0; f < 6; f++) H[`cube${f}`] = await rt(sk.uniforms.skyCubeTarget, f);
+  if (sk.clouds && sk.clouds.shadow) H.cloudShadowMap = await rt(sk.clouds.shadow.target);
+  if (sk.shadows && sk.shadows.debug && sk.shadows.debug.cascades) for (const c of sk.shadows.debug.cascades()) H[`cascade${c.i}`] = JSON.stringify([c.win, c.half, c.texel, c.centre, c.renders]);
+  // the scene as drawn: every visible object's world matrix, and an instanced mesh's count and instance matrices (a
+  // caster placed or chosen differently after a re-seek shows here), keyed by its path of names
+  const path = (o) => { const p = []; for (let q = o; q && q !== sk.scene; q = q.parent) p.push(`${q.name || q.type}#${q.parent ? q.parent.children.indexOf(q) : 0}`); return p.reverse().join('/'); };
+  const shown = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  sk.scene.traverse((o) => {
+    if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !shown(o)) return;
+    const parts = [fnv(new Float32Array(o.matrixWorld.elements)), o.castShadow ? 'c' : '', o.receiveShadow ? 'r' : ''];
+    if (o.isInstancedMesh) parts.push(o.count, fnv(o.instanceMatrix.array.subarray(0, o.count * 16)));
+    if (o.geometry && o.geometry.drawRange) parts.push(o.geometry.drawRange.start, o.geometry.drawRange.count);
+    if (o.geometry && o.geometry.isInstancedBufferGeometry) parts.push(o.geometry.instanceCount);
+    // the material's program key: Drive's surface terms (lamp pools, the wet road, ...) in the order they are summed
+    for (const m of [].concat(o.material || [])) if (typeof m.customProgramCacheKey === 'function') { try { parts.push(m.customProgramCacheKey()); } catch { parts.push('key?'); } }
+    H[`obj:${path(o)}`] = parts.join(' ');
+  });
+  // Drive's weather part: its state and the wet road's uniforms (the term filters the surface terms' light)
+  let wpart = null;
+  sk.scene.traverse((o) => { if (o.userData?.weatherPart) wpart = o.userData.weatherPart; });
+  if (wpart) {
+    const ws = wpart.state();
+    H['weather.state'] = JSON.stringify({ wetness: ws && ws.wetness, precip: ws && ws.precipMmPerHour });
+    const wu = typeof wpart.wetUniforms === 'function' ? wpart.wetUniforms() : wpart.wetUniforms;
+    if (wu) for (const [k, u] of Object.entries(wu)) H[`wet.${k}`] = u && u.value && u.value.toArray ? JSON.stringify(u.value.toArray()) : String(u && u.value);
+  }
+  // Drive's street lamps as the sprites draw them: the draw list (lamp index, weight: a thinned cell's lamp carries k),
+  // raw (the order blended) and sorted by index (the set), and the cull count
+  const lamps = sk.drive && sk.drive.part && sk.drive.part('lamps');
+  if (lamps && lamps.drawnWeights) {
+    const dw = [...lamps.drawnWeights()];
+    H['lamps.drawList'] = fnv(new Float64Array(dw.flat()));
+    H['lamps.drawSet'] = fnv(new Float64Array(dw.slice().sort((a, b) => a[0] - b[0]).flat()));
+    H['lamps.count'] = String(dw.length);
+    const st = lamps.stats();
+    H['lamps.cells'] = JSON.stringify([st.cells, st.lampsInView, st.sprites]);
+    // what the lamps draw from: the pool ring as the GPU holds it, the sprites' instance textures
+    if (lamps.poolRingPixels) {
+      await lamps.poolRingPixels(); // the first read after the readback's material is made can come back empty
+      const px = await lamps.poolRingPixels();
+      let nz = 0; for (let i = 0; i < px.length; i++) if (px[i] !== 0) nz++;
+      H['lamps.poolRing'] = fnv(px); H['lamps.poolRingNonZero'] = String(nz);
+    }
+    if (lamps.instanceData) lamps.instanceData().forEach((d, i) => { H[`lamps.instances${i}`] = fnv(d); });
+    // what the lamps read each frame: the sprite layer's uniforms (setFrame) and the pools' channel weights
+    if (lamps.frameState) for (const [k, v] of Object.entries(lamps.frameState())) H[`lamps.frame.${k}`] = JSON.stringify(v);
+  }
+  // Drive's own targets: the mirrors' pictures and the glass's rain layer
+  const cab = sk.drive && sk.drive.cabin && sk.drive.cabin();
+  if (cab && cab.glass) {
+    const ms = cab.glass.mirrors && cab.glass.mirrors.mirrors;
+    if (ms) for (const [k, m] of Object.entries(ms)) if (m && m.target) H[`mirror.${k}`] = await rt(m.target);
+    if (cab.glass.rain && cab.glass.rain.layer) H.rainLayer = await rt(cab.glass.rain.layer);
+  }
+  if (sk.night) {
+    for (const [k, v] of Object.entries(sk.night.skyglow.textures || {})) H[`glow.${k}`] = Array.isArray(v) ? v.map(dt).join(',') : dt(v && v.value ? v.value : v);
+    for (const [k, v] of Object.entries(sk.night.ground || {})) if (v && v.value && v.value.isTexture) H[`ground.${k}`] = dt(v.value);
+  }
+  H.exposure = String(sk.uniforms.exposure.value); H.whiteBalance = String(sk.pipeline.whiteBalance);
+  // the state's weather at the camera (the road's wetness after rain, the rain), and every shared uniform the materials read
+  const st = sk.env.state;
+  H.wet = JSON.stringify({ wetness: st.wetness, rain: st.rain, flash: st.lightning && st.lightning.flash });
+  for (const [k, u] of Object.entries(sk.uniforms)) {
+    const v = u && 'value' in u ? u.value : undefined;
+    if (v === undefined || (v && v.isTexture) || (v && v.isRenderTarget)) continue;
+    H[`uniform.${k}`] = typeof v === 'number' || typeof v === 'boolean' ? String(v) : v && v.toArray ? JSON.stringify(v.toArray()) : JSON.stringify(v);
+  }
+  return H;
+});
+
 // time gives the same pixels over the glass after seeking away and back; dry, the rain layer draws nothing.
 test('lv drive cabin: rain on the glass is the same at the same time; dry leaves the glass as it was', async ({ page }) => {
   const problems = watchConsole(page);
@@ -457,12 +565,30 @@ test('lv drive cabin: rain on the glass is the same at the same time; dry leaves
   });
 
   await test.step('dry: wipers off, no drops, and the rain layer leaves the glass\'s pixels as they were', async () => {
+    // diagnostics: SKYLINE_DRYGLASS_OFF=cascades,lamps switches those off for both captures (with the lamps off the two
+    // are identical, 27 Nov 2026; with the cascades' shadows off they still differ)
+    const off = (process.env.SKYLINE_DRYGLASS_OFF || '').split(',');
+    if (off.includes('cascades')) await page.evaluate(() => window.__skyline.shadows.debug.setIntensity(0, 1));
+    if (off.includes('lamps')) await page.evaluate(() => window.__skyline.drive.part('lamps').setEnabled(false));
     const dry = await glassPixels({ ...here, rain: 0 });
     expect(dry.mode).toBe('off');
     expect(dry.dropCount).toBe(0);
     expect(dry.raining).toBe(false); // the layer draws nothing (on plan 01's renderer a uniform, not the meshes' visibility)
+    const hashesDry = await tableHashes(page);
     const without = await glassPixels({ ...here, rain: 0, glass: false });
-    expect(differ(dry, without, 0)).toBe(0);
+    const hashesWithout = await tableHashes(page);
+    const share = differ(dry, without, 0);
+    if (share > 0) { // where the differing pixels are, and the mirrors' boxes on the canvas
+      const w = dry.box[2] - dry.box[0], where = [];
+      for (let i = 0; i < dry.data.length; i += 4) if (dry.data[i] !== without.data[i] || dry.data[i + 1] !== without.data[i + 1] || dry.data[i + 2] !== without.data[i + 2]) where.push([dry.box[0] + (i / 4) % w, dry.box[1] + Math.floor(i / 4 / w), dry.data.slice(i, i + 3), without.data.slice(i, i + 3)]);
+      const mirrorBox = await page.evaluate(() => { const sk = window.__skyline, c = sk.drive.cabin(), cam = sk.camera, cv = document.getElementById('scene'), out = {};
+        for (const [k, m] of Object.entries(c.glass.mirrors.mirrors)) { const f = m.face; if (!f || !f.corners) { out[k] = Object.keys(f || {}); continue; } const xs = [], ys = []; for (const q0 of Object.values(f.corners)) { const q = q0.clone().applyMatrix4(c.car.matrixWorld).applyMatrix4(cam.matrixWorldInverse).applyMatrix4(cam.projectionMatrix); xs.push(((q.x + 1) / 2) * cv.width); ys.push(((1 - q.y) / 2) * cv.height); } out[k] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round); }
+        return out; });
+      console.log('dry glass: differing pixels', JSON.stringify({ box: dry.box, where: where.slice(0, 20), mirrorBox }));
+    }
+    // (on a failure, what the frame samples, hashed at both captures: the first that differs names the stage)
+    if (share > 0) console.log('dry glass: tables that differ between the two captures', JSON.stringify(Object.keys({ ...hashesDry, ...hashesWithout }).filter((k) => hashesDry[k] !== hashesWithout[k]).map((k) => [k, hashesDry[k], hashesWithout[k]])));
+    expect(share).toBe(0);
     await glassPixels({ ...here, rain: 0, glass: true });
   });
 

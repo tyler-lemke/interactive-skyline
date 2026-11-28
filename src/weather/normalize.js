@@ -7,7 +7,9 @@
 // AerosolHour  { t, aod550, dustUgM3, pm10UgM3, pm25UgM3 }
 // Observation  { t, station, tempC, dewPointC, windDirDeg (null when variable or calm), windVariable, windSpeedMs, gustMs,
 //                visibilityM, visibilityCensored, altimeterHPa, clouds: { cover, baseAglM, type }[], skyClear, skyReported,
-//                wx: string[], remarks: { virga, tcu, cb, ltg, ts, tsBegin, rainBegin, rainEnd }, precipMm, synthetic, raw }
+//                wx: string[], remarks: { virga, tcu, cb, ltg, ts, tsBegin, rainBegin, rainEnd, tsMarks }, precipMm, synthetic, raw }
+//                (tsMarks: the thunderstorm's begin and end remarks, [{ kind: 'B' | 'E', hh: number | null, mm }]: the minute
+//                without the date, which the caller has; hh null for TSBmm, the report's own hour or the one before)
 
 export const KT_MS = 0.514444, MILE_M = 1609.344, FT_M = 0.3048, INHG_HPA = 33.8639, INCH_MM = 25.4;
 /** 10 statute miles: reports at or above it are censored (section 6.4). */
@@ -86,7 +88,7 @@ function fraction(s) {
 export function parseMetar(raw) {
   const o = { station: null, tempC: null, dewPointC: null, windDirDeg: null, windVariable: false, windSpeedMs: null, gustMs: null,
     visibilityM: null, visibilityCensored: false, altimeterHPa: null, clouds: [], skyClear: false, skyReported: false, wx: [],
-    remarks: { virga: false, tcu: false, cb: false, ltg: false, ts: false, tsBegin: false, rainBegin: false, rainEnd: false },
+    remarks: { virga: false, tcu: false, cb: false, ltg: false, ts: false, tsBegin: false, rainBegin: false, rainEnd: false, tsMarks: [] },
     precipMm: null, synthetic: /IEM_GHCNH/.test(raw || ''), raw: raw || '' };
   if (!raw || typeof raw !== 'string') return o;
   const [body, rmk = ''] = raw.trim().split(/\s+RMK\s+/);
@@ -150,6 +152,11 @@ export function parseMetar(raw) {
   o.remarks.ltg = / (OCNL |FRQ |CONS )?LTG/.test(r);
   o.remarks.ts = / TS (OHD|DSNT|VC|[NSEW])/.test(r);
   o.remarks.tsBegin = / TSB\d/.test(r);
+  // phase 7 (T7.7): the begin and end minutes, chained as TSB12E38B56 (TSBhhmm across an hour)
+  // (every group: TSE54 ... TSB53; no word boundary: TSE19RAB08 runs on into the rain's group)
+  for (const g of r.matchAll(/ TS((?:[BE]\d{2,4})+)/g)) {
+    for (const [, kind, d] of g[1].matchAll(/([BE])(\d{4}|\d{2})/g)) o.remarks.tsMarks.push({ kind, hh: d.length === 4 ? Number(d.slice(0, 2)) : null, mm: Number(d.slice(-2)) });
+  }
   o.remarks.rainBegin = / (RA|SHRA|TSRA|DZ)B\d/.test(r) || /[A-Z]RAB\d/.test(r);
   o.remarks.rainEnd = / (RA|SHRA|TSRA|DZ)(B\d+)?E\d/.test(r);
   let m;
