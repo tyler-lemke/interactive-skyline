@@ -104,6 +104,54 @@ test('clear means free: no cloud code, program or texture while the weather has 
   expect(after.info.textures, 'no new texture').toBe(before.textures);
 });
 
+// Decision 78. The first clouds add their shadow to the haze march and the first rain its medium: the haze volume's pass
+// is rebuilt each time, and while the new program was being built the volume was cleared and left empty, so the ground
+// and the towers were black for two frames (28 November 2026, both backends). Every frame the app draws while the two
+// arrive is sampled here, in the animation frame that drew it: none may dip under its neighbours on both sides.
+for (const backend of ['webgl', 'webgpu']) {
+  test(`${backend}: while the first clouds and the first rain arrive, no frame has the ground gone dark`, async ({ page }) => {
+    test.skip(software(), 'every frame of two arrivals: on the GPU');
+    await boot(page, 'lv', `backend=${backend}&nobench=1&q=high`);
+    await helpers(page);
+    await page.evaluate(() => { const s = window.__skyline; s.attractions.freeze(47); s.env.freeze({ time: '2026-06-21T12:45:00-07:00', weather: 'clear', seed: 1 }); });
+    await settle(page);
+    const samples = await page.evaluate(async () => {
+      const s = window.__skyline, cl = window.__cl, canvas = s.renderer.domElement;
+      const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 }), g = c.getContext('2d', { willReadFrequently: true });
+      const mean = (y, h) => { const d = g.getImageData(0, y, 64, h).data; let l = 0; for (let i = 0; i < d.length; i += 4) l += d[i] + d[i + 1] + d[i + 2]; return l / (d.length / 4) / 3; };
+      const out = [];
+      let last = s.perf.frames(), on = true, step = 'clear';
+      // (after the app's own animation-frame callback, so the canvas holds the frame just drawn)
+      const tick = () => {
+        if (!on) return;
+        const f = s.perf.frames();
+        if (f !== last) { last = f; g.drawImage(canvas, 0, 0, 64, 40); out.push({ f, step, sky: mean(2, 8), ground: mean(26, 12) }); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      for (let i = 0; i < 6; i++) { s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d))); }
+      for (const weather of ['cumulus', 'rain']) { step = weather; s.env.freeze({ weather }); await cl.settle(); }
+      on = false;
+      return out;
+    });
+    // a picture: its sky is not empty (a frame drawn outside an animation frame is read back blank, sky and all)
+    const seen = samples.filter((x) => x.sky > 8);
+    const median = (v) => { const a = [...v].sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
+    const dips = [];
+    for (let i = 2; i < seen.length - 2; i++) {
+      const before = median(seen.slice(Math.max(0, i - 4), i).map((x) => x.ground)), after = median(seen.slice(i + 1, i + 5).map((x) => x.ground));
+      if (seen[i].ground < 0.3 * Math.min(before, after)) dips.push({ ...seen[i], before, after });
+    }
+    const by = (step) => seen.filter((x) => x.step === step);
+    test.info().annotations.push({ type: 'frames sampled', description: JSON.stringify({ clear: by('clear').length, cumulus: by('cumulus').length, rain: by('rain').length, dips }) });
+    console.log('haze through the arrivals', backend, JSON.stringify({ clear: by('clear').length, cumulus: by('cumulus').length, rain: by('rain').length, dips: dips.map((d) => `${d.step} f${d.f} ${Math.round(d.ground)} of ${Math.round(d.before)}/${Math.round(d.after)}`) }));
+    expect(by('clear').length, 'frames before the clouds').toBeGreaterThanOrEqual(3);
+    expect(by('cumulus').length, 'frames while the clouds arrive').toBeGreaterThanOrEqual(8);
+    expect(by('rain').length, 'frames while the rain arrives').toBeGreaterThanOrEqual(8);
+    expect(dips, 'frames with the ground under 30 % of the frames before and after').toEqual([]);
+  });
+}
+
 test('overcast at noon: 5 to 25 klx on the ground and no Sun disc (T6.2)', async ({ page }) => {
   await boot(page, 'lv', 'backend=webgl');
   await helpers(page);

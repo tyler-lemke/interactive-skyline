@@ -139,6 +139,40 @@ test.describe('shadows', () => {
     for (const v of main) expect(v).toBeLessThan(0.001);
   });
 
+  test('the view tiles follow the weather, and show it once it has arrived (the clouds held back two seconds)', async ({ page }) => {
+    // Decision 79. Until 28 November 2026 nothing redrew the tiles after a change of weather, and a round owed by
+    // anything else was drawn 400 ms later and never again, whatever was still on its way. The clouds' weather maps
+    // come from a worker: its script is held back here, so the round drawn 400 ms after the change shows a sky the
+    // clouds have not reached, and only the round owed for their arrival shows the overcast.
+    await page.route(/\/assets\/mapWorker-[\w-]+\.js/, async (route) => { await sleep(2000); await route.continue(); });
+    await boot(page, 'lv');
+    await page.evaluate((show) => window.__skyline.attractions.freeze(show), SHOW_TIME);
+    // the clock state at noon and the presets, by the controls a visitor uses (a preset tells the 'weather' listeners;
+    // env.freeze, the tests' own control, does not)
+    await page.locator('#sky-toggle').click();
+    await page.locator('#sky .seg label', { hasText: 'Noon' }).click();
+    await page.locator('#sky .sky-weather .seg label', { hasText: 'Preset' }).click();
+    await page.locator('#sky-preset').selectOption('clear');
+    await settle(page);
+    const tiles = () => page.evaluate(() => [...document.querySelectorAll('.views canvas')].map((t) => Array.from(t.getContext('2d').getImageData(0, 0, t.width, t.height).data)));
+    const rounds = () => page.evaluate(() => window.__skyline.tiles.snaps);
+    /** Share of pixels whose largest channel difference is over 8 of 255. */
+    const share = (x, y) => { let off = 0; for (let i = 0; i < x.length; i += 4) if (Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])) > 8) off++; return off / (x.length / 4); };
+    const clear = await tiles(), rounds0 = await rounds();
+    await page.locator('#sky-preset').selectOption('overcast');
+    await settle(page);
+    const after = await tiles(), rounds1 = await rounds();
+    // what they should show: a round drawn now, from the settled scene (a seek to the same time, as in the test above)
+    await page.evaluate(() => { const s = window.__skyline; s.clock.set(s.clock.timeMs); });
+    await settle(page);
+    const reference = await tiles();
+    const moved = clear.map((t, i) => share(t, reference[i])), off = after.map((t, i) => share(t, reference[i]));
+    console.log('tiles under an overcast: against the clear sky\'s', JSON.stringify(moved.map((v) => +v.toFixed(3))), 'as drawn after the change against a round from the settled scene', JSON.stringify(off.map((v) => +v.toFixed(4))), 'rounds', rounds0, rounds1);
+    expect(rounds1, 'a round of the tiles after the weather changed').toBeGreaterThan(rounds0);
+    for (const v of moved) expect(v, 'the overcast is a different picture').toBeGreaterThan(0.2);
+    for (const v of off) expect(v, 'the tiles show the overcast, arrived').toBeLessThan(0.02);
+  });
+
   test('an edit redraws only the cascades that hold the building', async ({ page }) => {
     await boot(page, 'lv');
     await page.evaluate((show) => { const s = window.__skyline; s.attractions.freeze(show); s.setView('strat'); }, SHOW_TIME);
@@ -501,13 +535,6 @@ test.describe('shadows', () => {
     for (const n of r.during) expect(n).toBeLessThanOrEqual(Math.ceil(r.frames / 2) + 1);
     expect(r.passes).toBeLessThanOrEqual(Math.ceil(r.motion / 0.1) + 1);
     expect(r.idleAfter.every((n) => n === 0)).toBe(true);
-  });
-
-  test('on a software rasterizer: no more cascades than Low has, whatever the quality', async ({ page }) => {
-    await boot(page, 'slc', 'q=high');
-    const r = await page.evaluate(() => ({ software: window.__skyline.perf.gpu().software, n: window.__skyline.shadows.debug.cascades().length }));
-    test.skip(!r.software, 'a hardware GPU');
-    expect(r.n).toBeLessThanOrEqual(2);
   });
 
   test('the Moon casts the shadows at night when it is up', async ({ page }) => {

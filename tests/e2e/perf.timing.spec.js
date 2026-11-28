@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { SCENES, CITIES, sceneName, boot, stage } from '../helpers/app.js';
+import { SCENES, CITIES, sceneName, boot, stage, frames } from '../helpers/app.js';
 import { isolateFor } from '../helpers/isolation.js';
 import { PERF_DIR, UPDATING, GATES, FRAME_SLACK_MS, readJson, writeJsonAt, machineId, quantile, median, round, EDIT_LATENCY } from '../helpers/perf.js';
 
@@ -243,6 +243,29 @@ test('the night\'s arrival: playing at 60 times across sunset, no main-thread ta
   test.info().annotations.push({ type: 'night arrival at 60x', description: JSON.stringify(r) });
   const worst = r.worstTasks.length ? r.worstTasks[0].ms : 0;
   expect(worst, `the longest main-thread task across sunset: ${worst} ms${busy}`).toBeLessThanOrEqual(NIGHT_ARRIVAL_TASK_MS);
+});
+
+// The city-lights slider (T4.8): five steps from Real to none, each with its two frames, in the time a person drags:
+// 2 s a step and 5 s over. It is a multiply: nothing is rebuilt (night.spec.js counts that). The budget stood in
+// night.spec.js until 28 November 2026, where a shared machine's load and a software rasterizer's frames set the time.
+test('the city-lights slider: five steps in the time a person drags', async ({ page }) => {
+  test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
+  await boot(page, 'lv', Q);
+  await page.evaluate(async () => {
+    const s = window.__skyline;
+    s.attractions.freeze(47); s.setSetting('night', true); s.setView('strat'); s.invalidate();
+    await new Promise((d) => setTimeout(d, 200));
+    while (s.flying()) await new Promise((d) => setTimeout(d, 100));
+    await s.night.ready();
+    await s.loop.settle();
+  });
+  await page.locator('#sky-toggle').click();
+  const steps = [75, 50, 25, 10, 0], t0 = Date.now();
+  for (const v of steps) { await page.locator('#sky-lights').fill(String(v)); await frames(page, 2); }
+  await page.evaluate(() => window.__skyline.night.ready());
+  const elapsed = Date.now() - t0, limit = 5000 + steps.length * 2000;
+  test.info().annotations.push({ type: 'lights slider, five steps (ms)', description: String(elapsed) });
+  expect(elapsed, `five steps of the city-lights slider (limit ${limit} ms)${busy}`).toBeLessThan(limit);
 });
 
 // The frame of a weather preset switch (clear to rain, with weather loaded, in the clock state): under 250 ms (phase 6's

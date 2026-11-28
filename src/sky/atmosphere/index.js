@@ -216,6 +216,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     buildCpuReference: (p = params) => createAtmosphereCpu(p, CPU_TABLES),
     /** True while the CPU reference is not yet the current medium's (cpu.worker.js builds it). */
     cpuPending: () => cpuKey !== key || !!building || !!wanted,
+    /** True while the haze volume's rebuilt pass has not drawn yet (froxels.js: the volume holds its last contents). */
+    hazePending: () => froxels.pending,
     /** Resolves once the CPU reference is the current medium's (settles wait for it: the light follows it). */
     whenCpuReady: () => new Promise((resolve) => { cpuWaiters.push(resolve); cpuSettled(); }),
     /**

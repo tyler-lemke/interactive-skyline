@@ -52,11 +52,46 @@ export function createViews(app, { near, groundY }) {
   }
   // and the lights-out slider (the environment's cityFactor) is on the cards too: a change owes a round
   if (app.env && app.env.on) app.env.on('lights', () => refreshSoon());
+  // and so is the weather (a preset, a slider of "Adjust the weather", live data landing): the cards kept the last
+  // weather's sky until the next seek (28 November 2026: an overcast main view over three cards of a clear noon)
+  if (app.env && app.env.on) app.env.on('weather', () => refreshSoon());
   // loop.settle() waits for that redraw (src/render/frameLoop.js pending)
   // and a round under way until its last tile; one that a hold, a drag, a flight, Drive or Fly interrupted (no tile in
   // the last frame) does not hold settle(), as the owed redraw did not before
   const running = () => round !== null && !views.held && (!app.loop || app.loop.frames - round.frame <= 1);
-  if (app.loop && app.loop.pending) app.loop.pending(() => soon !== null || running());
+  /**
+   * A round is drawn when it is owed, as it always was, and is a picture of the scene at that moment. When something
+   * was still arriving then, one more round is owed for when it has arrived: the loop's other waits (the atmosphere's
+   * reference from its worker, the haze volume's rebuilt pass, the night's data, the terrain shadow, the wet variants),
+   * the clouds (loading, their maps, their programs, their fade), the night's data easing in, the exposure still
+   * adapting. Without it the cards kept a half-arrived scene until the next seek: a clear sky under live weather that
+   * came a second later (28 November 2026). (Holding the round back until everything had arrived was tried first that
+   * day: the first frame of a page then drew the main view before any card, which on the WebGL2 backend bound 56
+   * deleted textures, and the cards stood empty for seconds.) settle() waits for that round. There is no limit on the
+   * wait: everything waited for here holds settle() by itself, and a limit of ten seconds was passed by the sky
+   * glow's first volume on a busy machine, which left the night's cards without their glow.
+   */
+  let poll = null; // set while a round is owed for the end of an arrival
+  const arriving = () => {
+    if (app.loop && app.loop.waiting && app.loop.waiting(own)) return true;
+    const env = app.env, st = env && env.state, wx = st && st.weather;
+    const cloudy = !!wx && env.mode === 'clock' && ((wx.clouds && wx.clouds.length > 0) || !!(wx.dustWall && wx.dustWall.active));
+    if (app.clouds ? !app.clouds.settled() : cloudy) return true;
+    if (app.nightSky && app.nightSky.arrival && app.nightSky.arrival.arriving) return true;
+    if (app.look && app.look.exposure && app.look.exposure.state && !app.look.exposure.state.settled) return true;
+    return false;
+  };
+  function oweAfterArrival() {
+    if (poll) return;
+    poll = setInterval(() => {
+      if (arriving()) return;
+      clearInterval(poll); poll = null;
+      views.stale = true;
+      invalidate();
+    }, 100);
+  }
+  const own = [() => soon !== null || running() || poll !== null];
+  if (app.loop && app.loop.pending) app.loop.pending(own[0]);
   /** Draw each viewpoint's tile from the live scene, so the tiles follow night, the photo and hidden buildings. */
   function snapViews() {
     // the main camera given back exactly as it was, not re-aimed at the orbit target: a camera posed elsewhere with the
@@ -67,8 +102,9 @@ export function createViews(app, { near, groundY }) {
     const frame = app.loop ? app.loop.frames : 0;
     // a new round; or the one in progress again from its first tile when what the tiles show changed, or when a frame
     // went by without its next tile (a hold, a drag: what it showed may have moved)
-    if (!round || restart || round.frame !== frame - 1) round = { next: 0, frame };
+    if (!round || restart || round.frame !== frame - 1) round = { next: 0, frame, early: false };
     restart = false;
+    if (arriving()) round.early = true; // a tile of this round shows a scene still on its way
     const pos = camera.position.clone(), quat = camera.quaternion.clone();
     // the shadow cascades follow the camera: fitted to the viewpoint for its tile, and to the main view again after (in
     // this frame, before the main view is drawn), so a tile is a picture of its view at this moment and not of where
@@ -90,7 +126,7 @@ export function createViews(app, { near, groundY }) {
     round.next++;
     round.frame = frame;
     if (round.next < keys.length) invalidate(); // the next tile, in a frame of its own
-    else { round = null; views.snaps++; }
+    else { const early = round.early; round = null; views.snaps++; if (early) oweAfterArrival(); }
   }
   function setView(name) {
     views.active = name;

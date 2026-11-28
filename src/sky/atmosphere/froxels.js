@@ -128,6 +128,21 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   return new QuadMesh(material);
   };
   let quad = makePass(n);
+  // A rebuilt pass (the clouds' shadow, the rain or the dust in the march, a new resolution) draws nothing until its
+  // program is built, and with another part's compile hook in place that takes frames. Drawn into the volume then, it
+  // cleared the volume and left it empty, and everything behind the haze was black: the ground and the towers for two
+  // frames when the first clouds came (28 November 2026, both backends; the view cards drawn in those frames kept it).
+  // So a rebuilt pass is tried on a 1 x 1 target first, and the volume keeps what it holds, at the resolution it was
+  // drawn at, until that try draws.
+  const scratch = lutTarget(1, 1);
+  let fresh = false; // the pass was rebuilt and has not drawn yet
+  let shown = n; // the resolution the volume holds (and the lookup reads)
+  function rebuild() {
+    quad.material.dispose(); // the pass's own material, which nothing else holds
+    quad = makePass(n);
+    fresh = true;
+    last.key = '';
+  }
 
   /** The aerial-perspective node at a world position: vec4(rgb pre-exposed light, transmittance). */
   function aerialPerspective(pos) {
@@ -163,13 +178,13 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   return {
     get target() { return target; }, uniforms: U2, aerialPerspective, fogNode,
     get n() { return n; },
+    /** A rebuilt pass has not drawn yet (its program is being built): the volume holds what it held; build() tries again. */
+    get pending() { return fresh; },
     /** phase 6: the cloud shadow in the march (a node function of a world position); rebuilds the pass, redraws next. */
     setCloudShadow(fn, mean = null) {
       if (fn === cloudShadow && mean === cloudMean) return;
       cloudShadow = fn; cloudMean = mean;
-      quad.material.dispose();
-      quad = makePass(n);
-      last.key = '';
+      rebuild();
     },
     /**
      * phase 7: the rain in the march (a node function of a world position, km^-1), and the light it scatters besides the
@@ -178,34 +193,37 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     setRainMedium(fn, light = null) {
       if (fn === rainMedium && light === rainLight) return;
       rainMedium = fn; rainLight = fn ? light : null;
-      quad.material.dispose();
-      quad = makePass(n);
-      last.key = '';
+      rebuild();
     },
     /** phase 7 (T7.6): the dust wall in the march (a node function of a world position: vec2(km^-1, depth overhead)). */
     setDustMedium(fn) {
       if (fn === dustMedium) return;
       dustMedium = fn;
-      quad.material.dispose();
-      quad = makePass(n);
-      last.key = '';
+      rebuild();
     },
     /** A new resolution (the quality profile's `froxels`: Low 16, High 32, Ultra 64); the next build redraws. */
     setResolution(n2) {
       n2 = Math.min(n2 || 0, N_MAX);
       if (!n2 || n2 === n) return;
       n = n2;
-      quad.material.dispose(); // the pass's own material, which nothing else holds
-      quad = makePass(n);
-      useCorner();
-      U2.n.value = n;
-      last.key = '';
+      rebuild(); // (its corner of the target and the lookup's n follow when it first draws: build)
     },
     /**
      * Rebuild for `camera` if it, or anything else (`key`: the lights, the exposure, the tables), changed since the
      * last build. Returns whether it drew.
      */
     build(renderer, camera, { key, sun, moon, sunWeight, moonWeight, radiusShiftKm = 0 }) {
+      if (fresh) {
+        const previous = renderer.getRenderTarget(), before = renderer.info.render.drawCalls;
+        renderer.setRenderTarget(scratch);
+        quad.render(renderer);
+        const after = renderer.info.render.drawCalls;
+        renderer.setRenderTarget(previous);
+        // (a draw call was made: the count went up, or was reset by this render and is above zero)
+        if (!(after > before || (after < before && after > 0))) return false;
+        fresh = false;
+        if (shown !== n) { useCorner(); U2.n.value = n; shown = n; }
+      }
       camera.updateMatrixWorld();
       if (last.key === key && last.view.equals(camera.matrixWorld) && last.proj.equals(camera.projectionMatrix)) return false;
       last.key = key; last.view.copy(camera.matrixWorld); last.proj.copy(camera.projectionMatrix);
@@ -227,6 +245,6 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       renderer.setRenderTarget(previous);
       return true;
     },
-    dispose() { target.dispose(); quad.material.dispose(); },
+    dispose() { target.dispose(); scratch.dispose(); quad.material.dispose(); },
   };
 }

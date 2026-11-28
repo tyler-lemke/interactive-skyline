@@ -93,6 +93,8 @@ export function createFrameLoop({
       pendings.push(fn);
       return () => { const i = pendings.indexOf(fn); if (i >= 0) pendings.splice(i, 1); };
     },
+    /** True while any registered wait but those in `except` is waiting (the view cards hold their round for the others). */
+    waiting(except = []) { return pendings.some((fn) => !except.includes(fn) && fn()); },
     /**
      * Start drawing. `before(now)` runs every animation frame; `render(now)` only on frames the tiers or an
      * invalidate() ask for. (`renderer` is kept for the old signature; the loop drives itself.)

@@ -59,13 +59,11 @@ test.describe('the stars and the readout (T4.2, T4.8)', () => {
 
     // the slider, by real input, in #sky; dragging it rebuilds nothing and compiles nothing
     await page.locator('#sky-toggle').click();
+    // counted from a settled scene: the night's first round of the view cards asks the sky glow for its tables at two
+    // more viewpoints, and on a software rasterizer those answers landed during the drag (tables 1 before, 3 after,
+    // 28 November 2026). A drag of 3 s a step on a GPU, a round of the cards behind each step, leaves the count alone.
+    await page.evaluate(() => window.__skyline.loop.settle());
     const before = await page.evaluate(() => { const n = window.__skyline.night; return { ...n.skyglow.stats, programs: window.__skyline.renderer.info.programs ? window.__skyline.renderer.info.programs.length : null }; });
-    // a plain frame's time here, for a software rasterizer's budget below (a frame there takes seconds, more under load)
-    const plain = await page.evaluate(async () => {
-      const s = window.__skyline, t0 = performance.now();
-      for (let i = 0; i < 2; i++) { s.invalidate(); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d))); }
-      return { ms: (performance.now() - t0) / 2, software: s.perf.gpu().software };
-    });
     const t0 = Date.now();
     const mags = [];
     for (const v of [75, 50, 25, 10, 0]) {
@@ -76,18 +74,16 @@ test.describe('the stars and the readout (T4.2, T4.8)', () => {
     await expect(page.locator('#sky-lights-out')).toHaveText('0 %');
     const dark = await page.evaluate(async () => { const n = window.__skyline.night; await n.ready(); return n.readout(); });
     const elapsed = Date.now() - t0;
-    // five steps, each with its frames, within the five seconds a person drags: 2 s a step on a GPU; on a software
-    // rasterizer each step's two frames at the plain frame's time, half as much again (at load 15 to 17 the fixed 2 s
-    // a step was 18.5 s against 15)
-    const budget = 5000 + mags.length * (plain.software ? 2 * plain.ms * 1.5 : 2000);
-    test.info().annotations.push({ type: 'lights-out', description: JSON.stringify({ mags, dark, elapsed, budget, plainFrameMs: Math.round(plain.ms) }) });
+    // how long the five steps took is annotated, not held: wall time is gated in the timing project, on a quiet
+    // machine (perf.timing.spec.js, "the city-lights slider"). What the drag must not do is counted below: no volume
+    // rebuilt, no table drawn again, no program compiled.
+    test.info().annotations.push({ type: 'lights-out', description: JSON.stringify({ mags, dark, elapsed }) });
     for (let i = 1; i < mags.length; i++) expect(mags[i]).toBeGreaterThan(mags[i - 1]); // darker step by step
     expect(dark.magArcsec2).toBeGreaterThanOrEqual(21.6);
     expect(dark.magArcsec2).toBeLessThanOrEqual(22.0);
     expect(dark.limitingMag).toBeGreaterThanOrEqual(6.0);
     expect(dark.limitingMag).toBeLessThanOrEqual(6.8);
     expect(dark.stars).toBeGreaterThan(2000);
-    expect(elapsed).toBeLessThan(budget);
     const after = await page.evaluate(() => { const n = window.__skyline.night; return { ...n.skyglow.stats, programs: window.__skyline.renderer.info.programs ? window.__skyline.renderer.info.programs.length : null }; });
     expect(after.volumeBuilds).toBe(before.volumeBuilds);
     expect(after.tables).toBe(before.tables);

@@ -63,6 +63,10 @@ if (!pipeline.legacy) {
   // the CPU reference follows a new medium from a worker: settle() waits for it, and its landing draws a frame (the light
   // and the exposure prior read it)
   if (loop.pending) loop.pending(() => atmosphere.cpuPending());
+  // the haze volume's pass is rebuilt when the clouds, the rain or the dust first join its march, and at a new quality:
+  // until the new one can draw the volume holds what it held, and frames go on so that it is tried again
+  if (loop.pending) loop.pending(() => atmosphere.hazePending());
+  loop.add({ demand: () => (atmosphere.hazePending() ? 'animated' : 'idle') }, 41);
   atmosphere.on((what) => { if (what === 'cpu') app.invalidate(); });
   // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
   // (in 20 s steps, src/weather/medium.js MEDIUM_STEP_MS; which changes take their reference in the frame and which go to
