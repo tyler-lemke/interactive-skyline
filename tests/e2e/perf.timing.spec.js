@@ -217,6 +217,13 @@ const NIGHT_ARRIVAL_TASK_MS = 100;
 test('the night\'s arrival: playing at 60 times across sunset, no main-thread task over the limit', async ({ page }) => {
   test.skip(software, 'wall time on a software rasterizer measures the rasterizer');
   test.setTimeout(420_000); // three and a half minutes of the clock at 60 times, and the boot
+  // the page is cross-origin isolated (beforeEach, on the document only): a dedicated worker's script must then carry
+  // COEP too, or it does not load, and the sky glow's volume falls back to the main thread (2.1 to 2.9 s in one task,
+  // measured: the night's eighth pass). The night's workers get the header here; the other timing tests are as they were
+  await page.route((url) => /worker/i.test(url.pathname) && url.pathname.endsWith('.js'), async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'cross-origin-embedder-policy': 'require-corp' } });
+  });
   await boot(page, 'lv', Q);
   const r = await page.evaluate(async () => {
     const s = window.__skyline, sleep = (ms) => new Promise((res) => setTimeout(res, ms));
