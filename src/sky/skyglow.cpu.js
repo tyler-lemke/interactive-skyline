@@ -346,6 +346,10 @@ function lobeWeights(gIn, cosT) {
   const n = (2 * Math.max(gIn, 0.01) - 1) / Math.max(1 - gIn, 1e-3);
   return cosT > 0 ? Math.pow(cosT, n) : 0;
 }
+/** Whether the phase table for `g` is made (on this thread). */
+export function hasPhaseTable(g) { return phaseTables.has(g.toFixed(4)); }
+/** A phase table made elsewhere (the sky glow's worker: the night's eighth pass), { ray, mie } in phaseTable's layout. */
+export function seedPhaseTable(g, t) { if (t && t.ray && t.mie) phaseTables.set(g.toFixed(4), { ray: Float32Array.from(t.ray), mie: Float32Array.from(t.mie) }); }
 export function phaseTable(g) {
   const key = g.toFixed(4);
   if (phaseTables.has(key)) return phaseTables.get(key);
