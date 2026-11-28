@@ -198,7 +198,7 @@ export function initFlight(app, { terrainData }) {
     /** A scene point on the screen: { x, y, onScreen, throughWindow }. */
     project: (x, y, z) => need().session.project(x, y, z),
     /** Resolves once an entry in progress has faded in, the ground and the aircraft are in, and a frame is drawn. */
-    async whenSettled() { await ready; await entering; return need().session.whenSettled(); },
+    async whenSettled() { await ready; await entering; await need().session.whenSettled(); if (app.atmosphere?.whenCpuReady) await app.atmosphere.whenCpuReady(); },
     /** Line of sight from the eye through the window to a removable building's top. */
     visible(id) { const entry = app.tall.find((e) => e.data.id === id); return !!entry && need().session.visible(entry); },
     /** { frame, hud }: the cabin frame (off is the clean view, key C) and the status chip (key H). */

@@ -172,9 +172,10 @@ export function table(w, h, data = new Float32Array(w * h * 3)) {
 }
 
 /** The transmittance table, as the GPU builds it (src/sky/atmosphere/luts.js): 256 x 64, 64 samples. */
-export function transmittanceTable(p, { size = TRANSMITTANCE_SIZE, steps = TRANSMITTANCE_SAMPLES } = {}) {
-  const [w, h] = size, t = table(w, h);
-  for (let j = 0; j < h; j++) {
+export function transmittanceTable(p, { size = TRANSMITTANCE_SIZE, steps = TRANSMITTANCE_SAMPLES, data = null } = {}) {
+  const [w, h] = size, t = table(w, h, data || undefined);
+  // `data`: the texels computed elsewhere (a worker, src/sky/atmosphere/cpu.worker.js); only the lookup is built here
+  if (!data) for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const [r, mu] = transmittanceRMu(p, (i + 0.5) / w, (j + 0.5) / h, size);
       const od = opticalDepth(p, r, mu, distanceToTop(p, r, mu), steps);
@@ -279,8 +280,9 @@ export function integrate(p, T, pos, dir, lightDir, { ms = null, phase = 'full',
  * Hillaire's multiple-scattering table: for each altitude and sun cosine, the second-order light from 64 directions
  * with an isotropic phase, divided by (1 - f_ms) to sum all orders (EGSR 2020, section 5.5).
  */
-export function multiScatterTable(p, T, { size = MULTISCATTER_SIZE, directions = MULTISCATTER_DIRECTIONS, samples = MULTISCATTER_SAMPLES } = {}) {
-  const [w, h] = size, out = table(w, h);
+export function multiScatterTable(p, T, { size = MULTISCATTER_SIZE, directions = MULTISCATTER_DIRECTIONS, samples = MULTISCATTER_SAMPLES, data = null } = {}) {
+  const [w, h] = size, out = table(w, h, data || undefined);
+  if (data) { out.size = size; return out; } // computed elsewhere (a worker)
   const n = Math.round(Math.sqrt(directions));
   const dirs = [];
   for (let a = 0; a < n; a++) {
@@ -357,9 +359,10 @@ export function skyViewTable(p, T, ms, rc, muS, { size = SKY_VIEW_SIZE, samples 
  * The CPU atmosphere for one set of parameters: the tables, built once, and the queries the app and the tests use.
  * `observerRadius` is where the camera usually stands (the ground, km from the centre).
  */
-export function createAtmosphereCpu(p, { msDirections = MULTISCATTER_DIRECTIONS, msSize = MULTISCATTER_SIZE } = {}) {
-  const T = transmittanceTable(p);
-  const ms = multiScatterTable(p, T, { directions: msDirections, size: msSize });
+export function createAtmosphereCpu(p, { msDirections = MULTISCATTER_DIRECTIONS, msSize = MULTISCATTER_SIZE, tables = null } = {}) {
+  // tables: { T, ms } texel arrays built off the main thread (cpu.worker.js); the same numbers, only the lookups made here
+  const T = transmittanceTable(p, { data: tables ? tables.T : null });
+  const ms = multiScatterTable(p, T, { directions: msDirections, size: msSize, data: tables ? tables.ms : null });
   const at = (altitudeM) => p.bottomRadius + Math.max(altitudeM, 0) / 1000;
   const api = {
     params: p, T, ms,
