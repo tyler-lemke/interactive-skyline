@@ -5,6 +5,21 @@
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, f) => a + (b - a) * f;
 
+/**
+ * The atmosphere's medium follows the weather in steps of this much simulated time (follow-up 1 to the medium's worker):
+ * the weather is interpolated between hours, so an unstepped medium changed on every frame the clock moved, and each
+ * change rebuilt the CPU reference (about 160 ms in a worker, which then never rested) and the GPU's transmittance and
+ * multiple-scattering tables, the sky-view tables, the sky cube, the haze volume and, at night, the sky glow's tables.
+ * 20 s: the largest step of the exposure's prior over sixteen recorded days is 0.011 EV, of the light 0.94 % (Salt Lake City, 14 Jul 1975
+ * just before 14:00 UTC, the Sun 10 degrees up;
+ * tests/fixtures/medium-steps.json, tests/unit/weather/mediumStep.test.js holds it under 0.015 EV). 30 s was chosen first
+ * and failed that: 0.0163 EV in Salt Lake City on 14 Jul 1975 just before 14:00 UTC, the Sun 10 degrees up, a shallow humid
+ * layer whose top was falling. The weather a state carries, which the panel reads, is not stepped (src/env/environment.js).
+ */
+export const MEDIUM_STEP_MS = 20_000;
+/** The start of the step `timeMs` is in. */
+export const mediumTime = (timeMs) => Math.floor(timeMs / MEDIUM_STEP_MS) * MEDIUM_STEP_MS;
+
 /** Koschmieder: visual range = 3.912 / extinction (a 2 % contrast threshold). */
 export const KOSCHMIEDER = 3.912;
 /** Rayleigh extinction at 550 nm at sea level, per metre (Bucholtz 1995, US standard atmosphere). */

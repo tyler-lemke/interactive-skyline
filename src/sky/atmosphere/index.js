@@ -17,6 +17,7 @@ import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 import { luxFromMagnitude } from '../../core/units.js';
 import { atmosphereParams, defaultMedium, paramsKey, atmosphereLightDir, SUN_LUX_RGB, SUN_TOA_LUX, luminanceOf } from './params.js';
 import { createAtmosphereCpu } from './cpu.js';
+import { MEDIUM_STEP_MS } from '../../weather/medium.js';
 import { createMediumUniforms, atmosphereNodes } from './nodes.js';
 import { createLuts } from './luts.js';
 import { createSkyUniforms, moonDiscIntegral, PLANETS, skyNode, cityGlowNode } from './skyNode.js';
@@ -46,6 +47,9 @@ const SCALE_RANGE = 4;
 
 /** The CPU tables the app keeps (smaller than the GPU's: a few hundred milliseconds to build, once per medium). */
 export const CPU_TABLES = { msDirections: 64, msSize: [32, 16] }; // 36 directions left -12 degrees 0.5 in log10 too dark
+
+/** A change of medium nearer than this to the last is part of a run (a scrub, the slider dragged: the exposure's own rule). */
+export const MEDIUM_ALONE_MS = 500;
 
 export function createAtmosphere({ renderer, city, cityId, profile = {}, terrainShadow = null }) {
   const groundAltitudeM = city.base;
@@ -77,6 +81,17 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     wanted = { p, k };
     if (!building) startCpuBuild();
   }
+  // in the frame: from the cache, else built here (stats.cpuSync); a worker build still on its way for an older medium
+  // lands unused (cpuLanded keeps the current medium's) and nothing waits behind it
+  function buildCpuNow(p, k) {
+    wanted = null;
+    const known = cpuCache.get(k);
+    if (known) { useCpu(known, k, 0); if (!building) cpuSettled(); return; }
+    stats.cpuSync++;
+    const t0 = performance.now();
+    useCpu(createAtmosphereCpu(p, CPU_TABLES), k, performance.now() - t0);
+    if (!building) cpuSettled();
+  }
   function useCpu(next, k, ms) {
     cpu = next; cpuKey = k; remember(k, next);
     stats.cpu++; stats.cpuMs.push(Math.round(ms)); if (stats.cpuMs.length > 64) stats.cpuMs.shift();
@@ -85,13 +100,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   function startCpuBuild() {
     const job = wanted; wanted = null;
     if (!job) { cpuSettled(); return; }
-    if (worker === null) {
-      try {
-        worker = new Worker(new URL('./cpu.worker.js', import.meta.url), { type: 'module' });
-        worker.onmessage = (ev) => cpuLanded(ev.data);
-        worker.onerror = () => { worker = false; const j = building; building = null; if (j) { wanted = wanted || j; startCpuBuild(); } };
-      } catch { worker = false; }
-    }
+    if (worker === null) makeWorker();
     if (worker === false) { // no workers (a test harness): as before, in the frame
       stats.cpuSync++;
       const t0 = performance.now();
@@ -109,8 +118,22 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     if (job.k === key || cpuKey !== key) useCpu(createAtmosphereCpu(job.p, { ...CPU_TABLES, tables: { T, ms } }), job.k, elapsed);
     startCpuBuild();
   }
+  // the worker started at once and given the boot's medium to build (its result unused): a cold worker's first build took
+  // 0.6 to 1.8 s to land (the module's fetch, the compiler's first pass) against about 160 ms once warm
+  function makeWorker() {
+    try {
+      worker = new Worker(new URL('./cpu.worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (ev) => cpuLanded(ev.data);
+      worker.onerror = () => { worker = false; const j = building; building = null; if (j) { wanted = wanted || j; startCpuBuild(); } };
+    } catch { worker = false; }
+  }
+  function warmCpu() {
+    if (worker !== null || typeof Worker === 'undefined') return;
+    makeWorker();
+    if (worker) worker.postMessage({ id: 0, p: params, opts: CPU_TABLES }); // id 0: no build waits for it, cpuLanded drops it
+  }
   const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0, cpuMs: [], cpuPosted: 0, cpuSync: 1 }; // cpuSync: references built on the main thread (the boot's, a test's override, no worker)
-  let tablesDirty = true, lastAsked, override = null, glowBase = 0;
+  let tablesDirty = true, lastAsked, override = null, glowBase = 0, lastChange = -Infinity, lastStep = null;
   const listeners = new Set();
   const S = createSkyUniforms();
   /** What each sky-view table was built for: { muS, rc, weight, tables } */
@@ -134,13 +157,26 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     get medium() { return medium; },
     /** The CPU reference for the current medium (src/sky/atmosphere/cpu.js createAtmosphereCpu). */
     get cpu() { return cpu; },
+    /** false: every change of medium goes to the worker, even a single one with the clock still (src/main.js; tests, tools). */
+    inFrame: true,
     /**
      * Use this medium (src/weather/medium.js's shape; null: the city's clear air). Returns true when it changed what
-     * the tables hold.
+     * the tables hold. Which reference lights the frame (the contract of decisions 17 and 24 as it now is: the exposure
+     * is a function of the light, and the light is the current medium's once its reference is in):
+     *   the clock flowing into the next step (m.stepMs one MEDIUM_STEP_MS from the last), or a change within
+     *   MEDIUM_ALONE_MS of the last (a scrub, the slider dragged): the worker builds it, and the previous medium's
+     *   reference lights the frames until it lands (at most one step's change: 0.012 EV in the worst recorded hour)
+     *   any other change (a seek, a preset, an override, entering the clock state): its reference is taken in this
+     *   frame, from the cache or built here (about 160 ms), so that frame has the new light
+     * `now` forces either way; atm.inFrame = false sends every change to the worker (tests, tools).
      */
-    setMedium(m) {
+    setMedium(m, { now = null } = {}) {
       if (m === lastAsked && lastAsked !== undefined) return false; // the same object as last time: nothing to compare
       lastAsked = m;
+      // the clock flowing into the next step, not a jump: one step on (or back, playing backwards)
+      const step = m && Number.isFinite(m.stepMs) ? m.stepMs : null;
+      const flowing = step !== null && lastStep !== null && Math.abs(step - lastStep) === MEDIUM_STEP_MS;
+      lastStep = step;
       if (override) return false;
       const next = m || defaultMedium(cityId);
       const p = atmosphereParams({ medium: next, groundAltitudeM });
@@ -150,7 +186,9 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       params = p; key = k;
       U.set(p);
       tablesDirty = true;
-      buildCpu(p, k);
+      const t = performance.now();
+      if (now ?? (atm.inFrame && !flowing && t - lastChange > MEDIUM_ALONE_MS)) buildCpuNow(p, k); else buildCpu(p, k);
+      lastChange = t;
       stats.mediumChanges++;
       for (const fn of listeners) fn('medium');
       return true;
@@ -174,6 +212,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       cpuKey = key; remember(key, cpu);
       stats.cpu++;
     },
+    /** A reference for these parameters built here and now, not cached or used (tests: the worker's against it, to the bit). */
+    buildCpuReference: (p = params) => createAtmosphereCpu(p, CPU_TABLES),
     /** True while the CPU reference is not yet the current medium's (cpu.worker.js builds it). */
     cpuPending: () => cpuKey !== key || !!building || !!wanted,
     /** Resolves once the CPU reference is the current medium's (settles wait for it: the light follows it). */
@@ -409,6 +449,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     }
   }
 
+  setTimeout(warmCpu, 0);
   return atm;
 }
 

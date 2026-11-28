@@ -22,11 +22,13 @@ import { parseTimeParam } from '../sim/clock.js';
 import { createEnvNodes } from './nodes.js';
 import { switchOnAt } from './switchOn.js';
 import { zonedParts } from '../core/time.js';
+import { mediumTime } from '../weather/medium.js';
 
 /** 23 March 2026 23:08 UTC: astronomy-engine puts the Sun at azimuth 245.00, altitude 32.05 over Las Vegas. */
 export const CLASSIC_AFTERNOON = Date.UTC(2026, 2, 23, 23, 8);
 /** 19 March 2026 05:00 UTC (10 pm PDT on the 18th): new Moon, the Sun 37 degrees down. */
 export const REFERENCE_NIGHT = Date.UTC(2026, 2, 19, 5, 0);
+
 /** The pinned day's Sun (the afternoon light the app has always drawn). The classic renderer's pinned night still aims
  * its stand-in moon from here (src/render/legacy/legacySky.js). */
 export const PINNED_SUN = [245, 32];
@@ -175,9 +177,21 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
       exposure: { ev100: frozen.ev100 ?? ev100FromIlluminance(Math.max(horizontalLux, 1e-4)), scale: 1 },
       lights: { cityFactor: frozen.lights ?? cityFactorValue, windows: switchOn.windows, street: switchOn.street, signs: switchOn.signs },
       weather, wind: new Vector3(Math.sin(toward) * wind.speedMs, 0, -Math.cos(toward) * wind.speedMs), visibilityM: weather.visibilityM,
-      medium: wx.provider && wx.provider.medium ? wx.provider.medium(weather) : null,
+      medium: mediumOf(timeMs, weather, pinned),
       rain: { rateMmH: 0, fallSpeedMs: 0, streakM: 0 }, wetness: { film: 0, puddles: 0 }, lightning: { flash: 0, last: null }, dust: null,
     };
+  }
+
+  /**
+   * The medium for a state at timeMs: the weather's at the start of its step (src/weather/medium.js MEDIUM_STEP_MS), with
+   * that step's time as `stepMs` (the atmosphere tells the clock flowing into the next step from a jump by it); the
+   * state's own `weather`, which the panel reads, stays timeMs's.
+   */
+  function mediumOf(timeMs, weather, pinned) {
+    if (!wx.provider || !wx.provider.medium) return null;
+    const tq = mediumTime(timeMs);
+    const m = wx.provider.medium(tq === timeMs ? weather : weatherAt(tq, pinned));
+    return m ? { ...m, stepMs: tq } : m;
   }
 
   /** The weather a state at timeMs holds (phase 6 asks for other times too: the clouds' advection integrates the wind). */
@@ -309,7 +323,7 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
     /** The provider's data or settings changed: rebuild the state in the clock state, and tell 'weather' listeners. */
     weatherChanged() {
       if (mode === 'clock' && env.state) env.update();
-      else if (env.state && wx.provider && wx.provider.medium) env.state.medium = wx.provider.medium(env.state.weather); // pinned: still clear
+      else if (env.state && wx.provider && wx.provider.medium) env.state.medium = mediumOf(env.state.timeMs, env.state.weather, true); // pinned: still clear
       emit('weather');
     },
     get frozen() { return { ...frozen }; },
