@@ -15,7 +15,7 @@ import { createSkyglow, emitterZenith } from './skyglow.js';
 import * as G from './skyglow.cpu.js';
 import { createStars } from './stars.js';
 import { createMilkyWay, LOAD_BELOW_MAG } from './milkyWay.js';
-import { createLightRegistry, registerBuildings, restHourCurve } from './lightRegistry.js';
+import { createLightRegistry, registerBuildings, registerBuildingsSliced, restHourCurve } from './lightRegistry.js';
 import { ground, setGroundEmission, setGroundMap, setDrawnMask, toUV } from './nightlightsGpu.js';
 import { mapBox } from './groundMap.js';
 import { limitingMagnitude, bortleClass, milkyWayVisible } from './visibility.js';
@@ -150,11 +150,19 @@ export function createNightSky(app) {
       // the darkest background any star can have: the natural sky and half the darkest glow in the twin's table
       darkestCdM2: NATURAL_ZENITH_CDM2 + 0.5 * skyglow.darkestSky() });
     milky.update(st.eqj, s.sun.trueAltDeg < -6);
-    if (beam) beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
+    holdExtras();
+    if (beam) {
+      beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
+      if (!beamPrime.compiled && beam.mesh.visible) { beam.mesh.visible = false; askFrame(); } // drawn once its program is built
+    }
     // the faint sky loads the first time the zenith is darker than 19 mag/arcsec2 (section 9.3)
     if (!milky.loaded && night && st.benchOver) {
       const z = zenithParts();
-      if (z && magArcsec2FromCdM2(z.total) > LOAD_BELOW_MAG) milky.load(levelNow() === 'low' ? '2k' : '4k').then((ok) => { if (ok) invalidate(); });
+      // uploaded as soon as it is decoded, in a task of its own, not inside the first frame that samples it (the sky cube)
+      if (z && magArcsec2FromCdM2(z.total) > LOAD_BELOW_MAG) milky.load(levelNow() === 'low' ? '2k' : '4k').then((ok) => {
+        if (ok && milky.texture && app.renderer && app.renderer.initTexture) app.renderer.initTexture(milky.texture);
+        if (ok) invalidate();
+      });
     }
   }
   // no vote for frames of its own: a result from the worker asks for one frame when it lands (frames drawn while waiting
@@ -165,30 +173,62 @@ export function createNightSky(app) {
   // work that will ask for its frame when it lands (the worker's rebuild, the ground's bake, the night's modules and
   // files): loop.settle() waits for it (src/render/frameLoop.js pending), so a test that settles and then counts frames
   // or takes a picture does not race it; no frame is asked for while it waits
-  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || starsCompiling() || (milky.loading && !milky.loaded));
+  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || starsCompiling() || extrasHeld() || (milky.loading && !milky.loaded));
   // the stars' program, built without blocking (the technique of src/render/warmup.js): in the first frame after the
   // mesh exists, the renderer is handed a list for its pipelines' promises, so the stars' pipeline is started
   // asynchronously (WebGPU's createRenderPipelineAsync, the WebGL2 backend's parallel linking) and the mesh, not ready,
   // is skipped; they are drawn from the frame after the promises resolve. Built in the frame that first drew them, the
   // program took that frame to 24 to 52 ms on the WebGL2 backend (the first dusk frame). Not in a frame another
   // compile has hooked (the clouds'): the next one
-  let starsHook = null, starsBuilding = null;
+  // The Luxor beam's scattered-light mesh the same way (the night's eighth pass: built in the frame that first drew it,
+  // 15 to 75 ms on the WebGL2 backend), and never two in one frame: one part primes per frame, the stars first.
+  let primeHook = null;
+  const beamPrime = { compiled: false, building: null };
   const starsCompiling = () => !!stars.mesh && !stars.compiled;
+  const beamCompiling = () => !!beam && !beamPrime.compiled && !!env.state && env.state.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG;
+  let starsBuilding = null;
+  const parts = [
+    { mesh: () => stars.mesh, ready: () => stars.compiled || !!starsBuilding, done: (p) => { starsBuilding = p.then(() => { stars.compiled = true; starsBuilding = null; invalidate(); }); } },
+    // the beam only when the night is near (attached by day for a test's ready(), it waits: an idle day stays idle)
+    { mesh: () => (beam && env.state && env.state.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG ? beam.mesh : null), ready: () => beamPrime.compiled || !!beamPrime.building, done: (p) => { beamPrime.building = p.then(() => { beamPrime.compiled = true; beamPrime.building = null; invalidate(); }); } },
+  ];
+  // The attractions' night-only extras (src/attractions.js is generated: primed from here, not edited there). They follow
+  // the Night setting, so switching the pinned night on showed them in the next frame and built their programs in it
+  // (the Luxor beam's stand-in, "Luxor Sky Beam": nightArrival.spec.js). Each is kept hidden while it wants to show and
+  // its program is not built, and takes its turn after the stars and the beam, one part a frame.
+  const nightExtras = []; // { mesh, compiled, building, held }
+  const extrasHeld = () => nightExtras.some((x) => x.held);
+  function holdExtras() {
+    for (const x of nightExtras) {
+      // given back as the Night setting has it now (an extra that names a building is set again by attractions.js each tick)
+      if (x.compiled) { if (x.held) { x.held = false; x.mesh.visible = !!(app.settings && app.settings.night); } continue; }
+      if (x.held && !(app.settings && app.settings.night)) { x.held = false; continue; } // the night switched off while it waited
+      if (x.mesh.visible) { x.mesh.visible = false; x.held = true; invalidate(); }
+    }
+  }
   pipeline.around.push((on) => {
     const P = app.renderer && app.renderer._pipelines;
-    if (!P) { if (stars.mesh) stars.compiled = true; return; }
+    if (!P) { if (stars.mesh) stars.compiled = true; if (beam) beamPrime.compiled = true; return; }
     if (on) {
       const plain = Object.getPrototypeOf(P).updateForRender;
-      if (!stars.mesh || stars.compiled || starsBuilding || P.updateForRender !== plain) return;
-      const promises = [];
+      if (primeHook || P.updateForRender !== plain) return;
+      let part = parts.find((x) => x.mesh() && !x.ready());
+      if (!part) {
+        const x = nightExtras.find((e) => e.held && !e.compiled && !e.building);
+        if (x) part = { mesh: () => x.mesh, done: (p) => { x.building = p.then(() => { x.compiled = true; x.building = null; holdExtras(); invalidate(); }); } };
+      }
+      if (!part) return;
+      const promises = [], mesh = part.mesh();
       P.updateForRender = (renderObject) => P.getForRender(renderObject, promises);
-      stars.mesh.visible = true; // its colour is 0 until the night (stars.update's `on`): nothing is seen if it draws
-      starsHook = { promises, plain };
-    } else if (starsHook) {
-      P.updateForRender = starsHook.plain;
-      stars.mesh.visible = false;
-      starsBuilding = Promise.all(starsHook.promises).then(() => { stars.compiled = true; starsBuilding = null; invalidate(); });
-      starsHook = null;
+      // its colour is 0 until the night (the stars' `on`, the beam's): nothing is seen if it draws
+      const was = mesh.visible; mesh.visible = true;
+      primeHook = { promises, plain, part, mesh, was };
+    } else if (primeHook) {
+      const { promises, plain, part, mesh, was } = primeHook;
+      P.updateForRender = plain;
+      mesh.visible = was;
+      part.done(Promise.all(promises));
+      primeHook = null;
     }
   });
   /** The boot's fill-rate benchmark has run: the night's GPU and worker work may begin (setupQuality.js benchDone). */
@@ -238,8 +278,11 @@ export function createNightSky(app) {
     city.ledFactor = cal.ledFactor ?? 1;
     city.facadeEscape = cal.facadeEscape ?? 1;
     city.beamSpec = lights && lights.specials ? lights.specials.find((x) => x.distribution === 'beam') : null;
-    registerTall();
+    await registerTallSliced();
     registerSpecials();
+    // the registry and the emission grid in tasks of their own: one task held a frame 170 to 310 ms (the night's eighth
+    // pass; with the ground map's photo cut and buildingLight's accessors, both since moved)
+    await new Promise((r) => setTimeout(r, 0));
     city.loaded = true;
     rebuildEmission();
     app.events.on('buildings:changed', (e) => onEdit(e));
@@ -248,6 +291,14 @@ export function createNightSky(app) {
   }
 
   let unregisterTall = null;
+  /** registerTall in slices (the attach, when the night's preparation begins); an edit's rebuild stays synchronous. */
+  async function registerTallSliced() {
+    if (unregisterTall) unregisterTall();
+    const isLandmark = (t) => (t.mesh.material.userData && t.mesh.material.userData.buildingVariant === 'landmark') || !!t.mesh.geometry.getAttribute('glow');
+    const r = await registerBuildingsSliced(registry, app.tall, { photometry: registry.photometry, isLandmark });
+    unregisterTall = r.unregister;
+    syncStates();
+  }
   function registerTall() {
     if (unregisterTall) unregisterTall();
     const photometry = registry.photometry;
@@ -285,7 +336,9 @@ export function createNightSky(app) {
     city.share = share;
     setGroundEmission(em);
     city.baking = true;
-    city.bake = bakeGround().finally(() => { city.baking = false; }); // the fine map, in a worker
+    // the fine map, in a worker; started in a task of its own (cutting the photo to the map's size is synchronous work,
+    // 25 to 35 ms, that the attach's first frame paid on top of the registry and the grid: the night's eighth pass)
+    city.bake = new Promise((r) => setTimeout(r, 0)).then(bakeGround).finally(() => { city.baking = false; });
     const streetLumens = cells ? sums(cells) : null;
     skyglow.setSources({ emission: em, emitters: glowEmitters(), medium: G.glowMedium(atm.params), gamma: city.gamma, streetLumens });
     city.terms = cityTermsFrom(em);
@@ -563,6 +616,10 @@ export function createNightSky(app) {
     attachCity,
     /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
     attachBeam(attractions) {
+      Promise.resolve(attractions.ready).then(() => {
+        for (const m of attractions.extras || []) if (m.userData.extra && m.userData.extra.visible === 'night') nightExtras.push({ mesh: m, compiled: false, building: null, held: false });
+        if (!app.renderer || !app.renderer._pipelines) for (const x of nightExtras) x.compiled = true;
+      });
       // ready() waits for this: the beam's mesh and program arrive late, and only in Las Vegas (a budget scene read one
       // geometry and one program more about one run in thirty when they landed after "ready")
       beamP = attachBeamNow(attractions);
@@ -600,8 +657,9 @@ export function createNightSky(app) {
             invalidate();
             while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
             // the glow's own pending (the worker, its GPU tables loading, a tables draw skipped while their pipelines
-            // compiled: decision 72), not stats.pending, which is the worker's alone
-            const more = skyglow.pending || (stars.loading && !stars.loaded) || starsCompiling() || (milky.loading && !milky.loaded);
+            // compiled: decision 72; and, since the night's eighth pass, while they wait for the phase table from the worker
+            // or for their programs to be built off the frame), not stats.pending, which is the worker's alone
+            const more = skyglow.pending || (stars.loading && !stars.loaded) || starsCompiling() || beamCompiling() || extrasHeld() || (milky.loading && !milky.loaded);
             await skyglow.settled();
             if (stars.loading) await stars.loading;
             if (milky.loading) await milky.loading;
@@ -615,8 +673,11 @@ export function createNightSky(app) {
             skyglow.start();
             await skyglow.settled();
             if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());
-            // and its tables drawn: a draw skipped while the pipelines compiled is pending until a frame draws them
-            for (let i = 0; i < 60 && skyglow.pending; i++) { const f0 = loop.frames; invalidate(); while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r)); await skyglow.settled(); }
+            // and its tables drawn: a draw skipped while the pipelines compiled, waiting for the worker's phase table or for
+            // its programs (built off the frame) is pending until a frame draws them; bounded in time, not in frames (a
+            // program on the WebGL2 backend can take longer than a second of frames to build)
+            const until = performance.now() + 5000;
+            while (skyglow.pending && performance.now() < until) { const f0 = loop.frames; invalidate(); while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r)); await skyglow.settled(); }
           }
           await arrived(); // and what landed has come in (ARRIVE_MS)
         },
@@ -641,15 +702,16 @@ export function createNightSky(app) {
       if (cityPromise || (city.requested && near())) {
         await attachCityNowOnce();
         if (city.bake) await city.bake;
-        if (beamP) await beamP; // the beam's mesh (Las Vegas): the frame below draws and compiles it
+        if (beamP) await beamP; // the beam's mesh (Las Vegas): the frames below build its program, then draw it
         invalidate();
         await frames2();
+        for (let i = 0; i < 300 && (beamCompiling() || extrasHeld()); i++) { invalidate(); await frames2(); }
       }
       const s = env.state;
       if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) {
         const p = stars.load(scene); await p;
         // and its program (built in a frame of its own, above)
-        for (let i = 0; i < 300 && starsCompiling(); i++) { invalidate(); await frames2(); }
+        for (let i = 0; i < 300 && (starsCompiling() || beamCompiling()); i++) { invalidate(); await frames2(); }
       }
       if (skyglow.visible()) {
         skyglow.start();
