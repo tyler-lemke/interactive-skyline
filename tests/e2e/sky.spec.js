@@ -188,6 +188,9 @@ test.describe('T3.3: the sky', () => {
   test('the sky-view tables follow the light and the camera’s altitude, not where it looks', async ({ page }) => {
     await boot(page, 'lv');
     await frames(page, 2);
+    // counted from a settled scene: a round of the view cards draws the sky for each card's own altitude, and the round
+    // owed for the end of the boot's arrivals (decision 79) fell between the counts below (4 rebuilds on the turn)
+    await page.evaluate(() => window.__skyline.loop.settle());
     const r = await page.evaluate(async () => {
       const s = window.__skyline, a = s.atmosphere;
       const raf = () => new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));

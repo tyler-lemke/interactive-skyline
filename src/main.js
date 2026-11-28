@@ -138,6 +138,7 @@ const readyAt = performance.now();
 let lastFrame = null;
 loop.start(renderer, {
   before(now) {
+    app.views.tick(); // the view cards' round for the end of an arrival (src/city/views.js)
     if (fly.active) return; // flight seam: the flight places the camera itself (loop order 20)
     if (!drive.active) { app.stepFlight(now); controls.update(); } // drive seam: while driving the drive moves the camera
   },

@@ -69,9 +69,12 @@ export function createViews(app, { near, groundY }) {
    * day: the first frame of a page then drew the main view before any card, which on the WebGL2 backend bound 56
    * deleted textures, and the cards stood empty for seconds.) settle() waits for that round. There is no limit on the
    * wait: everything waited for here holds settle() by itself, and a limit of ten seconds was passed by the sky
-   * glow's first volume on a busy machine, which left the night's cards without their glow.
+   * glow's first volume on a busy machine, which left the night's cards without their glow. And no timer: the end of
+   * the arrival is looked for on each animation frame (views.tick, from the loop's own tick). A 100 ms poll ran a
+   * page under a virtual-time budget through that budget before its workers had answered, and the landmark checker
+   * photographed an unfinished page (`check: a building model (the Strat)`, its highlight shot, 28 November 2026).
    */
-  let poll = null; // set while a round is owed for the end of an arrival
+  let awaited = false; // a round is owed for the end of an arrival
   const arriving = () => {
     if (app.loop && app.loop.waiting && app.loop.waiting(own)) return true;
     const env = app.env, st = env && env.state, wx = st && st.weather;
@@ -81,16 +84,14 @@ export function createViews(app, { near, groundY }) {
     if (app.look && app.look.exposure && app.look.exposure.state && !app.look.exposure.state.settled) return true;
     return false;
   };
-  function oweAfterArrival() {
-    if (poll) return;
-    poll = setInterval(() => {
-      if (arriving()) return;
-      clearInterval(poll); poll = null;
-      views.stale = true;
-      invalidate();
-    }, 100);
-  }
-  const own = [() => soon !== null || running() || poll !== null];
+  /** Each animation frame: the round owed for the end of an arrival, once nothing is arriving. */
+  views.tick = () => {
+    if (!awaited || arriving()) return;
+    awaited = false;
+    views.stale = true;
+    invalidate();
+  };
+  const own = [() => soon !== null || running() || awaited];
   if (app.loop && app.loop.pending) app.loop.pending(own[0]);
   /** Draw each viewpoint's tile from the live scene, so the tiles follow night, the photo and hidden buildings. */
   function snapViews() {
@@ -126,7 +127,7 @@ export function createViews(app, { near, groundY }) {
     round.next++;
     round.frame = frame;
     if (round.next < keys.length) invalidate(); // the next tile, in a frame of its own
-    else { const early = round.early; round = null; views.snaps++; if (early) oweAfterArrival(); }
+    else { const early = round.early; round = null; views.snaps++; if (early) awaited = true; }
   }
   function setView(name) {
     views.active = name;

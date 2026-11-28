@@ -224,7 +224,10 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
         vols[c].needsUpdate = true;
       }
     }
-    st.skyTable = res.sky;
+    // (the twin's sky table is the shown entry's, set in applyTables below. Set here from every result, a result for a
+    // place already left, a view card's viewpoint, became the table the stars take their draw bound from: 31 to 855
+    // stars more or fewer in the main view, by which answer landed last; perf.budgets.spec.js lv-aerial-night read
+    // three triangle counts in eight runs, 28 November 2026)
     if (res.volume) cache.clear(); // tables made with the old volume are void
     const entry = { sky: res.sky, skyHalf: halves(res.sky), hazeHalf: halves(res.haze), camera: res.camera, zenith: res.zenith, version: res.volumeVersion };
     const key = res.camera.join(','); // the lattice point it was asked for (prepare's key)
