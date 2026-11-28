@@ -217,6 +217,17 @@ test('lv drive cabin: depth, motion, instruments, toggle, inputs', async ({ page
     let p = await pose(page);
     expect(p.yaw).toBeGreaterThan(3);
     expect(p.pitch).toBeGreaterThan(1);
+    // a drag whose pointer events arrive in one batch (a busy main thread delivers down, move and up together) turns
+    // the head as far: each handler acts at once (src/drive/input.js), the move carrying the whole distance
+    const batched = await page.evaluate(({ x, y }) => {
+      const s = window.__skyline, c = s.renderer.domElement, before = s.drive.pose();
+      const ev = (type, dx, dy) => new PointerEvent(type, { pointerId: 41, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x + dx, clientY: y + dy, bubbles: true, cancelable: true });
+      c.dispatchEvent(ev('pointerdown', 0, 0)); c.dispatchEvent(ev('pointermove', 60, 30)); c.dispatchEvent(ev('pointerup', 60, 30));
+      const after = s.drive.pose();
+      return { yaw: after.yaw - before.yaw, pitch: after.pitch - before.pitch };
+    }, sky);
+    expect(batched.yaw, 'yaw turned by a drag delivered in one batch').toBeGreaterThan(3);
+    expect(batched.pitch, 'pitch turned by a drag delivered in one batch').toBeGreaterThan(1);
     await page.mouse.wheel(0, -300);
     expect((await pose(page)).lens).toBeGreaterThan(28);
     await page.mouse.dblclick(sky.x, sky.y);
@@ -228,8 +239,19 @@ test('lv drive cabin: depth, motion, instruments, toggle, inputs', async ({ page
     await button.click();
     await expect(page.locator('#drive-view')).toBeVisible();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
+    // the glance read in the page at the click (a window listener, after the button's own): a glance lasts 1.65 s
+    // (vehicle/rig.js GLANCE_TIMES) and read from here after the click it had already eased back once on a busy machine
+    // (null for 'left': 1 run in 30 at load 22 to 45, two workers, 27 Nov 2026), as key 3's had (above)
+    await page.evaluate(() => {
+      globalThis.__clickGlance = null;
+      addEventListener('click', (ev) => {
+        if (ev.target.closest && ev.target.closest('#drive-view .glances [data-glance]')) globalThis.__clickGlance = { glance: window.__skyline.drive.pose().glance, at: performance.now() };
+      }, { once: true });
+    });
     await page.locator('#drive-view .glances [data-glance="left"]').click();
-    expect((await pose(page)).glance).toBe('left');
+    const clicked = await page.evaluate(() => ({ ...globalThis.__clickGlance, readAfterMs: Math.round(performance.now() - globalThis.__clickGlance.at) }));
+    test.info().annotations.push({ type: 'popover glance', description: JSON.stringify(clicked) });
+    expect(clicked.glance, `the glance at the click (read ${clicked.readAfterMs} ms after it)`).toBe('left');
     await page.locator('#drive-view label', { hasText: 'Clean' }).click();
     expect((await pose(page)).view).toBe('clean');
     await expect(page.locator('#drive-view .glances')).toBeHidden(); // no mirrors without a car
