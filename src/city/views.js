@@ -50,6 +50,8 @@ export function createViews(app, { near, groundY }) {
     clearTimeout(soon);
     soon = setTimeout(() => { soon = null; views.stale = true; invalidate(); }, 400);
   }
+  // and the lights-out slider (the environment's cityFactor) is on the cards too: a change owes a round
+  if (app.env && app.env.on) app.env.on('lights', () => refreshSoon());
   // loop.settle() waits for that redraw (src/render/frameLoop.js pending)
   // and a round under way until its last tile; one that a hold, a drag, a flight, Drive or Fly interrupted (no tile in
   // the last frame) does not hold settle(), as the owed redraw did not before
