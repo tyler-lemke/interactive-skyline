@@ -20,6 +20,9 @@ for (const city of CITIES) {
     });
 
     test('clock state: settings.night follows the Sun and is not saved; #night pins the opposite look', async ({ page }) => {
+      // on a software rasterizer each change here owes a round of the view cards, three frames of seconds each since the
+      // cards are drawn one a frame (decision 76): about 130 s there against the default 120
+      test.setTimeout(300_000);
       // a pinned night first, so the saved value is true
       await page.locator('#night').click();
       expect(await saved(page)).toBe(true);
@@ -90,7 +93,9 @@ for (const city of CITIES) {
       // the clock reads the wall clock on each rendered frame (twice a second; a software-rendered frame can take seconds)
       expect(live.drift).toBeLessThan(30000);
       const t0 = await page.evaluate(() => window.__skyline.clock.timeMs);
-      await expect.poll(() => page.evaluate(() => window.__skyline.clock.timeMs), { timeout: 30000 }).toBeGreaterThan(t0);
+      // (within two minutes: on a software rasterizer the frames after a boot at night come in bursts with gaps of 12 to
+      // 20 s alone and twice that beside another worker, while the cards' round and the night's first frames are drawn)
+      await expect.poll(() => page.evaluate(() => window.__skyline.clock.timeMs), { timeout: 120000 }).toBeGreaterThan(t0);
     });
   });
 }

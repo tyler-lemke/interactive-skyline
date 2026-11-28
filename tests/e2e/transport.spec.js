@@ -75,13 +75,24 @@ test.describe('transport and the test journey', () => {
       // wait for rendered frames, not wall time: a software frame under load can take more than a second
       await raf(); await raf();
       const t0 = s.clock.timeMs, p0 = h.progressS, f0 = s.perf.frames(), w0 = performance.now();
-      while (s.perf.frames() - f0 < 6) await raf();
-      return { dt: s.clock.timeMs - t0, dp: h.progressS - p0, wall: (performance.now() - w0) / 1000, playing: s.clock.playing };
+      // the interval before each rendered frame, capped at the second a frame's step is capped at: what the progress
+      // should add up to. On a software rasterizer the frames come in bursts (three animation frames within 50 ms, then
+      // seconds while the rasterizer catches up), so "the time six frames took" is not six steps: two capped seconds
+      // and four of a few hundredths (2.07 s of progress in 20 s of wall time, 28 November 2026)
+      let last = w0, seen = f0, steps = 0;
+      while (s.perf.frames() - f0 < 6) {
+        await raf();
+        const f = s.perf.frames();
+        if (f !== seen) { const now = performance.now(); steps += Math.min((now - last) / 1000, 1); last = now; seen = f; }
+      }
+      return { dt: s.clock.timeMs - t0, dp: h.progressS - p0, wall: (performance.now() - w0) / 1000, steps, playing: s.clock.playing };
     });
     expect(r.dt).toBe(0);
     expect(r.playing).toBe(false);
-    // progress runs on wall time: about the time those frames took (each frame's step is capped at a second)
-    expect(r.dp).toBeGreaterThan(Math.min(r.wall, 5) * 0.5);
+    // progress runs on wall time, each frame's step capped at a second: at least half the capped intervals between the
+    // frames rendered (they are measured a little apart from the loop's own), and never more than the wall time
+    expect(r.dp).toBeGreaterThan(r.steps * 0.5);
+    expect(r.dp).toBeGreaterThan(0.05);
     expect(r.dp).toBeLessThanOrEqual(r.wall + 0.1);
   });
 
