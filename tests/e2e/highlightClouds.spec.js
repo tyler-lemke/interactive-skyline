@@ -9,6 +9,11 @@
 // with: on storms a rainy roof is wet (phase 7, T7.3), and the water's mirror of the sky is the same light whatever the
 // paint, which pulls a highlighted roof's relation to itself unhighlighted toward 1 by an amount that depends on the roof
 // (1.33 on the one whose dry relation is furthest from 1). The cloud shadow is what this test is for.
+// A weak guard, kept for the visible result: since the towers are repainted when the light changes (the highlight's tint
+// follows the light), the repaint usually refreshes them before the stale binding can show, so without bumpSteady this
+// test fails only about one run in four (27 November 2026: the rain preset 1 of 4 backend runs on the sky branch,
+// the overcast preset 0 of 4 on the sky branch and storms). The mechanism is guarded deterministically by
+// tests/unit/render/steadyEpoch.test.js.
 import { test, expect } from '@playwright/test';
 import { boot } from '../helpers/app.js';
 
