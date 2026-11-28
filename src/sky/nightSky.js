@@ -150,6 +150,7 @@ export function createNightSky(app) {
       // the darkest background any star can have: the natural sky and half the darkest glow in the twin's table
       darkestCdM2: NATURAL_ZENITH_CDM2 + 0.5 * skyglow.darkestSky() });
     milky.update(st.eqj, s.sun.trueAltDeg < -6);
+    holdExtras();
     if (beam) {
       beam.update({ physical: levelNow() !== 'low', night: s.lights.signs > 0.01 });
       if (!beamPrime.compiled && beam.mesh.visible) { beam.mesh.visible = false; askFrame(); } // drawn once its program is built
@@ -172,7 +173,7 @@ export function createNightSky(app) {
   // work that will ask for its frame when it lands (the worker's rebuild, the ground's bake, the night's modules and
   // files): loop.settle() waits for it (src/render/frameLoop.js pending), so a test that settles and then counts frames
   // or takes a picture does not race it; no frame is asked for while it waits
-  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || starsCompiling() || (milky.loading && !milky.loaded));
+  if (loop.pending) loop.pending(() => (skyglow.pending && skyglow.visible()) || city.baking || (stars.loading && !stars.loaded) || starsCompiling() || extrasHeld() || (milky.loading && !milky.loaded));
   // the stars' program, built without blocking (the technique of src/render/warmup.js): in the first frame after the
   // mesh exists, the renderer is handed a list for its pipelines' promises, so the stars' pipeline is started
   // asynchronously (WebGPU's createRenderPipelineAsync, the WebGL2 backend's parallel linking) and the mesh, not ready,
@@ -191,13 +192,31 @@ export function createNightSky(app) {
     // the beam only when the night is near (attached by day for a test's ready(), it waits: an idle day stays idle)
     { mesh: () => (beam && env.state && env.state.sun.trueAltDeg < NIGHT_PREP_BELOW_DEG ? beam.mesh : null), ready: () => beamPrime.compiled || !!beamPrime.building, done: (p) => { beamPrime.building = p.then(() => { beamPrime.compiled = true; beamPrime.building = null; invalidate(); }); } },
   ];
+  // The attractions' night-only extras (src/attractions.js is generated: primed from here, not edited there). They follow
+  // the Night setting, so switching the pinned night on showed them in the next frame and built their programs in it
+  // (the Luxor beam's stand-in, "Luxor Sky Beam": nightArrival.spec.js). Each is kept hidden while it wants to show and
+  // its program is not built, and takes its turn after the stars and the beam, one part a frame.
+  const nightExtras = []; // { mesh, compiled, building, held }
+  const extrasHeld = () => nightExtras.some((x) => x.held);
+  function holdExtras() {
+    for (const x of nightExtras) {
+      // given back as the Night setting has it now (an extra that names a building is set again by attractions.js each tick)
+      if (x.compiled) { if (x.held) { x.held = false; x.mesh.visible = !!(app.settings && app.settings.night); } continue; }
+      if (x.held && !(app.settings && app.settings.night)) { x.held = false; continue; } // the night switched off while it waited
+      if (x.mesh.visible) { x.mesh.visible = false; x.held = true; invalidate(); }
+    }
+  }
   pipeline.around.push((on) => {
     const P = app.renderer && app.renderer._pipelines;
     if (!P) { if (stars.mesh) stars.compiled = true; if (beam) beamPrime.compiled = true; return; }
     if (on) {
       const plain = Object.getPrototypeOf(P).updateForRender;
       if (primeHook || P.updateForRender !== plain) return;
-      const part = parts.find((x) => x.mesh() && !x.ready());
+      let part = parts.find((x) => x.mesh() && !x.ready());
+      if (!part) {
+        const x = nightExtras.find((e) => e.held && !e.compiled && !e.building);
+        if (x) part = { mesh: () => x.mesh, done: (p) => { x.building = p.then(() => { x.compiled = true; x.building = null; holdExtras(); invalidate(); }); } };
+      }
       if (!part) return;
       const promises = [], mesh = part.mesh();
       P.updateForRender = (renderObject) => P.getForRender(renderObject, promises);
@@ -597,6 +616,10 @@ export function createNightSky(app) {
     attachCity,
     /** Attach the Luxor beam once the extras are loaded (src/attractions.js's api). */
     attachBeam(attractions) {
+      Promise.resolve(attractions.ready).then(() => {
+        for (const m of attractions.extras || []) if (m.userData.extra && m.userData.extra.visible === 'night') nightExtras.push({ mesh: m, compiled: false, building: null, held: false });
+        if (!app.renderer || !app.renderer._pipelines) for (const x of nightExtras) x.compiled = true;
+      });
       // ready() waits for this: the beam's mesh and program arrive late, and only in Las Vegas (a budget scene read one
       // geometry and one program more about one run in thirty when they landed after "ready")
       beamP = attachBeamNow(attractions);
@@ -633,7 +656,7 @@ export function createNightSky(app) {
             const f0 = loop.frames;
             invalidate();
             while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
-            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || starsCompiling() || beamCompiling() || (milky.loading && !milky.loaded);
+            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || starsCompiling() || beamCompiling() || extrasHeld() || (milky.loading && !milky.loaded);
             await skyglow.settled();
             if (stars.loading) await stars.loading;
             if (milky.loading) await milky.loading;
@@ -665,7 +688,7 @@ export function createNightSky(app) {
         if (beamP) await beamP; // the beam's mesh (Las Vegas): the frames below build its program, then draw it
         invalidate();
         await frames2();
-        for (let i = 0; i < 300 && beamCompiling(); i++) { invalidate(); await frames2(); }
+        for (let i = 0; i < 300 && (beamCompiling() || extrasHeld()); i++) { invalidate(); await frames2(); }
       }
       const s = env.state;
       if (s && s.sun.trueAltDeg < STARS_BELOW_DEG) {
