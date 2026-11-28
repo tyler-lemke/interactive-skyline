@@ -13,8 +13,8 @@ import { boot } from '../helpers/app.js';
 
 test.describe.configure({ timeout: 300_000 });
 const MAX_LOAD = 8;
-/** The switch's own limit applies once the atmosphere's CPU reference is built off the main thread (the sky branch). */
-const SWITCH_GATED = false;
+/** The switch's own limit (on since the atmosphere's CPU reference is built in a worker: 4 to 5 ms at load 3.6, 32a912f). */
+const SWITCH_GATED = true;
 
 const hold = () => {
   const load = os.loadavg()[0];

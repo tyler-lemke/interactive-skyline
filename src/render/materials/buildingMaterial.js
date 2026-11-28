@@ -167,14 +167,17 @@ function graphFor(variant, night, clock, haze, wetOn = false) {
     // referred (it reads the same at noon and midnight), but in the physical look scaled by legacyScale, which is 1
     // when the exposure sits where the prior puts it. Left unscaled, its share of the metered light moved against
     // the exposure and the automatic exposure chased itself (measured: 15.5 down past 14.2 EV, still sliding)
-    emissive: materialEmissive.mul(mix(float(1), sharedLegacyScale, sharedPhysical)).add(nodes.emissive),
+    emissive: null,
   };
-  // phase 7: wet roofs and walls (T7.3), once per graph: the darkening in the diffuse factor, the water's mirror in the emissive
+  const highlight = materialEmissive.mul(mix(float(1), sharedLegacyScale, sharedPhysical));
+  // phase 7: wet roofs and walls (T7.3), once per graph: the darkening in the diffuse factor, the water's mirror in the
+  // emissive; and the highlight darkened as the diffuse light is, so a highlighted roof keeps the relation to itself
+  // unhighlighted that it has dry (decision 73's test: undimmed, it stood out 1.37 times more under the rain on WebGPU)
   const wet = wetOn ? wetTerms({ porosity: 0.3 }) : null;
   if (wet) {
     graph.diffuseFactor = graph.diffuseFactor ? graph.diffuseFactor.mul(wet.dim) : wet.dim;
-    graph.emissive = graph.emissive.add(wet.lit);
-  }
+    graph.emissive = highlight.mul(wet.dim).add(nodes.emissive).add(wet.lit);
+  } else graph.emissive = highlight.add(nodes.emissive);
   if (!custom) sharedGraphs.set(key, graph);
   return graph;
 }

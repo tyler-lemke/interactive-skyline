@@ -22,6 +22,9 @@ Tests run locally. Nothing starts them on a push or a pull request: the `ci` wor
 
 The Playwright projects (`playwright.config.js`; every one serves the production build, `pnpm build && pnpm preview`):
 
+Every run builds the current checkout first, into `SKYLINE_DIST` (default `dist`): pointing `SKYLINE_DIST` at another folder changes where the build goes, not which code is tested. A comparison against another commit needs a checkout of that commit (run Playwright there) or your own preview server of a build of it.
+
+
 | Project | Specs | Where, and notes |
 |---|---|---|
 | `webgl2-software` | the map's: `baseline` (goldens), `hooks`, `interactions`, `buildless`, `perf.budgets`, and the other map specs | SwiftShader, 1280 x 800. locally |

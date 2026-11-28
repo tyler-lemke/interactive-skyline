@@ -8,14 +8,18 @@
 //      proxy per program (a clone of a real object carrying the wet variant, drawn in that frame's scene pass and
 //      shadow passes, so against the same targets and with the same lights as the real objects: the same cache keys) is
 //      shown; not ready, the proxies are skipped and nothing else changes;
-//   3. the frame after every promise has resolved, each mesh's material is swapped for its variant (its colour and
-//      emissive, which the edits paint, copied over), and the steady observer is told (decision 73: bumpSteady).
+//   3. from the frame after every promise has resolved, each mesh's material is swapped for its variant (its colour and
+//      emissive, which the edits paint, copied over), SWAP_BATCH meshes a frame, and the steady observer is told
+//      (decision 73: bumpSteady).
 // The wetness starts at zero and rises over minutes, so the swap frame draws the same picture. The variants stay for
 // the page's life (no swap back when the rain ends); materials made after the swap are made wet at once (wetBuild).
 // Drive's corridor, roads and roadside build their own wetness from Drive's weather; Fly's own materials carry none.
 import { Mesh, InstancedMesh } from 'three';
 import { wetBuild } from './wetNodes.js';
 import { bumpSteady } from '../../render/materials/steady.js';
+
+/** Meshes swapped to their wet variant per frame. */
+export const SWAP_BATCH = 24;
 
 /** What makes two objects' programs the same, as far as a proxy can stand for them. */
 function programKey(mesh) {
@@ -56,9 +60,14 @@ export function createWetVariants(app) {
     Object.assign(stats, { materials: variants.size, proxies: proxies.length, meshes: meshes.length });
   }
 
+  // the swap goes in batches over a few frames: each mesh's new material is set up for it in the frame it is first drawn
+  // (on WebGL2 the 218 of Las Vegas in one frame took it to 151 to 215 ms); the wetness is still zero at the first rain,
+  // so a frame with some meshes on their variant and some not draws the same picture
+  let next = 0;
   function swap() {
-    for (const o of meshes) {
-      const dry = o.material, wet = variants.get(dry);
+    const end = Math.min(next + SWAP_BATCH, meshes.length);
+    for (; next < end; next++) {
+      const o = meshes[next], dry = o.material, wet = variants.get(dry);
       if (!wet) continue;
       // what the edits paint on the dry material (a building's colour, its highlight) carries over
       if (dry.color && wet.color) wet.color.copy(dry.color);
@@ -66,11 +75,12 @@ export function createWetVariants(app) {
       for (const k of ['emissiveIntensity', 'opacity', 'transparent', 'visible']) if (k in dry) wet[k] = dry[k];
       o.material = wet;
     }
-    wetBuild.on = true;
     bumpSteady();
+    if (app.invalidate) app.invalidate();
+    if (next < meshes.length) { stats.state = 'swapping'; return; }
+    wetBuild.on = true;
     stats.state = 'swapped'; stats.swappedAt = performance.now();
     variants = null; meshes = null; proxies = null;
-    if (app.invalidate) app.invalidate();
   }
 
   // the build frame and the swap frame, in the pipeline's own render (pipeline.around: before and after each render)
@@ -78,7 +88,7 @@ export function createWetVariants(app) {
     pipeline.around.push((on) => {
       const pipes = P();
       if (on) {
-        if (stats.state === 'ready') { swap(); return; }
+        if (stats.state === 'ready' || stats.state === 'swapping') { swap(); return; }
         if (stats.state !== 'start' || !pipes) return;
         // not in a frame another compile has hooked (the clouds', the stars'): the next one, which is asked for here (the
         // loop's pending work asks for none, and a paused, settled app would otherwise wait on this for ever)
@@ -114,6 +124,6 @@ export function createWetVariants(app) {
       return stats.state === 'swapped';
     },
     /** Building or waiting to swap: the loop is not settled (a capture must not be taken across the swap). */
-    pending: () => stats.state === 'start' || stats.state === 'building' || stats.state === 'ready',
+    pending: () => stats.state === 'start' || stats.state === 'building' || stats.state === 'ready' || stats.state === 'swapping',
   };
 }
