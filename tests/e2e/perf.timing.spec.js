@@ -209,9 +209,10 @@ test('Camera mode: exposure settles after a pan from the Strip to the dark west'
 });
 
 // The frame of a weather preset switch (clear to rain, with weather loaded, in the clock state): under 250 ms (phase 6's
-// rule for a weather change). The atmosphere's CPU reference was rebuilt in that frame, 196 to 232 ms; it follows from a
-// worker now (src/sky/atmosphere/cpu.worker.js). Gated here, on this machine's GPU under a timing hold, not in the
-// functional projects, where a shared machine's load sets the time (weather.spec.js asserts what is built in the frame).
+// rule for a weather change). A single change of medium with the clock still takes the atmosphere's CPU reference in its
+// frame (built there, or from the cache of four: rain to clear here), so that frame has the new light; changes with the
+// clock playing or dragged go to the worker (src/sky/atmosphere/index.js setMedium). Gated here, on this machine's GPU
+// under a timing hold, not in the functional projects, where a shared machine's load sets the time.
 test('a weather preset switch\'s frame', async ({ page }) => {
   const { routeWeather } = await import('../helpers/weatherRoutes.js');
   const { loadFixture } = await import('../helpers/weatherFixtures.js');
@@ -224,6 +225,7 @@ test('a weather preset switch\'s frame', async ({ page }) => {
     s.env.enterClock(); s.clock.set(Date.parse('2023-02-22T19:00:00Z'));
     for (const [a, b] of [['clear', 'rain'], ['rain', 'clear'], ['clear', 'overcast'], ['overcast', 'haboob']]) {
       s.env.freeze({ weather: a }); await s.loop.settle();
+      await new Promise((d) => setTimeout(d, 600)); // a single change (further than MEDIUM_ALONE_MS from the last): in its frame
       const t0 = performance.now(); s.env.freeze({ weather: b }); await raf(); out.push(Math.round(performance.now() - t0));
       await s.loop.settle();
     }

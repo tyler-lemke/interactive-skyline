@@ -65,6 +65,8 @@ if (!pipeline.legacy) {
   if (loop.pending) loop.pending(() => atmosphere.cpuPending());
   atmosphere.on((what) => { if (what === 'cpu') app.invalidate(); });
   // the weather's medium in the clock state; the city's clear air in the pinned looks and until weather loads (decision 18)
+  // (in 20 s steps, src/weather/medium.js MEDIUM_STEP_MS; which changes take their reference in the frame and which go to
+  // the worker: src/sky/atmosphere/index.js setMedium)
   let fed;
   loop.add({ update: () => {
     const m = app.env.mode === 'clock' && app.env.state ? app.env.state.medium : null;

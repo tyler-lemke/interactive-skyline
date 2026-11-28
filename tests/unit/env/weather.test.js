@@ -6,6 +6,7 @@ import { createSimClock } from '../../../src/sim/clock.js';
 import { createEphemeris } from '../../../src/sky/ephemeris.js';
 import { presetSample } from '../../../src/weather/presets.js';
 import { atmosphereMedium } from '../../../src/weather/derive.js';
+import { MEDIUM_STEP_MS, mediumTime } from '../../../src/weather/medium.js';
 
 const medium = (s) => atmosphereMedium(s, { elevationM: 620 });
 
@@ -34,7 +35,7 @@ describe('env and the weather', () => {
     expect(env.state.medium).toBe(null);
     expect(env.state.wind.length()).toBe(0);
     env.setWeather(provider);
-    expect(env.state.medium).toEqual(medium(clearWeather(0)));
+    expect(env.state.medium).toEqual({ ...medium(clearWeather(0)), stepMs: mediumTime(env.state.timeMs) });
     env.update();
     expect(asked).toEqual({ request: 0, sample: [], preset: [] });
     expect(env.state.weather.source.surface).toBe('preset');
@@ -61,8 +62,30 @@ describe('env and the weather', () => {
     expect(s.wind.x).toBeCloseTo(-10, 9);
     expect(s.wind.z).toBeCloseTo(0, 9);
     expect(s.visibilityM).toBe(s.weather.visibilityM);
-    expect(s.medium).toEqual(atmosphereMedium(s.weather, { elevationM: 620 }));
+    expect(s.medium).toEqual({ ...atmosphereMedium(s.weather, { elevationM: 620 }), stepMs: mediumTime(s.timeMs) });
     expect(env.at({ y: 0 }).visibilityM).toBe(s.visibilityM);
+  });
+
+  it('the medium follows the weather in steps of MEDIUM_STEP_MS, stamped with its step; the state\'s weather is the clock\'s own', () => {
+    const { env, clock, provider } = make();
+    // a weather whose visibility falls through the hour: the medium of every state is the one at the start of its step
+    const vis = (t) => 40000 - ((t - T) / 3600000) * 30000;
+    const sample = provider.sample;
+    provider.sample = (t) => ({ ...sample(t), visibilityM: vis(t) });
+    env.enterClock();
+    env.setWeather(provider);
+    const seen = [];
+    const S = MEDIUM_STEP_MS;
+    for (const dt of [0, S / 2, S - 1, S, 1.5 * S, 2 * S + 1000]) {
+      clock.set(T + dt);
+      env.update();
+      const s = env.state, tq = T + Math.floor(dt / MEDIUM_STEP_MS) * MEDIUM_STEP_MS;
+      expect(s.weather.visibilityM).toBe(vis(T + dt));
+      expect(s.medium).toEqual({ ...medium({ ...sample(tq), visibilityM: vis(tq) }), stepMs: tq });
+      seen.push(s.medium.visibilityM);
+    }
+    // three steps: the first, the second, the third
+    expect(new Set(seen).size).toBe(3);
   });
 
   it('a wind from the north blows toward the south (+z)', () => {

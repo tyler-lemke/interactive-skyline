@@ -127,7 +127,14 @@ test('Eye mode: the exposure follows the light, not the view, and a move draws o
     s.clock.setLocal({ year: 2026, month: 6, day: 21, hour: 10, minute: 0 });
   });
   await page.waitForFunction(() => window.__skyline.loop.tier === 'idle', null, { timeout: 600_000 });
-  // seeks: the first frame after each has the exposure the scene keeps
+  // The exposure is a function of the light (decisions 17 and 24), and the light is the current medium's once its
+  // reference is in (src/sky/atmosphere/index.js setMedium): a seek, a preset or entering the clock state takes it in its
+  // own frame; the clock flowing into the next 20 s step, or the slider dragged, gets it from the worker a few frames on,
+  // lit by the previous medium's until then. Entering the clock state changes the medium here (the weather's clear air
+  // for the city's): wait until every reference asked for is in before the seeks. The idle tier alone did not (it does
+  // not count pending work): a reference from the worker landed inside a seek, 1.9 % in one run of a few.
+  await page.evaluate(async () => { const s = window.__skyline; if (s.atmosphere?.whenCpuReady) await s.atmosphere.whenCpuReady(); await s.loop.settle(); });
+  // seeks: the first frame after each has the exposure the scene keeps, and it does not creep once all is in
   const seeks = [];
   for (const hour of [15, 19.5, 21, 10]) {
     const first = await page.evaluate((hour) => new Promise((done) => {
@@ -138,9 +145,13 @@ test('Eye mode: the exposure follows the light, not the view, and a move draws o
     }), hour);
     await frames(page, 3);
     const later = await page.evaluate(() => window.__skyline.uniforms.exposure.value);
-    seeks.push({ hour, first, later });
+    const settled = await page.evaluate(async () => { const s = window.__skyline; if (s.atmosphere?.whenCpuReady) await s.atmosphere.whenCpuReady(); await s.loop.settle(); return s.uniforms.exposure.value; });
+    seeks.push({ hour, first, later, settled });
   }
-  for (const r of seeks) expect(r.first, `seek to ${r.hour} h`).toBe(r.later);
+  for (const r of seeks) {
+    expect(r.first, `seek to ${r.hour} h`).toBe(r.later);
+    expect(r.later, `seek to ${r.hour} h, settled`).toBe(r.settled);
+  }
   // camera moves by the hooks: the exposure stays, each move draws one frame, then the loop is idle.
   // settle() and not the idle tier alone: the view tiles are drawn again 400 ms after the last seek, with one frame
   // (src/app/sim.js), and that frame was counted with the first move when the seeks ran fast (4 frames for 3, once)
