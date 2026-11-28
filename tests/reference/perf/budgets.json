@@ -103,130 +103,130 @@
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 303,
-          "geometries": 339,
+          "calls": 294,
+          "geometries": 340,
           "lines": 99517,
           "points": 0,
           "programs": 19,
-          "textures": 34,
-          "triangles": 3837516
+          "textures": 36,
+          "triangles": 3837507
         }
       },
       "lv-aerial-night": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 304,
-          "geometries": 340,
+          "calls": 303,
+          "geometries": 343,
           "lines": 99517,
           "points": 0,
-          "programs": 20,
-          "textures": 34,
-          "triangles": 3837888
+          "programs": 24,
+          "textures": 44,
+          "triangles": 3840112
         }
       },
       "lv-east-day": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 347,
-          "geometries": 339,
+          "calls": 338,
+          "geometries": 340,
           "lines": 139134,
           "points": 0,
           "programs": 19,
-          "textures": 34,
-          "triangles": 3891095
+          "textures": 36,
+          "triangles": 3891086
         }
       },
       "lv-east-night": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 348,
-          "geometries": 340,
+          "calls": 347,
+          "geometries": 343,
           "lines": 139134,
           "points": 0,
-          "programs": 20,
-          "textures": 34,
-          "triangles": 3891467
+          "programs": 24,
+          "textures": 44,
+          "triangles": 3893629
         }
       },
       "lv-strat-day": {
         "animatingInView": true,
         "idleFrozen": 0,
         "info": {
-          "calls": 285,
-          "geometries": 339,
+          "calls": 276,
+          "geometries": 340,
           "lines": 124656,
           "points": 0,
           "programs": 19,
-          "textures": 34,
-          "triangles": 3869885
+          "textures": 36,
+          "triangles": 3869876
         }
       },
       "lv-strat-night": {
         "animatingInView": true,
         "idleFrozen": 0,
         "info": {
-          "calls": 286,
-          "geometries": 340,
+          "calls": 285,
+          "geometries": 343,
           "lines": 124656,
           "points": 0,
-          "programs": 20,
-          "textures": 34,
-          "triangles": 3870257
+          "programs": 24,
+          "textures": 44,
+          "triangles": 3870771
         }
       },
       "slc-aerial-day": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 151,
-          "geometries": 151,
+          "calls": 142,
+          "geometries": 154,
           "lines": 47428,
           "points": 0,
           "programs": 18,
-          "textures": 34,
-          "triangles": 3336296
+          "textures": 36,
+          "triangles": 3336287
         }
       },
       "slc-aerial-night": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 151,
-          "geometries": 151,
+          "calls": 150,
+          "geometries": 155,
           "lines": 47428,
           "points": 0,
-          "programs": 18,
-          "textures": 34,
-          "triangles": 3336296
+          "programs": 21,
+          "textures": 44,
+          "triangles": 3341620
         }
       },
       "slc-ensign-day": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 155,
-          "geometries": 151,
+          "calls": 146,
+          "geometries": 154,
           "lines": 51227,
           "points": 0,
           "programs": 18,
-          "textures": 34,
-          "triangles": 3341678
+          "textures": 36,
+          "triangles": 3341669
         }
       },
       "slc-ensign-night": {
         "animatingInView": false,
         "idleFrozen": 0,
         "info": {
-          "calls": 155,
-          "geometries": 151,
+          "calls": 154,
+          "geometries": 155,
           "lines": 51227,
           "points": 0,
-          "programs": 18,
-          "textures": 34,
-          "triangles": 3341678
+          "programs": 21,
+          "textures": 44,
+          "triangles": 3347516
         }
       }
     },

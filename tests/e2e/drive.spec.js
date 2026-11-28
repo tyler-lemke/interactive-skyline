@@ -14,6 +14,16 @@ const MPH70 = 70 * 0.44704; // 31.29 m/s
 
 test.describe.configure({ timeout: DRIVE_TIMEOUT });
 
+// The goldens' moments, fixed: the default moment (src/drive/moment.js, the reveal with the Sun 3 degrees down) on
+// 21 November 2026, as it gives them at each place. The default itself follows the day the test runs on (Date.now()), so
+// a golden left to it changed with the date.
+const AT = {
+  km5: Date.parse('2026-11-22T00:24:17Z'), // the Sun 0.56 degrees up: day
+  km33: Date.parse('2026-11-22T00:39:12Z'), // 2.03 down
+  km35: Date.parse('2026-11-22T00:40:16Z'), // 2.23 down: night
+  reveal: Date.parse('2026-11-22T00:45:16Z'), // 3.16 down: the Strat at its sunset
+  km62: Date.parse('2026-11-22T00:55:29Z'), // 5.1 down
+};
 const drive = (page, fn, arg) => page.evaluate(fn, arg);
 /** Seek, wait until the frame is settled and drawn, and return the pose. */
 const seekSettled = (page, at) => drive(page, async (a) => {
@@ -61,7 +71,7 @@ test('lv drive: motion, seeking and the reveal', async ({ page }) => {
   });
 
   await test.step('the same { s, t } reached two ways draws the same frame', async () => {
-    const at = await seekSettled(page, { s: 2000 }).then(() => seekSettled(page, { s: 33000 }));
+    const at = await seekSettled(page, { s: 2000 }).then(() => seekSettled(page, { s: 33000, t: AT.km33 }));
     const first = await captureCanvas(page);
     expectGolden(first, 'drive-km33.png');
     await seekSettled(page, { s: 60000 });
@@ -98,7 +108,7 @@ test('lv drive: opened from an address, goldens, and hiding the Sphere', async (
   // (the mist capped at its layer, plan 01 decision 34, made it 282.2). Two kilometres on it is some 14 % under
   for (const [name, s, night] of [['km5', 5000, false], ['km35', 35000, true], ['reveal', 44200, true], ['km62', 62000, true]]) {
     await test.step(`golden ${name}`, async () => {
-      const p = await seekSettled(page, { s });
+      const p = await seekSettled(page, { s, t: AT[name] });
       expect(p.night).toBe(night);
       expectGolden(await captureCanvas(page), `drive-${name}.png`);
     });
