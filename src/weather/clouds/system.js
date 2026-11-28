@@ -173,6 +173,9 @@ export function createCloudSystem(app) {
   // 130 to 330 ms; one part a frame (the shadow pass, the sky cube's shells, the cirrus shells, the meshes, the
   // inside meshes) keeps each frame short. The promises of every stage are awaited together.
   let compile = null; // { promises, stages, stage, hooked, restore, waiting }
+  // S15: any part's compile hook in place (the renderer's updateForRender not the prototype's plain one): the one test every
+  // off-frame build shares, so a part none of the others knows about still holds them back
+  const hookIn = () => { const P = renderer._pipelines; return !!P && P.updateForRender !== Object.getPrototypeOf(P).updateForRender; };
   function startCompile() {
     const extra = (cirrus && cirrus !== shells) ? cirrus.meshes : [];
     // High's inside meshes (a second large program) wait until the camera comes near a layer (insideNear below)
@@ -201,7 +204,7 @@ export function createCloudSystem(app) {
   function hazeShadow() { if (atm.froxels.setCloudShadow && app.cloudShadow) atm.froxels.setCloudShadow(app.cloudShadow.node, app.cloudShadow.meanNode); }
   function hookCompile() {
     const pipelines = renderer._pipelines;
-    if (!pipelines || !compile || compile.hooked || compile.waiting) return;
+    if (!pipelines || !compile || compile.hooked || compile.waiting || hookIn()) return;
     const original = pipelines.updateForRender;
     pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, compile.promises);
     compile.restore = () => { pipelines.updateForRender = original; };
@@ -327,7 +330,7 @@ export function createCloudSystem(app) {
     if (!(rate > 0) && !R.streaks) return;
     const k = streaksFor(R), S = k.r.uniforms;
     const show = rate > 0 && env.mode === 'clock';
-    if (show && !k.compile.ready && !k.compile.promises && stats.compiled && !(compile && compile.hooked) && !R.compile.priming) {
+    if (show && !k.compile.ready && !k.compile.promises && stats.compiled && !(compile && compile.hooked) && !R.compile.priming && !hookIn()) {
       const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
       pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
       k.compile.promises = promises;
@@ -429,7 +432,7 @@ export function createCloudSystem(app) {
       // object", the clouds never shown)
       // (S15: and not in a frame the rain's drops or the wet variants (src/weather/rain/wetVariants.js) build their programs)
       const busy = (compile && !stats.compiled) || (rain && rain.compile.priming) || insideCompile.priming
-        || (rain && rain.streaks && rain.streaks.compile.priming) || !!(app.wetVariants && app.wetVariants.pending());
+        || (rain && rain.streaks && rain.streaks.compile.priming) || !!(app.wetVariants && app.wetVariants.pending()) || hookIn();
       if (dustOn && dustModule && !busy) {
         dust = dustModule.createDust({ atm, cloudShadow: app.cloudShadow ? app.cloudShadow.node : null, lookup: app.cloudShadow || null });
         if (shadow) shadow.setDust(dust.field);
@@ -478,7 +481,7 @@ export function createCloudSystem(app) {
     if (any && !R.hazeOn) { atm.froxels.setRainMedium(R.field.sigmaKm, skyglow ? (P) => cityRadianceNode(skyglow, P).mul(exposure) : null); R.hazeOn = true; }
     // (only once the clouds' own compile is done: its hook on the pipelines would otherwise be the "original" this one
     // restores, after it had finished)
-    if (any && !R.ready && !R.compile.promises && stats.compiled && !(compile && compile.hooked)) {
+    if (any && !R.ready && !R.compile.promises && stats.compiled && !(compile && compile.hooked) && !hookIn()) {
       const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];
       pipelines.updateForRender = (ro) => pipelines.getForRender(ro, promises);
       R.compile.promises = promises;
@@ -649,7 +652,7 @@ export function createCloudSystem(app) {
       insideCompile.camInside = layers.some((Lr) => camAlt > Lr.baseM && camAlt < Lr.topM);
       // High and Ultra: the inside meshes' program, compiled when the camera first comes within 3 km of a layer
       // (not in a frame the rain's own compile primes: one large program a frame, and one hook at a time)
-      if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises && !(rain && (rain.compile.priming || (rain.streaks && rain.streaks.compile.priming)))) {
+      if (stats.compiled && shells.kind !== 'shells' && !insideCompile.done && !insideCompile.promises && !(rain && (rain.compile.priming || (rain.streaks && rain.streaks.compile.priming))) && !hookIn()) {
         const near = layers.some((Lr) => camAlt > Lr.baseM - 3000 && camAlt < Lr.topM + 3000);
         if (near) {
           const pipelines = renderer._pipelines, original = pipelines.updateForRender, promises = [];

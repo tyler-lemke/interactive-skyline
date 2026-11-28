@@ -1,9 +1,14 @@
-// A highlighted tower under clouds on a fresh load (steady.js bumpSteady). The cloud shadow map replaces its placeholder
-// texture when the clouds load; a steady material (the buildings', the edges') drawn with the placeholder bound kept it,
-// with the camera still, until a repaint or a camera move refreshed it: under the rain at 13:00 a highlighted roof read
-// unshadowed, 8,727 cd/m2 where it reads 1,874, about three times the same roof unhighlighted (on a clear day 0.6 to 1).
-// On a fresh load with the camera set once and never moved, nothing repainted before the highlighted roofs are read,
-// the ratio of each highlighted roof to the same roof unhighlighted is within a quarter of the clear day's at that hour.
+// A highlighted tower under clouds on a fresh load (steady.js bumpSteady, decision 73). The cloud shadow map replaces its
+// placeholder texture when the clouds load; a steady material (the buildings', the edges') drawn with the placeholder
+// bound kept it, with the camera still, until a repaint or a camera move refreshed it: under the rain at 13:00 a
+// highlighted roof read unshadowed, 8,727 cd/m2 where it reads 1,874, about three times the same roof unhighlighted (on a
+// clear day 0.6 to 1). On a fresh load with the camera set once and never moved, nothing repainted before the highlighted
+// roofs are read, the ratio of each highlighted roof to the same roof unhighlighted is within a quarter of the clear
+// day's at that hour.
+// Under the overcast preset (the deck and its shadow map; no rain, no wetness), not the rain preset it was first written
+// with: on storms a rainy roof is wet (phase 7, T7.3), and the water's mirror of the sky is the same light whatever the
+// paint, which pulls a highlighted roof's relation to itself unhighlighted toward 1 by an amount that depends on the roof
+// (1.33 on the one whose dry relation is furthest from 1). The cloud shadow is what this test is for.
 import { test, expect } from '@playwright/test';
 import { boot } from '../helpers/app.js';
 
@@ -41,7 +46,7 @@ const measureFn = async ({ weather }) => {
 };
 
 for (const backend of ['webgpu', 'webgl2']) {
-  test(`${backend}: on a fresh load under the rain, a highlighted roof keeps the clear day's relation to itself unhighlighted`, async ({ browser }) => {
+  test(`${backend}: on a fresh load under an overcast, a highlighted roof keeps the clear day's relation to itself unhighlighted`, async ({ browser }) => {
     const run = async (weather) => {
       const page = await browser.newPage();
       await boot(page, 'lv', `backend=${backend === 'webgl2' ? 'webgl' : 'webgpu'}&nobench=1&q=high`);
@@ -50,14 +55,14 @@ for (const backend of ['webgpu', 'webgl2']) {
       await page.close();
       return r;
     };
-    const clear = await run('clear'), rain = await run('rain');
-    const ids = Object.keys(clear).filter((id) => rain[id]);
-    const rows = ids.map((id) => ({ id, clear: +clear[id].ratio.toFixed(3), rain: +rain[id].ratio.toFixed(3), rainOn: Math.round(rain[id].on) }));
+    const clear = await run('clear'), cloudy = await run('overcast');
+    const ids = Object.keys(clear).filter((id) => cloudy[id]);
+    const rows = ids.map((id) => ({ id, clear: +clear[id].ratio.toFixed(3), cloudy: +cloudy[id].ratio.toFixed(3), cloudyOn: Math.round(cloudy[id].on) }));
     test.info().annotations.push({ type: 'roofs', description: JSON.stringify(rows) });
     expect(ids.length, 'highlighted roofs seen in both').toBeGreaterThan(3);
     for (const r of rows) {
-      expect(r.rain / r.clear, `${r.id}: rain against clear`).toBeGreaterThan(0.75);
-      expect(r.rain / r.clear, `${r.id}: rain against clear`).toBeLessThan(1.25);
+      expect(r.cloudy / r.clear, `${r.id}: overcast against clear`).toBeGreaterThan(0.75);
+      expect(r.cloudy / r.clear, `${r.id}: overcast against clear`).toBeLessThan(1.25);
     }
   });
 }
