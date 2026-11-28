@@ -207,3 +207,28 @@ test('Camera mode: exposure settles after a pan from the Strip to the dark west'
   console.log(JSON.stringify(r));
   expect(software || r.ms < 4000, `settled in ${Math.round(r.ms)} ms (${JSON.stringify(r)})`).toBeTruthy();
 });
+
+// The frame of a weather preset switch (clear to rain, with weather loaded, in the clock state): under 250 ms (phase 6's
+// rule for a weather change). The atmosphere's CPU reference was rebuilt in that frame, 196 to 232 ms; it follows from a
+// worker now (src/sky/atmosphere/cpu.worker.js). Gated here, on this machine's GPU under a timing hold, not in the
+// functional projects, where a shared machine's load sets the time (weather.spec.js asserts what is built in the frame).
+test('a weather preset switch\'s frame', async ({ page }) => {
+  const { routeWeather } = await import('../helpers/weatherRoutes.js');
+  const { loadFixture } = await import('../helpers/weatherFixtures.js');
+  await routeWeather(page, { fixtures: loadFixture('slc', '2023-02-22') });
+  await boot(page, 'slc', { query: Q, weather: false });
+  await page.evaluate(() => window.__skyline.loadWeather());
+  await page.waitForFunction(() => window.__skyline.weather);
+  const ms = await page.evaluate(async () => {
+    const s = window.__skyline, raf = () => new Promise((d) => requestAnimationFrame(d)), out = [];
+    s.env.enterClock(); s.clock.set(Date.parse('2023-02-22T19:00:00Z'));
+    for (const [a, b] of [['clear', 'rain'], ['rain', 'clear'], ['clear', 'overcast'], ['overcast', 'haboob']]) {
+      s.env.freeze({ weather: a }); await s.loop.settle();
+      const t0 = performance.now(); s.env.freeze({ weather: b }); await raf(); out.push(Math.round(performance.now() - t0));
+      await s.loop.settle();
+    }
+    return out;
+  });
+  test.info().annotations.push({ type: 'preset switch frames (ms)', description: JSON.stringify(ms) });
+  for (const m of ms) expect(m, `a preset switch's frame (limit 250 ms)${busy}`).toBeLessThan(250);
+});

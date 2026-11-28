@@ -58,7 +58,58 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
   const A = atmosphereNodes(U);
   const luts = createLuts(renderer, U, A, { skyViewSize: profile.skyView || [192, 108] });
   let cpu = createAtmosphereCpu(params, CPU_TABLES);
-  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0 };
+  // The CPU reference follows the medium off the main thread (cpu.worker.js): a change of medium cost 140 to 370 ms of
+  // the frame it happened in, and with weather on and the clock moving the medium changes on nearly every frame (a day's
+  // scrub rebuilt it on 171 of 240 steps). The reference in use is kept until the new one lands; one build at a time,
+  // and only the newest medium waits behind it (a medium that changes again does not queue stale builds). A landed
+  // build replaces the reference when it is the current medium's, or when the one in use is no closer (in a scrub,
+  // each lands a frame or two behind); cpuPending() is true until the current medium's is in (loop.pending, settles).
+  let cpuKey = paramsKey(params), worker = null, building = null, wanted = null, buildSeq = 0;
+  // the last few references by medium: going back to one already built (the map's clear air when Drive or a pinned look
+  // hands it back, a preset switched back) takes it in the same frame, with no build and no frame of the old light
+  const CPU_CACHE = 4, cpuCache = new Map([[cpuKey, cpu]]);
+  const remember = (k, c) => { cpuCache.delete(k); cpuCache.set(k, c); while (cpuCache.size > CPU_CACHE) cpuCache.delete(cpuCache.keys().next().value); };
+  const cpuWaiters = [];
+  const cpuSettled = () => { if (cpuKey === key && !building && !wanted) cpuWaiters.splice(0).forEach((fn) => fn()); };
+  function buildCpu(p, k) {
+    const known = cpuCache.get(k);
+    if (known) { wanted = null; useCpu(known, k, 0); if (!building) cpuSettled(); return; }
+    wanted = { p, k };
+    if (!building) startCpuBuild();
+  }
+  function useCpu(next, k, ms) {
+    cpu = next; cpuKey = k; remember(k, next);
+    stats.cpu++; stats.cpuMs.push(Math.round(ms)); if (stats.cpuMs.length > 64) stats.cpuMs.shift();
+    for (const fn of listeners) fn('cpu');
+  }
+  function startCpuBuild() {
+    const job = wanted; wanted = null;
+    if (!job) { cpuSettled(); return; }
+    if (worker === null) {
+      try {
+        worker = new Worker(new URL('./cpu.worker.js', import.meta.url), { type: 'module' });
+        worker.onmessage = (ev) => cpuLanded(ev.data);
+        worker.onerror = () => { worker = false; const j = building; building = null; if (j) { wanted = wanted || j; startCpuBuild(); } };
+      } catch { worker = false; }
+    }
+    if (worker === false) { // no workers (a test harness): as before, in the frame
+      stats.cpuSync++;
+      const t0 = performance.now();
+      useCpu(createAtmosphereCpu(job.p, CPU_TABLES), job.k, performance.now() - t0);
+      startCpuBuild();
+      return;
+    }
+    building = { id: ++buildSeq, ...job };
+    stats.cpuPosted++;
+    worker.postMessage({ id: building.id, p: job.p, opts: CPU_TABLES });
+  }
+  function cpuLanded({ id, T, ms, elapsed }) {
+    if (!building || id !== building.id) return;
+    const job = building; building = null;
+    if (job.k === key || cpuKey !== key) useCpu(createAtmosphereCpu(job.p, { ...CPU_TABLES, tables: { T, ms } }), job.k, elapsed);
+    startCpuBuild();
+  }
+  const stats = { transmittance: 0, multiScatter: 0, skyView: [0, 0], froxels: 0, skyCube: 0, cpu: 1, mediumChanges: 0, cpuMs: [], cpuPosted: 0, cpuSync: 1 }; // cpuSync: references built on the main thread (the boot's, a test's override, no worker)
   let tablesDirty = true, lastAsked, override = null, glowBase = 0;
   const listeners = new Set();
   const S = createSkyUniforms();
@@ -99,8 +150,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       params = p; key = k;
       U.set(p);
       tablesDirty = true;
-      cpu = createAtmosphereCpu(p, CPU_TABLES);
-      stats.cpu++; stats.mediumChanges++;
+      buildCpu(p, k);
+      stats.mediumChanges++;
       for (const fn of listeners) fn('medium');
       return true;
     },
@@ -116,9 +167,17 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
       params = use; key = paramsKey(use);
       U.set(use);
       tablesDirty = true;
-      cpu = createAtmosphereCpu(use, CPU_TABLES);
+      // in the frame, as before: tests read the reference at once (the oracle's planet, the validation's media); a build
+      // still on its way for an older medium is not used over it, and none waits behind it
+      wanted = null;
+      if (cpuCache.has(key)) cpu = cpuCache.get(key); else { cpu = createAtmosphereCpu(use, CPU_TABLES); stats.cpuSync++; }
+      cpuKey = key; remember(key, cpu);
       stats.cpu++;
     },
+    /** True while the CPU reference is not yet the current medium's (cpu.worker.js builds it). */
+    cpuPending: () => cpuKey !== key || !!building || !!wanted,
+    /** Resolves once the CPU reference is the current medium's (settles wait for it: the light follows it). */
+    whenCpuReady: () => new Promise((resolve) => { cpuWaiters.push(resolve); cpuSettled(); }),
     /**
      * Section 7.4.1's twilight correction: deleted in T3.8, as that section asks when the uncorrected sky meets the
      * twilight table (tests/unit/sky/twilight.test.js); 1 is no correction. Tests may set another through the override.

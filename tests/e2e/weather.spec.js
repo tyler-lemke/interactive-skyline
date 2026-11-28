@@ -114,6 +114,47 @@ test.describe('weather', () => {
     expect((await chip(page)).chip).toMatch(/^Clear · /);
   });
 
+  // A change of medium rebuilt the atmosphere's CPU reference in the frame it happened (196 to 232 ms a preset switch,
+  // and with the clock moving nearly every frame: 171 rebuilds in a day's 240-step scrub). It is built in a worker now
+  // (src/sky/atmosphere/cpu.worker.js) and the light follows a frame or two later.
+  test('a preset switch: no reference built in its frame; settled, the light is the new medium\'s exactly; a run of switches queues no stale builds', async ({ page }) => {
+    await routeWeather(page, { fixtures: loadFixture(CITY, '2023-02-22') });
+    await boot(page, CITY, { weather: false });
+    await page.evaluate(() => window.__skyline.loadWeather());
+    await page.waitForFunction(() => window.__skyline.weather);
+    const r = await page.evaluate(async () => {
+      const s = window.__skyline, a = s.atmosphere, raf = () => new Promise((d) => requestAnimationFrame(d));
+      s.env.enterClock(); s.clock.set(Date.parse('2023-02-22T19:00:00Z'));
+      s.env.freeze({ weather: 'clear' });
+      await s.loop.settle();
+      // the switch's own frame: what was built in it (its time is recorded, not gated here: perf.timing.spec.js gates it)
+      const sync0 = a.stats.cpuSync, t0 = performance.now();
+      s.env.freeze({ weather: 'rain' });
+      await raf();
+      const switchMs = performance.now() - t0, builtInFrame = a.stats.cpuSync - sync0;
+      await s.loop.settle();
+      const pending = a.cpuPending();
+      // the light as the worker's reference gives it, against a reference built at once from the same parameters
+      const light = () => { const st = s.env.update(); return [st.sky.horizontalLux, a.cpu.sunDirectLux(0, 30).lux, ...a.cpu.skyLuminance(0, [0, 0.3, 0.95], [0.5, 0.2, 0.84])]; };
+      const fromWorker = light();
+      a.setParamsOverride(a.params);
+      const atOnce = light();
+      a.setParamsOverride(null);
+      await s.loop.settle();
+      // five switches a frame apart: at most one build at a time and the newest waiting, so three at most are posted
+      const posted0 = a.stats.cpuPosted;
+      for (const id of ['hazy', 'overcast', 'dusty', 'haboob', 'cirrus']) { s.env.freeze({ weather: id }); await raf(); }
+      await s.loop.settle();
+      return { switchMs, builtInFrame, pending, fromWorker, atOnce, posted: a.stats.cpuPosted - posted0, settledPending: a.cpuPending() };
+    });
+    test.info().annotations.push({ type: 'preset switch', description: JSON.stringify(r) });
+    expect(r.builtInFrame, 'references built on the main thread in the frame of the switch').toBe(0);
+    expect(r.pending).toBe(false);
+    expect(r.fromWorker).toEqual(r.atOnce);
+    expect(r.posted).toBeLessThanOrEqual(3);
+    expect(r.settledPending).toBe(false);
+  });
+
   test('scrubbing across midnight UTC, and across a month\'s end, loads ahead and never jumps', async ({ page }) => {
     const requested = await routeWeather(page, { upstream: syntheticUpstream() });
     await boot(page, CITY, { weather: false });

@@ -9,6 +9,7 @@ import {
 import { toHalf, fromHalf, sampleMap } from '../../../src/weather/clouds/noise.js';
 import { presetSample } from '../../../src/weather/presets.js';
 import { EFFECTIVE_RADIUS } from '../../../src/core/earth.js';
+import { slowdown } from '../helpers/timing.js';
 
 const GROUND = 620; // Las Vegas' base
 const T = Date.UTC(2026, 6, 14, 20, 30); // 1:30 pm PDT
@@ -26,8 +27,11 @@ describe('the weather maps', () => {
       expect(hi).toBeLessThanOrEqual(1);
       expect(hi - lo).toBeGreaterThan(0.99);
     }
-    console.log(`weather maps: ${maps.ms.toFixed(0)} ms for both`);
-    expect(maps.ms).toBeLessThan(2000);
+    // the faster of this file's build and one more, against 2 s on the reference machine at rest scaled by how slow the
+    // machine is now (tests/unit/helpers/timing.js): one build read over 2 s at a load of 22 beside the browser suites
+    const ms = Math.min(maps.ms, weatherMaps(1).ms);
+    console.log(`weather maps: ${ms.toFixed(0)} ms for both`);
+    expect(ms).toBeLessThan(2000 * slowdown());
   });
   it('tile: the value at u and at u + 1 is the same, and the seam is as smooth as the rest', () => {
     for (const m of ['A', 'B']) {
