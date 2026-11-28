@@ -1,7 +1,7 @@
 // The aerosol's top (decision 34): the boundary layer, or a broken or overcast deck's top when lower; below it the
 // profile that keeps the ground's extinction (the reported visibility) and the column's optical depth.
 import { describe, it, expect } from 'vitest';
-import { atmosphereMedium, aerosolTopM, scaleHeightFor, aerosolFadeM, aerosolFade, KOSCHMIEDER, FREE_TROPOSPHERE_AOD } from '../../../src/weather/medium.js';
+import { atmosphereMedium, aerosolTopM, scaleHeightFor, aerosolFadeM, aerosolFade, KOSCHMIEDER, FREE_TROPOSPHERE_AOD, deckWeight, DECK_COVER, DECK_COVER_FROM } from '../../../src/weather/medium.js';
 import { atmosphereParams } from '../../../src/sky/atmosphere/params.js';
 import { mieDensity, extinctionAt } from '../../../src/sky/atmosphere/cpu.js';
 
@@ -18,6 +18,37 @@ describe('the aerosol\'s top', () => {
     expect(aerosolTopM({ ...wx, clouds: [{ genus: 'sc', baseM: 817, topM: 1517, cover: 0.4 }] }, ELEV)).toBe(1500);
     expect(aerosolTopM({ ...wx, clouds: [{ genus: 'cs', baseM: 900, topM: 1200, cover: 1 }] }, ELEV)).toBe(1500);
     expect(aerosolTopM({ ...wx, clouds: [{ genus: 'as', baseM: 4000, topM: 5000, cover: 1 }] }, ELEV)).toBe(1500);
+  });
+  // The cap comes in with the cover between DECK_COVER_FROM and DECK_COVER: interpolated between hours, a deck that capped
+  // at one cover moved the top at once (0.134 EV of the prior in one step of the medium, Salt Lake City, 22 Feb 2023)
+  it('the deck\'s cap comes in smoothly with its cover: none to scattered, all from broken, continuous between', () => {
+    expect(deckWeight(DECK_COVER_FROM)).toBe(0);
+    expect(deckWeight(0.45)).toBe(0);
+    expect(deckWeight(DECK_COVER)).toBe(1);
+    expect(deckWeight(1)).toBe(1);
+    const deck = (cover, topM = 1517) => ({ ...wx, clouds: [{ genus: 'sc', baseM: 817, topM, cover }] });
+    // a cover swept across the band by 0.001: no step in the top or in the medium larger than the smoothstep's
+    // steepest slope allows (1.5 / band a unit of cover)
+    const slope = 1.5 / (DECK_COVER - DECK_COVER_FROM), span = 1500 - (1517 - ELEV);
+    let prevTop = null, prevMed = null, worstTop = 0, worstMed = 0;
+    for (let c = 0.4; c <= 0.85 + 1e-9; c += 0.001) {
+      const top = aerosolTopM(deck(c), ELEV), m = atmosphereMedium(deck(c), { elevationM: ELEV });
+      if (prevTop !== null) {
+        worstTop = Math.max(worstTop, Math.abs(top - prevTop));
+        for (const k of ['aerosolTopM', 'aerosolScaleHeightM', 'aerosolExtinctionPerM']) {
+          const a = prevMed[k], b = m[k];
+          if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) < 1e9) worstMed = Math.max(worstMed, Math.abs(b - a) / Math.max(Math.abs(a), 1e-12));
+        }
+      }
+      prevTop = top; prevMed = m;
+    }
+    expect(worstTop).toBeLessThanOrEqual(slope * 0.001 * span * 1.0001);
+    expect(worstMed).toBeLessThan(0.01);
+    // two decks whose tops cross while both are part-way in: the top does not jump with the order of the decks
+    const two = (t1) => ({ ...wx, clouds: [{ genus: 'sc', baseM: 700, topM: t1, cover: 0.6 }, { genus: 'st', baseM: 700, topM: 1300, cover: 0.65 }] });
+    let prev = aerosolTopM(two(1250), ELEV), worst = 0;
+    for (let t1 = 1251; t1 <= 1350; t1++) { const x = aerosolTopM(two(t1), ELEV); worst = Math.max(worst, Math.abs(x - prev)); prev = x; }
+    expect(worst).toBeLessThan(1);
   });
   it('the scale height keeps the column below the top: falling, uniform, or growing toward the top', () => {
     for (const [beta, tau, top] of [[1e-4, 0.05, 1500], [1e-4, 0.15, 1500], [3.64e-4, 0.91, 852], [1e-3, 0.2, 1000]]) {

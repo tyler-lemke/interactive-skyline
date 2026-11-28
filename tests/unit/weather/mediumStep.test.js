@@ -4,10 +4,10 @@
 // the hours near the limit); this test reads that table and computes its worst step again with the code as it is, so a
 // change to the light or the medium that moves the steps fails here until the table is made again.
 //
-// Jumps are apart: a step that one sixth of it carries is a jump in the medium itself, the same at any step size. The
-// known ones are the deck's cap on the aerosol (src/weather/medium.js aerosolTopM: a deck caps the layer once its cover
-// reaches DECK_COVER, and the cover is interpolated between hours, so the cap enters at the minute it crosses); they are
-// listed here so that a new one fails.
+// Jumps are apart: a step that one sixth of it carries is a jump in the medium itself, the same at any step size. There
+// were two, the deck's cap on the aerosol coming in at once as an interpolated cover reached DECK_COVER (0.134 EV in Salt
+// Lake City on 22 Feb 2023, 0.084 EV in Las Vegas on 23 Jan 2024); the cap now comes in over a band of cover
+// (src/weather/medium.js deckWeight), and none is left: a new one fails here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -18,14 +18,8 @@ import { MEDIUM_STEP_MS } from '../../../src/weather/medium.js';
 const LIMIT_EV = 0.015;
 const STEP_MIN = MEDIUM_STEP_MS / 60000;
 const table = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/medium-steps.json'), 'utf8'));
-/**
- * The jumps in the medium on the recorded days, in the hours the table computes step by step: [day, minute from 00:00
- * UTC] (the deck's cap, see above; a jump in another hour is in that hour's estimate, all under REFINE_EV there).
- */
-const KNOWN_JUMPS = [
-  ['lv-2024-01-23', 959.6666666666666], // 0.084 EV: the aerosol's top from 947 m to 466 m
-  ['slc-2023-02-22', 941.3333333333334], // 0.134 EV: 915 m to 715 m
-];
+/** The jumps in the medium on the recorded days, in the hours the table computes step by step: [day, minute]. None. */
+const KNOWN_JUMPS = [];
 
 describe('the medium in steps of MEDIUM_STEP_MS', () => {
   it('the table is for this step, these elevations and every recorded day', () => {
@@ -40,7 +34,7 @@ describe('the medium in steps of MEDIUM_STEP_MS', () => {
     expect(over).toEqual([]);
   });
 
-  it('the jumps in the medium are the known ones, each where the deck\'s cap on the aerosol enters or leaves', () => {
+  it('there is no jump in the medium on the recorded days', () => {
     const jumps = Object.entries(table.days).flatMap(([day, d]) => d.jumps.map((j) => ({ day, ...j })));
     expect(jumps.map((j) => [j.day, j.minute])).toEqual(KNOWN_JUMPS);
     for (const j of jumps) expect(j.topM[0]).not.toBe(j.topM[1]);

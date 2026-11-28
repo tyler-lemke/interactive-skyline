@@ -190,9 +190,16 @@ export function createEnvironment({ city, clock, ephemeris, settings, seed = nul
   function mediumOf(timeMs, weather, pinned) {
     if (!wx.provider || !wx.provider.medium) return null;
     const tq = mediumTime(timeMs);
-    const m = wx.provider.medium(tq === timeMs ? weather : weatherAt(tq, pinned));
-    return m ? { ...m, stepMs: tq } : m;
+    const w = tq === timeMs ? weather : weatherAt(tq, pinned);
+    // the same weather at the step's start gives the same medium (deriving it is about 0.2 ms; it changes once a step):
+    // kept by the sample's content, so data that lands, an override or a preset within a step still makes a new one
+    const key = `${tq}|${JSON.stringify(w)}`;
+    if (key === stepMemo.key && wx.provider === stepMemo.provider) return stepMemo.medium;
+    const m = wx.provider.medium(w);
+    stepMemo = { key, provider: wx.provider, medium: m ? { ...m, stepMs: tq } : m };
+    return stepMemo.medium;
   }
+  let stepMemo = { key: null, provider: null, medium: null };
 
   /** The weather a state at timeMs holds (phase 6 asks for other times too: the clouds' advection integrates the wind). */
   function weatherAt(timeMs, pinned = mode === 'pinned', opts = undefined) {
