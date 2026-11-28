@@ -9,12 +9,12 @@
       "beam.js": 1995,
       "billboards.js": 8128,
       "cabin.js": 21714,
-      "client.js": 16293,
+      "client.js": 16303,
       "clouds.js": 2514,
       "control.js": 1229,
       "cpu.worker.js": 2954,
       "crosssection.js": 1713,
-      "dust.js": 3915,
+      "dust.js": 3916,
       "earth.js": 229,
       "eclipse.js": 27822,
       "env.js": 8067,
@@ -26,19 +26,19 @@
       "groundMap.worker.js": 1679,
       "headlights.js": 7130,
       "index.css": 7327,
-      "index.js": 113734,
+      "index.js": 113732,
       "lamps.js": 1188,
-      "legacySky.js": 2717,
+      "legacySky.js": 2718,
       "light.js": 861,
-      "lighting.js": 14781,
+      "lighting.js": 15121,
       "lightning.js": 7998,
       "lights.js": 7649,
       "mapWorker.js": 2713,
       "material.js": 164,
-      "medium.js": 916,
+      "medium.js": 986,
       "mesher.js": 878,
       "mesher.worker.js": 13888,
-      "mode.js": 86929,
+      "mode.js": 86930,
       "model.js": 7156,
       "night.js": 2140,
       "nightlights.js": 982,
@@ -60,14 +60,14 @@
       "session.js": 29000,
       "shadowLookup.js": 804,
       "shared.js": 431,
-      "skyNode.js": 4223,
+      "skyNode.js": 4224,
       "skyglow.cpu.js": 4632,
       "skyglow.worker.js": 4535,
       "skyglowTables.js": 2782,
       "skyglowTargets.js": 289,
       "sprites.js": 8107,
       "surfaceLight.js": 1218,
-      "system.js": 19181,
+      "system.js": 19179,
       "three.core.js": 73476,
       "three.tsl.js": 64294,
       "three.webgpu.js": 110665,
@@ -83,18 +83,18 @@
       "wetNodes.js": 1778
     },
     "cssGzip": 7327,
-    "jsGzip": 939236
+    "jsGzip": 939656
   },
   "bytes": {
     "lv": {
-      "beforeReady": 29640574,
-      "requests": 183,
-      "total": 31636965
+      "beforeReady": 29643937,
+      "requests": 184,
+      "total": 31640328
     },
     "slc": {
-      "beforeReady": 22325249,
-      "requests": 123,
-      "total": 22378217
+      "beforeReady": 22328612,
+      "requests": 124,
+      "total": 22381580
     }
   },
   "scenes": {
