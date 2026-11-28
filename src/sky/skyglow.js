@@ -180,7 +180,12 @@ export function createSkyglow({ renderer = null, invalidate = () => {}, spec = G
     st.started = true;
     if (useGpu && !targets) { targets = tableTargets(); skyTex.value = targets.skyRT.texture; hazeTex.value = targets.hazeRT.texture; }
     if (useGpu && !gpuLoading) {
-      gpuLoading = import('./skyglowTables.js').then((m) => { gpu = m.createGpuTables({ renderer, spec, volumes: vols, targets }); glow.gpuTables = gpu; if (glow.visible() && mayAskForFrame()) invalidate(); })
+      gpuLoading = import('./skyglowTables.js').then((m) => {
+        gpu = m.createGpuTables({ renderer, spec, volumes: vols, targets }); glow.gpuTables = gpu;
+        // their programs started in a task of their own, before the first frame that draws them (skyglowTables.js prime)
+        setTimeout(() => { if (gpu && gpu.prime) gpu.prime(); }, 0);
+        if (glow.visible() && mayAskForFrame()) invalidate();
+      })
         .catch((e) => console.warn('sky glow tables failed to load', e));
     }
     if (useWorker) {

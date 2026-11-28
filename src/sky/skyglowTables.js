@@ -247,6 +247,11 @@ export function createGpuTables({ renderer, spec, volumes, targets = tableTarget
       tables.passes++;
       return true;
     },
+    /**
+     * Start the passes' programs now, outside any frame (their node graphs are built here, synchronously: 50 to 60 ms
+     * that the first night frame paid on top of its render; the night's eighth pass). False if they could not start.
+     */
+    prime: () => built || !!building || prime(),
     dispose() { skyRT.dispose(); hazeRT.dispose(); phaseTex.dispose(); skyMaterial.dispose(); hazeMaterial.dispose(); },
   };
   return tables;
