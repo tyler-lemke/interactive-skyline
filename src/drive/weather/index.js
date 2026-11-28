@@ -165,7 +165,7 @@ export async function createWeatherPart(ctx) {
     /** Resolves when the last choice is in the weather (plan 01's weather loads on demand). */
     whenApplied: () => Promise.resolve(weather.whenApplied?.()).then(() => { state = weather.state(); return state; }),
     /** Settled once the weather asked for is in force (plan 01's loads on demand): the session waits for it before a shot. */
-    whenSettled: () => part.whenApplied().then(() => app.atmosphere?.whenCpuReady?.()), // and the light for its medium
+    whenSettled: () => part.whenApplied(),
     /** The rain relative to the car (rainMirror.js relativeRain), for the windshield: velocity in the car's frame. */
     rainRelative: () => (pose ? relativeRain(state, pose) : null),
     /** The wet term's uniforms (wetRoad.js), for tests and probes. */
