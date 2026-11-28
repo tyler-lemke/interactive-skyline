@@ -39,7 +39,7 @@ function contextOf(app, { terrainData }) {
   return {
     city, cityId, DATA: `/data/${cityId}`, scene, camera, controls, renderer, canvas, settings, invalidate, tall,
     /** plan 01's contract (section 11): the clock, the timeline, the environment, quality, the pipeline, the loop */
-    plan01: { clock: app.clock, timeline: app.timeline, env: app.env, quality: app.quality, pipeline: app.pipeline, loop: app.loop, weather: () => app.loadWeather?.() ?? null }, // weather: plan 01's weather service, loaded on demand (the drive's weather, decision 9)
+    plan01: { clock: app.clock, timeline: app.timeline, env: app.env, quality: app.quality, pipeline: app.pipeline, loop: app.loop, weather: () => app.loadWeather?.() ?? null, atmosphereReady: () => app.atmosphere?.whenCpuReady?.() }, // weather: plan 01's weather service, loaded on demand (the drive's weather, decision 9)
     /** the app's event bus (src/app/events.js): 'buildings:changed' after a hide, show or move, 'buildings:rebuilt' */
     events,
     /** { active, focus, holding }: the seam main.js reads (see the top of this file) */

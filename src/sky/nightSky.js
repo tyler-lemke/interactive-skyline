@@ -656,11 +656,28 @@ export function createNightSky(app) {
             const f0 = loop.frames;
             invalidate();
             while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r));
-            const more = skyglow.stats.pending || (stars.loading && !stars.loaded) || starsCompiling() || beamCompiling() || extrasHeld() || (milky.loading && !milky.loaded);
+            // the glow's own pending (the worker, its GPU tables loading, a tables draw skipped while their pipelines
+            // compiled: decision 72; and, since the night's eighth pass, while they wait for the phase table from the worker
+            // or for their programs to be built off the frame), not stats.pending, which is the worker's alone
+            const more = skyglow.pending || (stars.loading && !stars.loaded) || starsCompiling() || beamCompiling() || extrasHeld() || (milky.loading && !milky.loaded);
             await skyglow.settled();
             if (stars.loading) await stars.loading;
             if (milky.loading) await milky.loading;
             if (!more) break;
+          }
+          // the sky glow started and its first tables in, as ready() does: the loop above sees nothing pending while the
+          // glow has not started yet (it starts in the frame its weights first come out lit), and the drive called itself
+          // settled with the glow's tables still to come (drive-depth.spec.js, the reveal: 0.75 of the distance differed
+          // between two page loads)
+          if (skyglow.visible()) {
+            skyglow.start();
+            await skyglow.settled();
+            if (!skyglow.stats.tables) await new Promise((r) => setTimeout(r, 50)).then(() => skyglow.settled());
+            // and its tables drawn: a draw skipped while the pipelines compiled, waiting for the worker's phase table or for
+            // its programs (built off the frame) is pending until a frame draws them; bounded in time, not in frames (a
+            // program on the WebGL2 backend can take longer than a second of frames to build)
+            const until = performance.now() + 5000;
+            while (skyglow.pending && performance.now() < until) { const f0 = loop.frames; invalidate(); while (loop.frames === f0) await new Promise((r) => requestAnimationFrame(r)); await skyglow.settled(); }
           }
           await arrived(); // and what landed has come in (ARRIVE_MS)
         },

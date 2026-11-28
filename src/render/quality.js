@@ -123,6 +123,7 @@ export function createGovernor({ budgetMs, windowMs = 2000, minScale = 0.6, step
  */
 export function createQuality({ backend, detected, choice = 'auto', apply = () => {}, caps = {} }) {
   const listeners = new Set();
+  let heldScale = null; // the render scale when a hold began (hold())
   const q = {
     backend,
     detected,
@@ -143,7 +144,20 @@ export function createQuality({ backend, detected, choice = 'auto', apply = () =
      * lowers and raises the render scale but never drops a level, and set() is kept until the hold ends.
      */
     hold(on) {
+      const was = q.held;
       q.held = !!on;
+      if (q.held && !was) heldScale = q.renderScale;
+      if (!q.held && was) {
+        // the map back at the scale it had when the hold began: the governor lowered it for the mode's frames (Drive on
+        // a busy machine), and an idle map never draws the fast frames that would raise it again, so the visitor was left
+        // with a softer map until they moved it. If the map itself is too slow, the governor lowers it again.
+        if (heldScale !== null && q.renderScale < heldScale && q.choice === 'auto' && q.governor && q.pending === null) {
+          q.renderScale = heldScale; q.governor.scale = heldScale;
+          apply(q.profile, q.renderScale);
+          for (const fn of listeners) fn(q);
+        }
+        heldScale = null;
+      }
       if (!q.held && q.pending !== null) { const next = q.pending; q.pending = null; q.set(next); }
     },
     /** 'auto' | 'low' | 'high' | 'ultra'. Returns { ok, reason }; Ultra on WebGL2 is refused. */
