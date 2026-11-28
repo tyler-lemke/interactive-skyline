@@ -77,23 +77,37 @@ export function aerosolFade(h, top, w) {
   const t = Math.min(1, Math.max(0, (h - (top - w)) / w)), s = 1 - t * t * (3 - 2 * t);
   return s * s;
 }
-/** A deck at least this covered (broken) caps the aerosol at its top. */
-export const DECK_COVER = 0.75;
+/**
+ * A deck at least this covered (broken) caps the aerosol at its top; one under DECK_COVER_FROM does not; between, the cap
+ * comes in smoothly with the cover. The cover is interpolated between hours, and a cap that came in at one cover moved
+ * the aerosol's top at once (Salt Lake City, 22 Feb 2023, 15:41 UTC: 915 m to 715 m, 0.134 EV of the exposure's prior
+ * and 4.9 % of the light in one step of the medium). The presets' decks are at 0.45 or less, or at 0.75 and over: they
+ * are as they were.
+ */
+export const DECK_COVER = 0.75, DECK_COVER_FROM = 0.5;
+/** How much of its cap a deck of this cover applies: 0 up to DECK_COVER_FROM, 1 from DECK_COVER, a smoothstep between. */
+export function deckWeight(cover) {
+  const t = Math.min(1, Math.max(0, (cover - DECK_COVER_FROM) / (DECK_COVER - DECK_COVER_FROM)));
+  return Number.isFinite(t) ? t * t * (3 - 2 * t) : 0;
+}
 
 /**
  * The aerosol's top above the ground, metres: the boundary layer's height (the sample's mixing layer), or a broken or
- * overcast deck's top when lower. Pure.
+ * overcast deck's top when lower, a deck between scattered and broken lowering it part way (deckWeight). Pure.
  * @param {{ aerosol: { layerHeightM: number }, clouds?: { genus?: string, baseM: number, topM: number, cover: number }[] }} sample
  * @param {number} elevationM  the ground's (the clouds' heights are above sea level)
  */
 export function aerosolTopM(sample, elevationM) {
-  let top = sample.aerosol.layerHeightM;
+  // each deck lowers the top toward its own by its weight; the largest lowering holds (with every weight 1, the lowest
+  // deck's top, as before; continuous in every cover and top, whatever the order of the decks)
+  const layer = sample.aerosol.layerHeightM;
+  let lower = 0;
   for (const c of sample.clouds || []) {
-    if (!(c.cover >= DECK_COVER) || ICE_GENERA.has(c.genus) || !Number.isFinite(c.topM)) continue;
-    const t = c.topM - elevationM;
-    if (t > 0) top = Math.min(top, t);
+    if (ICE_GENERA.has(c.genus) || !Number.isFinite(c.topM)) continue;
+    const w = deckWeight(c.cover), t = c.topM - elevationM;
+    if (w > 0 && t > 0 && t < layer) lower = Math.max(lower, w * (layer - t));
   }
-  return Math.max(LAYER_MIN_M / 6, top);
+  return Math.max(LAYER_MIN_M / 6, layer - lower);
 }
 
 /**

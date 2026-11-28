@@ -86,6 +86,15 @@ describe('env and the weather', () => {
     }
     // three steps: the first, the second, the third
     expect(new Set(seen).size).toBe(3);
+    // within a step the same medium is kept (not derived again); a change of the weather at the step's start makes a new one
+    clock.set(T + 2 * S + 2000); env.update();
+    const kept = env.state.medium;
+    clock.set(T + 2 * S + 3000); env.update();
+    expect(env.state.medium).toBe(kept);
+    provider.sample = (t) => ({ ...sample(t), visibilityM: vis(t) / 2 });
+    env.update();
+    expect(env.state.medium).not.toBe(kept);
+    expect(env.state.medium).toEqual({ ...medium({ ...sample(T + 2 * S), visibilityM: vis(T + 2 * S) / 2 }), stepMs: T + 2 * S });
   });
 
   it('a wind from the north blows toward the south (+z)', () => {
