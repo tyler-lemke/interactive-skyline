@@ -194,7 +194,7 @@ export function createWeatherService({ cityId, city, fetch: doFetch = (...a) => 
       // load: false (phase 7's wet-surface history looking back two days): what is loaded, nothing fetched for it
       if (load) lastUse = { t, at: now() };
       let base;
-      if (source.kind === 'preset') base = presetSample(source.id, t, groundM);
+      if (source.kind === 'preset') base = presetSample(source.id, t, groundM, { zone: city && city.tz });
       else {
         const dt = dataTime(t);
         const d = dataAt(dt, load);

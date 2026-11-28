@@ -36,6 +36,8 @@ export function createCloudShadowLookup({ placeholder = null } = {}) {
     /** each layer's base and top above sea level, one per channel (0, 0 for an empty one) */
     bases: rg(new Vector4(), 'csBases'),
     tops: rg(new Vector4(1, 1, 1, 1), 'csTops'),
+    /** phase 7 (T7.6): 1 in the dust wall's channel: the means read the map there (the dust has no area mean) */
+    dustMask: rg(new Vector4(), 'csDustMask'),
   };
   /** Each layer's optical depth along the light above `Q` (relative to the planet's centre), vec4; `mapped` false: the means. */
   function depthsAt(Q, mapped = true) {
@@ -47,11 +49,11 @@ export function createCloudShadowLookup({ placeholder = null } = {}) {
     const G = Q.xz.sub(S.light.xz.mul(agl.div(mu)));
     const p = G.sub(S.centre).div(S.extent).add(0.5);
     let d = S.mean;
-    if (mapped) {
-      const inside = float(1).sub(smoothstep(0.4, 0.5, max(p.sub(0.5).abs().x, p.sub(0.5).abs().y))).mul(S.drawn);
-      const m = map.sample(clamp(p, 0, 1)).level(0);
-      d = S.mean.add(m.sub(S.mean).mul(inside));
-    }
+    const inside = float(1).sub(smoothstep(0.4, 0.5, max(p.sub(0.5).abs().x, p.sub(0.5).abs().y))).mul(S.drawn);
+    const m = map.sample(clamp(p, 0, 1)).level(0);
+    // the layers' means, and the dust wall's channel from the map even then (T7.6: a wall has no area mean; the haze
+    // volume carries the means while the light shafts run, and must still be shaded by the dust)
+    d = S.mean.add(m.sub(S.mean).mul(inside).mul(mapped ? vec4(1) : S.dustMask));
     const w = clamp(S.tops.sub(alt).div(max(S.tops.sub(S.bases), vec4(1))), 0, 1);
     return d.mul(w);
   }

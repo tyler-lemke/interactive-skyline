@@ -10,7 +10,7 @@
 //   aerosol: { aod550, angstrom, dustUgM3, pm25UgM3, layerHeightM };
 //   clouds: { genus, baseM, topM, cover }[]  (at most four, lowest first);
 //   precip: { rateMmH, kind, convective, virgaBaseM|null };  storm: { thunder, flashRatePerMin, cells, capeJKg|null };
-//   dustWall: { active, bearingDeg, distanceM, speedMs, heightM } | null;  wxCodes: string[];
+//   dustWall: { active, bearingDeg, distanceM, speedMs, heightM, frontM?, visibilityM?, strength? } | null;  wxCodes: string[];
 // }
 
 export const SURFACE_SOURCES = ['metar', 'model', 'preset'];
@@ -109,6 +109,10 @@ export function validateSample(s) {
       num(s.dustWall.distanceM, 'dustWall.distanceM', 0, 500000);
       num(s.dustWall.speedMs, 'dustWall.speedMs', 0, 80);
       num(s.dustWall.heightM, 'dustWall.heightM', 0, 6000);
+      // T7.6, optional: the front's signed position (+ ahead of the city), the visibility inside it, its build-up 0..1
+      if (s.dustWall.frontM !== undefined) num(s.dustWall.frontM, 'dustWall.frontM', -500000, 500000);
+      if (s.dustWall.visibilityM !== undefined) num(s.dustWall.visibilityM, 'dustWall.visibilityM', 1, 400000);
+      if (s.dustWall.strength !== undefined) num(s.dustWall.strength, 'dustWall.strength', 0, 1);
     }
   }
   if (!Array.isArray(s.wxCodes) || s.wxCodes.some((c) => typeof c !== 'string')) out.push('wxCodes: not an array of strings');

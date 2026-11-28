@@ -36,6 +36,9 @@ export const FROXEL_SAMPLES = 12;
  */
 export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
   let cloudShadow = null, cloudMean = null; // phase 6: set when the clouds first load (setCloudShadow), so a clear sky compiles none of it
+  let rainMedium = null; // phase 7: the rain's extinction (km^-1) at a world position (setRainMedium), with the clouds
+  let rainLight = null; // phase 7: the light the rain scatters there besides the Sun's and the Moon's (the city's; pre-exposed rgb per km^-1)
+  let dustMedium = null; // phase 7 (T7.6): the dust wall's (km^-1, at 550 nm) at a world position (setDustMedium)
   const { U, A, luts } = atm;
   let n = Math.min(n0, N_MAX);
   const target = lutTarget(N_MAX * N_MAX, N_MAX);
@@ -96,10 +99,25 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
       if (!cloudShadow) return terrain;
       return terrain.mul(cloudMean ? mix(cloudShadow(world), cloudMean(world), U2.shafts) : cloudShadow(world));
     } : null;
+    // phase 7: the rain below cloud base (src/weather/rain/field.js), at each sample, back in world metres
+    const medium = rainMedium ? (t, P) => {
+      const r = length(P);
+      return rainMedium(P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre));
+    } : null;
+    const mediumLight = rainMedium && rainLight ? (t, P) => {
+      const r = length(P);
+      return rainLight(P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre));
+    } : null;
+    // phase 7 (T7.6): the dust wall (src/weather/dust/field.js sample: vec2(km^-1, the depth overhead)), beside the
+    // rain: its own optics (nodes.js DUST_SSA_RGB, DUST_DIFFUSE)
+    const dust = dustMedium ? (t, P) => {
+      const r = length(P);
+      return dustMedium(P.mul(r.sub(U2.radiusShift).div(r)).mul(1000).add(U2.centre));
+    } : null;
     const res = integrateNode(A, U, {
       pos: U2.camKm, dir,
       lights: [{ dir: U2.sunDir, weight: U2.sunWeight }, { dir: U2.moonDir, weight: U2.moonWeight }],
-      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs,
+      transmittance: luts.transmittance.texture, ms: luts.ms.texture, samples: FROXEL_SAMPLES, tMax: dKm, ground: false, shadow, msScale: U2.cloudMs, medium, mediumLight, dust,
     });
     const T = dot(res.T, vec3(0.2126, 0.7152, 0.0722));
     // phase 4: the artificial light the haze gathers up to this slice (atm.setArtificialLight), added per texel when
@@ -149,6 +167,25 @@ export function createFroxels(atm, { n: n0 = 32, terrainShadow = null } = {}) {
     setCloudShadow(fn, mean = null) {
       if (fn === cloudShadow && mean === cloudMean) return;
       cloudShadow = fn; cloudMean = mean;
+      quad.material.dispose();
+      quad = makePass(n);
+      last.key = '';
+    },
+    /**
+     * phase 7: the rain in the march (a node function of a world position, km^-1), and the light it scatters besides the
+     * Sun's and the Moon's (`light(posWorld)`, pre-exposed rgb per km^-1 of rain: the city's); rebuilds the pass.
+     */
+    setRainMedium(fn, light = null) {
+      if (fn === rainMedium && light === rainLight) return;
+      rainMedium = fn; rainLight = fn ? light : null;
+      quad.material.dispose();
+      quad = makePass(n);
+      last.key = '';
+    },
+    /** phase 7 (T7.6): the dust wall in the march (a node function of a world position: vec2(km^-1, depth overhead)). */
+    setDustMedium(fn) {
+      if (fn === dustMedium) return;
+      dustMedium = fn;
       quad.material.dispose();
       quad = makePass(n);
       last.key = '';

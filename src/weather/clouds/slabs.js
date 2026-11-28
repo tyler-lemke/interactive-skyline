@@ -24,7 +24,7 @@ import {
 import { exposure } from '../../render/materials/shared.js';
 import { smoothstep } from 'three/tsl';
 const smoothstepC = (x, a, b) => smoothstep(a, b, x);
-import { shellPosition, polarGrid, shadeLayer, CLOUD_ORDER } from './shells.js';
+import { shellPosition, polarGrid, shadeLayer, flashLight, CLOUD_ORDER } from './shells.js';
 import { MAP_SIZE, CUMULUS_TOP, CU_EDGE } from '../cloudField.js';
 import { EFFECTIVE_RADIUS } from '../../core/earth.js';
 
@@ -271,6 +271,8 @@ export function createSlabs(cn, atm, { shadow, city, steps = SLAB_STEPS, detail 
       }
       // the haze between the camera and the cloud, at the cloud's own entry point (not the proxy mesh's surface: its
       // flat triangles between the rings of the polar grid put the haze's distance in steps, the bands of the review)
+      // phase 7: a lightning flash inside or near the cloud lights it
+      J.addAssign(flashLight(U, cameraPosition.add(dir.mul(max(tE, 0)))).div(Math.PI));
       const ap = atm.froxels.aerialPerspective(cameraPosition.add(dir.mul(max(tE, 0))));
       out.assign(J.mul(exposure).mul(ap.a).add(ap.rgb));
     });
