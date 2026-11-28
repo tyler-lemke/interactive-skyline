@@ -280,6 +280,8 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
      * the key light by the clouds' mean beam transmission, decision C13) */
     keyLightCloudShadow: false,
     cloudKey: '',
+    /** phase 7 (T7.6): the dust wall's state that rebuilds the haze volume when the front moves (the cloud system's) */
+    dustKey: '',
     /** phase 6: objects the sky cube draws over the sky (the clouds), and a key that redraws the cube when it changes */
     cubeExtra: { objects: [], key: '' },
     setLights(state, exposure, celestial = null) {
@@ -404,7 +406,7 @@ export function createAtmosphere({ renderer, city, cityId, profile = {}, terrain
     // shadowed per sample by the cloud shadow map (T6.7); the key changes as the clouds change or drift
     const cl = atm.cloudLight;
     froxels.uniforms.cloudMs.value = cl;
-    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}`
+    const key = `${stats.transmittance}|${lights.sun.dir.toArray().map((v) => v.toFixed(5))}|${lights.moon.dir.toArray().map((v) => v.toFixed(5))}|${lights.sun.weight.toPrecision(5)}|${moonOn.toPrecision(5)}|${cl.toPrecision(4)}|${atm.cloudKey}|${atm.dustKey}`
       + (artificial.key ? `|${artificial.key()}` : ''); // phase 4: the haze's artificial light is in the volume
     const drew = froxels.build(renderer, camera, {
       key, sun: lights.sun.dir, moon: lights.moon.dir,

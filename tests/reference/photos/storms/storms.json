@@ -1,0 +1,12 @@
+{
+  "about": "Plan 01, T7.8 and section 8.4: the storms' photo board. The same rules as ../photos.json (a licence that allows keeping the photograph in the repository, its author, source page, time to five minutes, camera pinned down, and the archived KLAS report for that hour). None is sourced yet: each row says what is wanted, which preset or archived day it is compared with, and what to read off the pair. The rows 'monsoon-rain' and 'lightning' of ../photos.json are the first two here.",
+  "camera": "as ../photos.json",
+  "photos": [
+    { "id": "monsoon-rain", "want": "monsoon rain with wet streets on the Strip at night", "compare": "preset monsoon or rain at the photo's minute, street level", "read": "the signs as vertical streaks on the road below them; the road's darkness between them; the streaks' length against the view's angle", "file": null },
+    { "id": "lightning", "want": "a cloud-to-ground bolt over the valley at night", "compare": "preset monsoon at night, the bolt at its strike", "read": "the channel's width and branching against the distance; the cloud base lit from below; the ground's light during the flash", "file": null },
+    { "id": "rain-shaft", "want": "a rain shaft under a storm cell seen across the valley by day", "compare": "preset monsoon, or 22 July 2024 at the photo's minute", "read": "the shaft darker than the sky beside it; its lean with the wind; where it meets the ground", "file": null },
+    { "id": "virga-sunset", "want": "virga hanging from high-based storms at sunset", "compare": "the monsoon evening (40 min) at its virga stage", "read": "the fall streaks ending in mid-air; their colour against the sky behind", "file": null },
+    { "id": "wet-road-overcast-day", "want": "a wet road under an overcast sky by day, looking along it", "compare": "preset rain after the rain, 13:00", "read": "the road brighter than dry toward the horizon and darker near the feet; not brighter than the sky above the horizon", "file": null },
+    { "id": "storm-dusk-outflow", "want": "an outflow's dust wall approaching the Strip (24 July 2003 or 1 July 2025)", "compare": "the case day at the photo's minute (the dust wall is T7.6's)", "read": "the wall's height and colour; the visibility as it passes", "file": null }
+  ]
+}

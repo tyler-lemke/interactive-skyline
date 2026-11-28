@@ -175,6 +175,16 @@ if (new URLSearchParams(location.search).get('bench') === '1') {
 // the frame loop, its show time from the simulation clock (plan 01, T2.11)
 initAttractions({ cityId, scene, camera, renderer, settings, invalidate, groundY, tall, loop, clock: app.clock, env: app.env });
 if (app.nightSky) app.nightSky.attachBeam(window.__skyline.attractions); // phase 4: the Luxor beam as scattered light (src/sky/beam.js)
+// the view cards show the Sphere's skin and the fountains as they stand: holding the show's clocks or letting them go
+// owes a round of cards (src/attractions.js is generated: its freeze() is wrapped here), so a card is never a moment
+// drawn before the clocks were held (the Las Vegas day pictures differed run to run on the Sphere in each card)
+{
+  const att = window.__skyline.attractions;
+  if (att && typeof att.freeze === 'function') {
+    const freeze = att.freeze;
+    att.freeze = (seconds) => { const r = freeze(seconds); app.views.refreshSoon(); return r; };
+  }
+}
 
 // drive seam: Drive mode, offered for cities with routes; it adds window.__skyline.drive and .terrain
 initDrive(app, { terrainData });

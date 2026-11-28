@@ -58,4 +58,7 @@ export async function stage(page, { view, look }) {
   // phase 4: the city's lights, the sky glow's tables and the stars are in (they arrive from a worker and a fetch)
   await page.evaluate(() => window.__skyline.night && window.__skyline.night.ready());
   await frames(page, 2);
+  // and the view cards' round that holding the show's clocks, the look and the view owed (src/main.js, src/city/views.js):
+  // a card drawn before the clocks were held showed the Sphere's skin at another moment, a different picture each run
+  await page.evaluate(() => window.__skyline.loop.settle());
 }

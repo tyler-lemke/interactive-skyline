@@ -58,6 +58,8 @@ export function initSettingsPanel(app) {
     }
     describeCutoff(settings.cutoff);
     applyDisplay(changed);
+    // the view cards show the settings (the night, the imagery, the highlight, the fountains): a change owes them a round
+    if (app.views && app.views.refreshSoon) app.views.refreshSoon();
     app.refresh();
   }
 

@@ -4,6 +4,7 @@
 // the clouds in. Opening #sky fetches the chunk ahead (code only: no program, no texture).
 import { Fn, varying, positionWorld } from 'three/tsl';
 import { createCloudShadowLookup } from './shadowLookup.js';
+import { wetnessAt, wetLayer, applyWetSurface, W as wetUniforms } from '../rain/wetNodes.js'; // phase 7
 import { bumpSteady } from '../../render/materials/steady.js';
 
 export function initClouds(app) {
@@ -16,6 +17,8 @@ export function initClouds(app) {
   const views = app.atmosphere.luts && app.atmosphere.luts.views;
   const lookup = app.cloudShadow = createCloudShadowLookup({ placeholder: views && views[0] ? views[0].texture : null });
   app.env.nodes.cloudShadow = lookup.node;
+  // phase 7: the wet surfaces' nodes (T7.3, section 11.5), in place from the start as the cloud shadow is (src/weather/rain/wetNodes.js)
+  Object.assign(app.env.nodes, { wetness: wetnessAt, wetLayer, applyWetSurface });
   // the map's texture is swapped when the cloud system draws it (and back at its end): the buildings' steady observer
   // does not watch a swapped texture, so the shadow map calls this after each swap (src/render/materials/steady.js)
   lookup.swapped = bumpSteady;
@@ -32,7 +35,9 @@ export function initClouds(app) {
   const load = () => (loading ||= import('./system.js').then((m) => { system = app.clouds = m.createCloudSystem(app); return system; }));
   const check = () => {
     const s = app.env.state;
-    if (!system && !loading && app.env.mode === 'clock' && s && s.weather.clouds.length) load().then((sys) => { sys.prepare(); app.invalidate(); });
+    // (T7.6: a dust wall needs the system too: its field joins the haze march and the cloud shadow map)
+    const wall = s && s.weather.dustWall && s.weather.dustWall.active;
+    if (!system && !loading && app.env.mode === 'clock' && s && (s.weather.clouds.length || wall)) load().then((sys) => { sys.prepare(); app.invalidate(); });
   };
   // a new weather or a new state (a freeze, the clock state) is drawn: the haze changes with it, and clouds may come
   app.env.on('weather', () => { check(); app.invalidate(); });
@@ -57,9 +62,17 @@ export function initClouds(app) {
       const s = app.env.state;
       const cloudy = app.env.mode === 'clock' && s && s.weather.clouds.length > 0;
       if (!cloudy && !system) return;
-      if (system && system.settled()) return;
+      if (system && system.settled()) break;
       app.invalidate();
       await new Promise((r) => setTimeout(r, 50));
+    }
+    // the sky cube shows the clouds (C11) and is redrawn as the sky's tables are, twice on a seek: which of its redraws
+    // was last depended on the path to the pose (Drive's dry glass: four faces differed at the last bit after a second
+    // seek to the same place and time). Drawn once more now, at the settled pose, from the settled state
+    if (app.atmosphere && app.atmosphere.refreshSkyCube) {
+      const n = app.atmosphere.stats.skyCube;
+      app.atmosphere.refreshSkyCube();
+      for (let k = 0; k < 20 && app.atmosphere.stats.skyCube === n; k++) { app.invalidate(); await new Promise((r) => requestAnimationFrame(r)); }
     }
   };
   app.env.cloudsSettled = app.cloudsSettled; // additive (section 11.4): what a mode's own settle waits for
@@ -67,6 +80,7 @@ export function initClouds(app) {
   const expose = () => {
     if (!window.__skyline) { setTimeout(expose, 50); return; }
     window.__skyline.loadClouds = load;
+    window.__skyline.wet = wetUniforms; // phase 7: the wet surfaces' field (tests read and set it)
     Object.defineProperty(window.__skyline, 'clouds', { configurable: true, enumerable: true, get: () => system });
   };
   expose();
