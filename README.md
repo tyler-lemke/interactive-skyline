@@ -23,10 +23,32 @@ A true-scale 3D model of the Salt Lake City and Las Vegas skylines, built with t
 - **Move around like a map.** Drag to slide the view, right-drag (or hold Cmd or Ctrl and drag) to rotate and tilt, scroll to zoom. The buttons in the corner zoom and face north.
 - **Switch city and viewpoint.** Each city has an eye-level view and an aerial one.
 - **Change the picture.** The moon button switches to night: windows light up and the hand-modelled landmarks of both cities glow with their own lighting. Map options set the aerial photo, the blue color, how tall a building must be to count, and the units.
+- **Set the time and the weather.** The clock button opens the time of day: scrub or play the clock on any date, jump to sunrise, noon, sunset or night, and choose the weather: the real conditions for that moment, a past year's, or a preset. See below.
 - **Watch the Strip.** In Las Vegas the Bellagio fountains run their show and the High Roller turns.
 - **Drive in.** In Las Vegas, Drive takes you into the city along one of three freeways, from the driver's seat, by day, at dusk, at night or in rain. See below.
 
 ![The Sphere moved onto the Wynn golf course](docs/moved.png)
+
+## The sky and the weather
+
+The clock button (or T) opens the time of day. The Sun and the Moon stand where they stood at that minute on that date, and the sky, the haze in front of the mountains, the shadows and the exposure follow them. At night the stars come from a catalogue, and the glow over each city is computed from its own lights.
+
+![Las Vegas from the east at sunset under fair-weather cumulus](docs/sky-sunset-cumulus.jpg)
+
+- **Time.** A slider for the time of day, a date from 1940 on, Play at up to an hour a second, and jumps to Sunrise, Noon, Sunset and Night. Now returns to the present.
+- **Weather.** Live is the real weather for the moment on the clock; History is the same date in another year; Preset is one of ten scenes, from Clear to Monsoon storm, Haboob and Virga at sunset. "Adjust the weather" opens sliders for cloud, cloud base, haze, dust, humidity, wind, rain and lightning.
+- **What the weather draws.** Cloud layers with their shadows on the ground and in the haze, rain shafts and wet ground, lightning, and a wall of dust.
+- **The night.** A City lights slider dims the city, and the lines under it say how dark the sky overhead is (in mag/arcsec² and as a Bortle class) and how many stars can be seen. Stars twinkle, unless you turn that off.
+
+![The Strip at night from the Strat's deck, windows lit and the Sphere glowing](docs/sky-night-strat.jpg)
+
+![A monsoon storm over Las Vegas at sunset: a dark cloud base, the city in haze, and light shafts through the gaps](docs/sky-monsoon.jpg)
+
+![An overcast noon over the Strip](docs/sky-overcast-noon.jpg)
+
+![Salt Lake City from Ensign Peak at sunset, virga under the clouds](docs/sky-slc-virga.jpg)
+
+Not there yet: the clouds are drawn as flat layers with stepped edges and look rough up close, and the sky glow rests on a stand-in for the satellite night-lights data. The plan behind all this, with what is done and what is not, is `docs/plans/01-sky-weather.md`.
 
 ## Drive into Las Vegas
 
