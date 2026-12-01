@@ -127,7 +127,7 @@ The address bar follows the drive, so a link opens the same place, time, route, 
 - **The car and the vehicles** are generic shapes with no badge or brand.
 - **Light and exposure** are the app's: the sky, the dusk and the exposure follow its clock, and the drive's lamps, beams, signs and screens are described in physical units (candela, lux, cd/m²) and measured in the rendered frame by the probes under `tests/manual/`. Two things are the drive's own choices about the picture, not measurements: at night it lifts the dark parts of the frame so that the road reads as it does to a driver's eye (up to twice, leaving lit windows and signs where they are), and a billboard's face is drawn no brighter than the display can show in colour. How strongly pavement throws headlight back toward the driver (15 mcd/m²/lx for asphalt, 25 for concrete) is assumed, within published bounds.
 
-Not there yet: the sky does not turn grey in rain (rain on the road and on the glass is the drive's own until the app draws rain itself), the night sky is brighter than it should be, and the city's glow is not fitted to satellite night lights.
+Not there yet: the glow of the night sky over the city is computed from a stand-in for the satellite night-lights data, so how bright it is has not been fitted to measurement.
 
 The plan behind all this, with what is done and what is not, is `docs/plans/02-vegas-drive.md`.
 
