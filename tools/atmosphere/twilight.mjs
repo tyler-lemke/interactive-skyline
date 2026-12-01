@@ -1,9 +1,9 @@
-import { atmosphereParams, defaultMedium, atmosphereLightDir, TWILIGHT_FACTOR, luminanceOf } from '/Users/tyler/.t3/worktrees/interactive-skyline/t3-c1e59156/src/sky/atmosphere/params.js';
-import * as cpu from '/Users/tyler/.t3/worktrees/interactive-skyline/t3-c1e59156/src/sky/atmosphere/cpu.js';
-import { naturalSkyCdM2 } from '/Users/tyler/.t3/worktrees/interactive-skyline/t3-c1e59156/src/sky/naturalSky.js';
+import { atmosphereParams, defaultMedium, atmosphereLightDir, TWILIGHT_FACTOR, luminanceOf } from '../../src/sky/atmosphere/params.js';
+import * as cpu from '../../src/sky/atmosphere/cpu.js';
+import { naturalSkyCdM2 } from '../../src/sky/naturalSky.js';
 import { Vector3 } from 'three';
 // T3.8: horizontal illuminance in twilight, with and without section 7.4.1's correction, against tests/reference/twilight.json
-import ref from '/Users/tyler/.t3/worktrees/interactive-skyline/t3-c1e59156/tests/reference/twilight.json' with { type: 'json' };
+import ref from '../../tests/reference/twilight.json' with { type: 'json' };
 const p = atmosphereParams({ medium: defaultMedium('lv'), groundAltitudeM: 620 });
 const A = cpu.createAtmosphereCpu(p);
 const D = Math.PI / 180;
